@@ -26,9 +26,9 @@ for the architecture, the parity testing and every difference between the Rust a
 
 ## Reference outputs and parity tests
 
-- `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on `reference/cases.csv`
-  and writes `reference/output/`, which is committed (`reference/README.md`). Add the R
-  reference cases for a function **before** porting it.
+- `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on `reference/cases/` (a
+  cases file per function) and writes `reference/output/`, which is committed
+  (`reference/README.md`). Add the R reference cases for a function **before** porting it.
 - Never edit reference outputs by hand, and never regenerate them to make a failing test pass. A
   Rust/R difference is fixed in Rust, or recorded in `TECHNICAL.md` with the user's agreement.
 - The tolerance tiers (`TECHNICAL.md`, "Tolerance tiers") are the acceptance criteria. Moving a
@@ -36,7 +36,9 @@ for the architecture, the parity testing and every difference between the Rust a
 - Run `cargo test --workspace` once, then read the parity summary from `.parity-summary.txt`
   (git-ignored) instead of re-running. Check its timestamp is from your run. Report the summary,
   before and after, for every change that touches ported code. Every value is currently
-  bit-identical to R; say so if a change lowers an "identical" count, even within `CLOSE`.
+  bit-identical to R on x86_64 Linux (as CI); on macOS, 33 VBGF lengths differ in the last bits
+  (`TECHNICAL.md`, "Maths library"). Say so if a change lowers an "identical" count, even within
+  `CLOSE`.
 
 ## Working rules
 

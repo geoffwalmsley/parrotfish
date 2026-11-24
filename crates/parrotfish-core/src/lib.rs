@@ -2,10 +2,11 @@
 //!
 //! TropFishR's R source, at the commit in `reference/TROPFISHR_COMMIT`, is the specification:
 //! each public function names the R function it ports, the parity tests compare the results
-//! with R's on the cases in `reference/cases.csv`, and TECHNICAL.md lists every difference.
+//! with R's on the cases in `reference/cases/`, and TECHNICAL.md lists every difference.
 //!
-//! Methods live in a module per family ([`elefan`] for now); the data they share
-//! ([`LfqData`]) and the crate's [`Error`] are at the root.
+//! Methods live in a module per family ([`elefan`] for now); what several families use
+//! ([`growth`], the von Bertalanffy growth function), the data they share ([`LfqData`]) and the
+//! crate's [`Error`] are at the root.
 //!
 //! ```
 //! use parrotfish_core::LfqData;
@@ -22,6 +23,7 @@
 
 pub mod elefan;
 mod error;
+pub mod growth;
 pub mod lfq;
 mod rnum;
 pub mod wide;

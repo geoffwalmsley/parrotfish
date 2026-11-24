@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the R reference image and run TropFishR on the reference cases.
 #
-#   ./reference/run_r_reference.sh                     build, then run every case in cases.csv
-#   ./reference/run_r_reference.sh mock_ma3 alba_ma7   build, then run only the named cases
+#   ./reference/run_r_reference.sh                     build, then run every case in cases/*.csv
+#   ./reference/run_r_reference.sh mock_ma3 vbgf_d2    build, then run only the named cases
 #
 # Outputs go to reference/output/ and are committed: the Rust parity tests read them, so
 # nobody needs R or Docker to run the tests. Only commit a re-run when the R outputs are
@@ -22,7 +22,7 @@ docker build --platform "$PLATFORM" --build-arg TROPFISHR_COMMIT="$COMMIT" -t "$
 
 mkdir -p "$HERE/output"
 docker run --rm --platform "$PLATFORM" \
-  -v "$HERE/cases.csv:/reference/cases.csv:ro" \
+  -v "$HERE/cases:/reference/cases:ro" \
   -v "$HERE/input:/reference/input:ro" \
   -v "$HERE/output:/reference/output" \
   "$IMAGE" "$@"

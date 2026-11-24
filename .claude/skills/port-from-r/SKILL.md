@@ -56,11 +56,12 @@ behaviour reproduced on purpose".
 
 ## 3. Add R reference cases first
 
-1. Add rows to `reference/cases.csv`: the defaults, every documented example and test call, and
-   one case per quirk. When no TropFishR data set reaches a quirk, add a small CSV to
-   `reference/input/`, small enough to work by hand.
-2. A new function needs its own output section in `reference/r/run_reference.R` and its own
-   comparison in `crates/parrotfish-core/tests/parity.rs`: write every output at `%.17g`, and the
+1. Add rows to the function's `reference/cases/<family>.csv`: the defaults, every documented
+   example and test call, and one case per quirk. When no TropFishR data set reaches a quirk,
+   add a small CSV to `reference/input/`, small enough to work by hand.
+2. A new function needs its own cases file `reference/cases/<family>.csv` (its arguments as
+   columns), a runner in `RUNNERS` of `reference/r/run_reference.R` and a comparison in
+   `FAMILIES` of `crates/parrotfish-core/tests/parity.rs`: write every output at `%.17g`, and the
    inputs R actually used, so Rust reads the same numbers.
 3. Run `./reference/run_r_reference.sh <cases>` and commit the outputs. Never edit them by hand.
 
