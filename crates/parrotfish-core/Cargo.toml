@@ -1,0 +1,17 @@
+[package]
+name = "parrotfish-core"
+description = "Length-based fish stock assessment (ELEFAN and more), ported from the R package TropFishR"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+csv.workspace = true
+ndarray.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

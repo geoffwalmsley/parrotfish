@@ -1,0 +1,1 @@
+MA must be an odd integer

@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = ["crates/parrotfish-core", "crates/parrotfish-py", "crates/parrotfish-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+# A port of TropFishR (GPL-3), so a derivative work under the same licence.
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+parrotfish-core = { path = "crates/parrotfish-core" }
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
+csv = "1.4.0"
+ndarray = "0.17.2"
+thiserror = "2.0.21"
+pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
+wasm-bindgen = "0.2.130"
+
+# parrotfish-core also forbids unsafe code (in its lib.rs; the binding macros generate unsafe code).
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# Silent truncation or sign loss would hide porting bugs (R's numbers are all doubles).
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+float_cmp = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1

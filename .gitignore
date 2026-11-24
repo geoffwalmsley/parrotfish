@@ -1,0 +1,31 @@
+# Rust
+/target/
+
+# TropFishR source at the pinned commit (reference/fetch_tropfishr.sh); read it, don't commit it
+/reference/TropFishR/
+
+# The parity summary the Rust parity tests write (crates/parrotfish-core/tests/parity.rs)
+/.parity-summary.txt
+
+# Python bindings (maturin)
+.venv/
+__pycache__/
+*.so
+*.pyd
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# WebAssembly bindings (wasm-pack)
+/crates/parrotfish-wasm/pkg/
+
+# Web front end (Phase 4)
+node_modules/
+/web/dist/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

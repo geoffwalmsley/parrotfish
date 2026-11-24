@@ -1,0 +1,21 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "parrotfish"
+description = "Length-based fish stock assessment (ELEFAN and more), a Rust port of the R package TropFishR"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+dynamic = ["version"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+
+[tool.maturin]
+python-source = "python"
+module-name = "parrotfish._core"
+# Only for the wheel: `cargo test` links the crate without it.
+features = ["pyo3/extension-module"]
