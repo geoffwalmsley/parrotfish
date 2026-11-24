@@ -50,8 +50,24 @@ for the architecture, the parity testing and every difference between the Rust a
   -- -D warnings` and `cargo test --workspace` pass. Report failures with their output.
 - Doc comments on ported items name the R function and file; comments keep R's variable names
   and Gayanilo's step letters, so the Rust reads side by side with the R.
-- Commit and push only when the user asks. Commits are signed: if signing fails, stop and say
-  so; never commit unsigned. Don't commit to `main` once it has a first commit; use branches.
+- Changes go through pull requests from `<issue>-<slug>` branches; never commit to `main`.
+  **Only the user merges pull requests**, always with a merge commit (never squash or rebase):
+  never run `gh pr merge`, even when CI is green; say the pull request is ready instead. Every
+  commit on a branch lands on `main`, so keep each one signed, with a meaningful message, and
+  fold fixups away before the pull request is ready. If signing fails, stop and say so; never
+  commit unsigned. Commit and push only for a ticket the user asked you to work on, or when asked.
+
+## Tickets
+
+All work is tracked as GitHub issues on the [parrotfish board](https://github.com/users/geoffwalmsley/projects/4).
+**Always use the `ticket` skill** to add a ticket, pick what to work on, and move cards through
+the workflow: Backlog → Ready → In progress → In review → Done.
+
+- Don't start work that has no issue: file one first, unless the user asks for something quick
+  and one-off.
+- Branches are named `<issue>-<slug>`; pull requests say `Closes #N`, so the issue closes on merge.
+- Every ticket has a **Parity coverage** section naming the R reference cases it adds or
+  changes, and its pull request reports the parity summary before and after.
 
 ## Keep TECHNICAL.md up to date
 
