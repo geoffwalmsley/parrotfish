@@ -1,0 +1,69 @@
+name: CI
+
+# One job on the cheapest runner. The repository is private, so Actions minutes are billed,
+# and each job's time is rounded up to whole minutes: keep this to one Linux job, and add
+# steps to it rather than new jobs (#6, TECHNICAL.md, "Continuous integration").
+# R and Docker never run here: the parity tests read the committed R outputs.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["**.md", ".claude/**", "LICENSE"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", ".claude/**", "LICENSE"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push cancels the run it replaces (per pull request, or per branch for main).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt, clippy, tests, wasm32
+    # Draft pull requests start no run; marking one ready for review does.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup is on the runner; this installs the toolchain rust-toolchain.toml pins
+      # (minimal profile, with rustfmt, clippy and the wasm32 target), without updating rustup.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      # Saved only from main, so pull requests reuse main's cache without each storing its own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests (unit and R parity)
+        run: cargo test --workspace --locked
+
+      - name: Parity summary
+        if: success() || failure()
+        run: |
+          if [ -f .parity-summary.txt ]; then
+            { echo '```'; cat .parity-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: parrotfish-core compiles to wasm32
+        run: cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked

@@ -10,6 +10,10 @@ publish.workspace = true
 [lib]
 name = "_core"
 crate-type = ["cdylib"]
+# No Rust tests: the Python tests (#15) test the module. A test harness would link libpython,
+# which a CI runner need not have.
+test = false
+doctest = false
 
 [dependencies]
 parrotfish-core.workspace = true
