@@ -37,6 +37,7 @@ crates/
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack
+.github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
 reference/                    R reference setup and committed outputs (reference/README.md)
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
@@ -247,15 +248,46 @@ TropFishR is followed.
 
 ## Development
 
-- Rust 1.97.1, pinned in `rust-toolchain.toml` with `rustfmt`, `clippy` and the
-  `wasm32-unknown-unknown` target (rustup installs them on first use).
+- Rust 1.97.1, pinned in `rust-toolchain.toml` (minimal profile) with `rustfmt`, `clippy` and
+  the `wasm32-unknown-unknown` target; `rustup toolchain install` installs them.
 - `parrotfish-core` has `#![forbid(unsafe_code)]` and compiles to wasm32. The binding crates may
   contain the unsafe code the PyO3 and wasm-bindgen macros generate, and no ELEFAN arithmetic.
 - Before committing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
-  warnings`, `cargo test --workspace`.
+  warnings`, `cargo test --workspace`. CI runs the same checks (see below).
 - Python wheel: `cd crates/parrotfish-py && uvx maturin build --release` (abi3, Python 3.10 and
-  later). PyO3's `extension-module` feature is enabled by maturin only, so `cargo test` can link
-  the crate.
+  later). PyO3's `extension-module` feature is enabled by maturin only. `parrotfish-py` has no
+  Rust test harness (`test = false`), since one would link libpython; clippy still checks it,
+  and its Python tests come with the Python API (#15).
 - WebAssembly: `wasm-pack build crates/parrotfish-wasm --target web` (writes `crates/parrotfish-wasm/pkg`,
   git-ignored).
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` is one job on `ubuntu-24.04` (#6). The repository is private, so
+Actions minutes are billed: Linux runners are the cheapest, and each job's time is rounded up to
+whole minutes, so one job with sequential steps costs least. Later checks (Python tests, the web
+app) are added as steps of this job, not as new jobs.
+
+| Step | Command |
+| --- | --- |
+| Toolchain | `rustup toolchain install --no-self-update` (from `rust-toolchain.toml`) |
+| Cache | `Swatinem/rust-cache`, saved only from `main`; pull requests restore `main`'s cache |
+| Format | `cargo fmt --all --check` |
+| Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Tests | `cargo test --workspace --locked`, unit and R parity; the parity summary goes to the run's summary page |
+| WebAssembly | `cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked` |
+
+| When | Runs? |
+| --- | --- |
+| Pull request opened, pushed to, reopened, or marked ready for review | Yes |
+| Draft pull request | No (the job is skipped) |
+| Push to `main` | Yes (and saves the cache) |
+| Push to another branch | No: its pull request covers it |
+| Only `*.md`, `.claude/` or `LICENSE` changed | No (`paths-ignore`; for a pull request, judged on its whole diff) |
+| A newer push to the same pull request or branch | Cancels the older run (`concurrency`) |
+| By hand | `workflow_dispatch` |
+
+R and Docker never run in CI: the parity tests read the committed outputs in `reference/output/`.
+Actions are pinned to commit SHAs. If the check is ever made required by branch protection,
+docs-only pull requests would wait for it forever, because `paths-ignore` skips them.

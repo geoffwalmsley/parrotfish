@@ -48,6 +48,10 @@ for the architecture, the parity testing and every difference between the Rust a
   (`uvx maturin build`); never install packages globally.
 - Before saying work is done: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
   -- -D warnings` and `cargo test --workspace` pass. Report failures with their output.
+- CI (`.github/workflows/ci.yml`) is one Linux job, because the repository is private and the
+  user pays for Actions minutes. Add steps to it, never new jobs, matrices, or macOS and Windows
+  runners; expensive builds belong in the release workflow, on tags only. Don't re-run CI
+  without a reason, and open pull requests as drafts while they are still changing.
 - Doc comments on ported items name the R function and file; comments keep R's variable names
   and Gayanilo's step letters, so the Rust reads side by side with the R.
 - Commit and push only when the user asks. Commits are signed: if signing fails, stop and say
