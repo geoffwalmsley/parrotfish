@@ -40,7 +40,7 @@ crates/
 reference/                    R reference setup and committed outputs (reference/README.md)
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
-.claude/skills/               port-from-r, update-technical-docs
+.claude/skills/               port-from-r, update-technical-docs, ticket
 ```
 
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan` now; mortality,
