@@ -24,6 +24,7 @@ pub mod elefan;
 mod error;
 pub mod lfq;
 mod rnum;
+pub mod rrandom;
 pub mod wide;
 
 pub use error::{Error, Result};
