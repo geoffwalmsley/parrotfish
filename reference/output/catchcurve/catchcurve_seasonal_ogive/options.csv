@@ -1,0 +1,7 @@
+name,value
+catch_columns,NA
+cumulative,FALSE
+calc_ogive,TRUE
+reg_int,20 45
+reg_num,1
+auto,FALSE

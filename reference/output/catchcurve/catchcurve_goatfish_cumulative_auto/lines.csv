@@ -1,0 +1,2 @@
+from,to,intercept,slope,se_slope,r_squared,df,Z,se,ci_low,ci_high,FM
+2,1,8.2099038060080254,0.013051497884408039,NaN,1,0,0.0077003837518007422,NaN,NaN,NaN,NA

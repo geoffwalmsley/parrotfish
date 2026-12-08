@@ -80,6 +80,24 @@
 #                  one row when one length class is left)
 #   shape.txt      instead of catch.csv, when the result has no samples or no length classes,
 #                  or a catch that fits neither: the number of counts, mid-lengths and dates
+# ageatlength (VBGF, age at length):
+#   param.csv      the param list passed to VBGF (name,value)
+#   L.csv          the lengths passed to VBGF
+#   t.csv          the ages at length
+# catchcurve (catchCurve, for length-frequency data):
+#   midlengths.csv the mid-lengths
+#   catch.csv      the catch: a column catch for a vector, catch1, catch2, ... for a matrix
+#   param.csv      the growth parameters catchCurve takes from the data (Linf, K, t0, C, ts;
+#                  NA when missing) and M, if the data has one
+#   options.csv    the other arguments (name,value; catch_columns and reg_int as R gives them)
+#   points.csv     the points of the catch curve (x, y: t_midL and lnC_dt, or ln_Linf_L and lnC)
+#   lines.csv      per regression line: its first and last point, the intercept, slope and
+#                  slope's standard error (summary.lm's coefficients[1], [2] and [4]), r.squared,
+#                  the residual degrees of freedom, Z, se, the confidence interval, and FM
+#   ogive.csv      with calc_ogive: intercept, T1, T2, t50, t75, t95, L50, L75, L95 (name,value,
+#                  and the name R's result gives the value: lines 672-674 rename some)
+#   sobs.csv       with calc_ogive: Sobs and ln_1_S_1
+#   sest.csv       with calc_ogive: Sest
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -763,6 +781,155 @@ run_lfqmodify <- function(case) {
               class(res$catch)[1], sum(catch, na.rm = TRUE)))
 }
 
+# VBGF(param, L = L): the param list as for run_vbgf, and the lengths.
+run_ageatlength <- function(case) {
+  dir <- case_dir("ageatlength", case$case)
+  param <- list()
+  for (name in VBGF_PARAMS) {
+    if (is.na(case[[name]]) || nzchar(case[[name]])) param[[name]] <- as.numeric(case[[name]])
+  }
+  L <- eval_r(case$L)
+  stopifnot(is.numeric(L))
+  writeLines(c("name,value", paste(names(param), num(unlist(param)), sep = ",")),
+             file.path(dir, "param.csv"))
+  writeLines(c("L", num(L)), file.path(dir, "L.csv"))
+
+  t <- call_r(dir, case$case, function() VBGF(param, L = L))
+  if (is.null(t)) return(invisible())
+  stopifnot(is.numeric(t), length(t) == length(L))
+  writeLines(c("t", num(t)), file.path(dir, "t.csv"))
+  cat(sprintf("%-26s %d lengths\n", case$case, length(L)))
+}
+
+# catchCurve's data sets, as TropFishR's tests and vignette make them.
+# test-mortality.R: length classes of 2 cm with the numbers dying in each class for a known Z.
+make_length_catch <- function(Z = 0.8, Linf = 60, K = 0.4) {
+  ml <- seq(5, 55, 2)
+  t_low <- -log(1 - (ml - 1) / Linf) / K
+  t_up <- -log(1 - (ml + 1) / Linf) / K
+  list(midLengths = ml, Linf = Linf, K = K,
+       catch = 1e5 * (exp(-Z * t_low) - exp(-Z * t_up)))
+}
+# test-mortality.R: synLFQ7 with growth parameters and a plus group.
+cc_lfq7 <- function() {
+  lfq <- synLFQ7
+  lfq$par <- list(Linf = 123, K = 0.2, t0 = 0)
+  lfqModify(lfq, plus_group = lfq$midLengths[max(which(lfq$midLengths < 123))])
+}
+# The tutorial vignette: synLFQ7 in 2 cm classes, with the parameters of its lfqFitCurves
+# example in place of ELEFAN_GA's, a plus group, and the catch summed per year.
+cc_vignette <- function() {
+  lfq_bin2 <- lfqModify(synLFQ7, bin_size = 2)
+  lfq_bin2 <- lfqModify(lfq_bin2, par = list(Linf = 123, K = 0.2, t_anchor = 0.25, C = 0.3, ts = 0))
+  plus_group <- lfq_bin2$midLengths[max(which(lfq_bin2$midLengths < lfq_bin2$par$Linf))]
+  lfqModify(lfq_bin2, vectorise_catch = TRUE, plus_group = plus_group)
+}
+
+# catchCurve for length-frequency data. source is an R expression giving the param list; the
+# other columns are catchCurve's arguments (empty: R's default).
+run_catchcurve <- function(case) {
+  dir <- case_dir("catchcurve", case$case)
+  param <- eval_r(case$source)
+  stopifnot(is.numeric(param$midLengths))
+  catch <- param$catch
+  if (is.matrix(catch) || is.data.frame(catch)) {
+    catch <- as.matrix(catch)
+    header <- paste0("catch", seq_len(ncol(catch)))
+  } else {
+    stopifnot(is.numeric(catch))
+    catch <- matrix(catch, ncol = 1)
+    header <- "catch"
+  }
+  # Two files, as the catch can have another length than the mid-lengths.
+  writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
+  writeLines(c(paste(header, collapse = ","),
+               vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
+             file.path(dir, "catch.csv"))
+
+  # The growth parameters as catchCurve takes them (lines 345-357): from par if the data has
+  # it, else from the data; t0, C and ts default to 0.
+  src <- if ("par" %in% names(param)) param$par else param
+  val <- function(name, default) {
+    v <- if (name %in% names(src)) src[[name]] else default
+    if (is.null(v)) NA_real_ else as.numeric(v[1])
+  }
+  growth <- c(Linf = val("Linf", NULL), K = val("K", NULL), t0 = val("t0", 0),
+              C = val("C", 0), ts = val("ts", 0))
+  lines <- paste(names(growth), num(growth), sep = ",")
+  if ("M" %in% names(param) && length(param$M) == 1) lines <- c(lines, paste0("M,", num(param$M)))
+  writeLines(c("name,value", lines), file.path(dir, "param.csv"))
+
+  catch_columns <- if (nzchar(case$catch_columns)) eval_r(case$catch_columns) else NA
+  reg_int <- if (nzchar(case$reg_int)) eval_r(case$reg_int) else NULL
+  reg_num <- if (nzchar(case$reg_num)) as.numeric(case$reg_num) else 1
+  cumulative <- as.logical(case$cumulative)
+  calc_ogive <- as.logical(case$calc_ogive)
+  auto <- as.logical(case$auto)
+  ri <- if (is.null(reg_int)) "" else if (is.list(reg_int))
+    paste(vapply(reg_int, function(x) paste(num(x), collapse = " "), ""), collapse = ";") else
+    paste(num(reg_int), collapse = " ")
+  writeLines(c("name,value",
+               paste0("catch_columns,", paste(num(catch_columns), collapse = " ")),
+               paste0("cumulative,", toupper(cumulative)),
+               paste0("calc_ogive,", toupper(calc_ogive)),
+               paste0("reg_int,", ri),
+               paste0("reg_num,", num(reg_num)),
+               paste0("auto,", toupper(auto))),
+             file.path(dir, "options.csv"))
+
+  res <- call_r(dir, case$case, function()
+    catchCurve(param, catch_columns = catch_columns, cumulative = cumulative,
+               calc_ogive = calc_ogive, reg_int = reg_int, reg_num = reg_num, auto = auto,
+               plot = FALSE))
+  if (is.null(res)) return(invisible())
+
+  xname <- if (cumulative) "ln_Linf_L" else "t_midL"
+  yname <- if (cumulative) "lnC" else "lnC_dt"
+  writeLines(c("x,y", paste(num(res[[xname]]), num(res[[yname]]), sep = ",")),
+             file.path(dir, "points.csv"))
+
+  # With calc_ogive, catchCurve renames every element of its result equal to L50, L75 or L95
+  # (lines 672-674): all NaN ones when L50 is NaN. So the results are read by position, after
+  # linear_mod (an lm object or a list, never renamed).
+  several <- reg_num > 1
+  at <- match("linear_mod", names(res))
+  mods <- if (several) res$linear_mod else list(res$linear_mod)
+  cutters <- if (several) res$reg_int else list(res$reg_int)
+  get_i <- function(x, i) if (several) x[[i]] else x
+  res_Z <- res[[at + 1]]; res_se <- res[[at + 2]]; res_ci <- res[[at + 3]]
+  rows <- vapply(seq_len(reg_num), function(i) {
+    s <- suppressWarnings(summary(mods[[i]]))
+    co <- s$coefficients
+    fm <- if (is.null(res$FM)) NA else res$FM[[i]]
+    paste(num(cutters[[i]][1]), num(cutters[[i]][2]), num(co[1]), num(co[2]), num(co[4]),
+          num(s$r.squared), s$df[2], num(get_i(res_Z, i)), num(get_i(res_se, i)),
+          num(get_i(res_ci, i)[1]), num(get_i(res_ci, i)[2]), num(fm),
+          sep = ",")
+  }, "")
+  writeLines(c("from,to,intercept,slope,se_slope,r_squared,df,Z,se,ci_low,ci_high,FM", rows),
+             file.path(dir, "lines.csv"))
+
+  if (calc_ogive) {
+    # intercept, linear_mod_sel, Sobs, ln_1_S_1, Sest, t50, t75, t95, L50, L75, L95 (lines
+    # 660-671), whatever their names became; r_name records them.
+    sel <- match("linear_mod_sel", names(res))
+    stopifnot(length(res) == sel + 9)
+    co <- suppressWarnings(summary(res[[sel]]))$coefficients
+    pos <- c(intercept = sel - 1, t50 = sel + 4, t75 = sel + 5, t95 = sel + 6, L50 = sel + 7,
+             L75 = sel + 8, L95 = sel + 9)
+    rows <- c(paste0("intercept,", num(res[[pos[["intercept"]]]]), ",", names(res)[pos[["intercept"]]]),
+              paste0("T1,", num(co[1]), ","), paste0("T2,", num(abs(co[2])), ","),
+              vapply(names(pos)[-1], function(n)
+                paste(n, num(res[[pos[[n]]]]), names(res)[pos[[n]]], sep = ","), ""))
+    writeLines(c("name,value,r_name", rows), file.path(dir, "ogive.csv"))
+    writeLines(c("Sobs,ln_1_S_1", paste(num(res[[sel + 1]]), num(res[[sel + 2]]), sep = ",")),
+               file.path(dir, "sobs.csv"))
+    writeLines(c("Sest", num(res[[sel + 3]])), file.path(dir, "sest.csv"))
+  }
+  cat(sprintf("%-26s %d points, Z %s\n", case$case, length(res[[xname]]),
+              paste(format(unlist(res_Z), digits = 6), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -776,7 +943,9 @@ RUNNERS <- list(
   optimise = run_optimise,
   ascharacter = run_ascharacter,
   elefan = run_elefan,
-  lfqmodify = run_lfqmodify
+  lfqmodify = run_lfqmodify,
+  ageatlength = run_ageatlength,
+  catchcurve = run_catchcurve
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
@@ -804,6 +973,8 @@ writeLines(c(R.version.string,
              paste("platform", R.version$platform),
              paste("TropFishR", as.character(packageVersion("TropFishR")),
                    "at commit", readLines("/opt/tropfishr-commit.txt")),
-             paste("CRAN", getOption("repos")[["CRAN"]])),
+             paste("CRAN", getOption("repos")[["CRAN"]]),
+             paste("BLAS", sessionInfo()$BLAS),
+             paste("LAPACK", sessionInfo()$LAPACK)),
            file.path(OUT, "provenance.txt"))
 file.copy("/opt/r-package-versions.csv", file.path(OUT, "r-package-versions.csv"), overwrite = TRUE)

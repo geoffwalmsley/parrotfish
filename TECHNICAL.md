@@ -12,13 +12,16 @@ results or behaviour.
 | TropFishR | Rust | Status | Parity with R |
 | --- | --- | --- | --- |
 | `lfqRestructure` | `parrotfish_core::elefan::lfq_restructure` | Ported | 18/18 reference cases; every score bit-identical to R |
-| `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not age at length, weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R on x86_64 Linux, 21188/21221 on aarch64 macOS |
+| `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R on x86_64 Linux, 21188/21221 on aarch64 macOS |
+| `VBGF(param, L = L)` | `parrotfish_core::growth::age_at_length` | Ported: age at length, with the lookup table for `C != 0` or `D != 1` | 27/27 reference cases; 1268/1270 ages bit-identical to R on aarch64 macOS, the other two within 8 ulp |
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
 | `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 72/72 reference cases (13194 values); every mid-length, date and count bit-identical to R |
+| `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, the selection ogive, `FM` (not `binSize` #49, `boot` #50, age data #51, `identify()`, the plot) | 43/43 reference cases; 2178/2199 values bit-identical to R on aarch64 macOS, the rest within 24 ulp |
+| `lm(y ~ x)`, `summary.lm`, `qt`, `pt` (R's stats) | `parrotfish_core::rstats::lm_line`, `qt`, `pt` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS; `qt` with `pt` by series, not `pbeta` (#48) | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
@@ -50,8 +53,13 @@ crates/
     src/roptim.rs             optimize: R's one-dimensional optimiser (Brent_fmin)
     src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
     src/error.rs              Error, the crate's error type
+    src/rstats/               R's statistics that ported methods call
+      lm.rs                   lm_line, LineFit: lm(y ~ x) and summary.lm (LINPACK dqrdc2, dqrsl)
+      t_dist.rs               qt, pt: Student's t (qt.c, with dt.c and qnorm.c)
+      blas.rs                 the reference BLAS routines lm() calls (ddot, daxpy, dscal, dnrm2)
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
+      age.rs                  age_at_length (VBGF.R, L = L)
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
       fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R)
@@ -59,6 +67,7 @@ crates/
       rsa.rs                  elefan: response surface analysis and K-scan (ELEFAN.R)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
+      catch_curve.rs          catch_curve (catchCurve.R): Z and the selection ogive
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
@@ -94,8 +103,9 @@ now; selectivity and the rest later). What they share stays at the root: `LfqDat
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
-later `ELEFAN_GA_boot` (#30) run), `roptim` (R's optimisers) and `rformat` (R's conversions
-between numbers and strings). `ga` is a port of a package TropFishR imports, not of a
+later `ELEFAN_GA_boot` (#30) run), `roptim` (R's optimisers), `rformat` (R's conversions
+between numbers and strings) and `rstats` (R's `lm()` and `qt()`, for the catch curve and later
+regressions). `ga` is a port of a package TropFishR imports, not of a
 TropFishR method, and more than one method uses it, so it sits at the root, not in `elefan`.
 
 ## Data model
@@ -239,9 +249,8 @@ S(x) = ((C*K*D)/(2*pi)) * sin(2*pi*(x - ts))
 
 `VbgfParams::new(linf, k)` sets R's defaults (lines 82-88). The Rust keeps R's order of
 operations: `(K*D)*(t - t0)`, `((C*K)*D)/(2*pi)`, `(2*pi)*(t - ts)`, and `(a + b) - c` for the
-sum. Not ported, for other tickets: age at length (`VBGF(param, L = L)`, with its lookup table
-when `C > 0` or `D != 1`; #29), the VBGF for weight (`Winf`, `b`), the form with `L0`, and
-`na.rm`.
+sum. Age at length is `age_at_length` (below). Not ported: the VBGF for weight (`Winf`, `b`),
+the form with `L0`, and `na.rm`.
 
 ### R behaviour reproduced on purpose
 
@@ -281,6 +290,61 @@ when `C > 0` or `D != 1`; #29), the VBGF for weight (`Winf`, `b`), the form with
 
 6 and 7 matter for `lfqFitCurves`, which calls `VBGF` once per cohort with the sampling times
 in its range, sometimes a single one.
+
+### Age at length
+
+`age_at_length(&VbgfParams, l)` ports `VBGF(param, L = L)` (`R/VBGF.R`, lines 109-149 at the
+pinned commit). For the special VBGF (`C = 0` and `D = 1`) it is the closed form (line 111):
+
+```
+t(L) = t0 - log(1 - L/Linf) / K
+```
+
+Otherwise (lines 113-148) R tabulates the VBGF and looks the lengths up:
+
+1. `tmax`, the age of the largest finite length below `Linf`: `(t0*K*D - log(1 - exp(D *
+   log(max(Lsub)/Linf)))) / (K*D)`, or 40 if that is not finite (no such length).
+2. The ages `seq(t0 - 1, tmax + 10, 0.001)` (`seq.default` of R 4.6.1: `from + (0:n) * by`
+   with `n = as.integer((to - from)/by + 1e-10)`, cut back to `to`), and their lengths by the
+   VBGF of a vector (`length_at_age`, so R's `exp()` and `sin()` of a vector).
+3. For `C <= 1` (length grows with age): `findInterval(L, lookup_length)`, the interval clamped
+   to the table, and linear interpolation between its two ages, with the weight clamped to
+   0 to 1. For `C > 1` (length can shrink in winter): the age of the first closest length,
+   `which.min((lookup_length - x)^2)`.
+4. `Inf` at `L == Linf`, NaN above.
+
+`t_anchor` replaces `t0`, as for length at age. `catchCurve` passes `list(Linf, K, t0, C, ts)`,
+so `D = 1` there.
+
+#### R behaviour reproduced on purpose
+
+1. **Only the first length is checked** (line 76): R stops for no lengths or a missing first
+   one (`agel_no_lengths`, `agel_first_na`); later missing lengths give NaN ages (`agel_missing`,
+   `agel_missing_closed`).
+2. **The closed form returns what the logarithm gives**: `Inf` at `Linf`, NaN above it (R warns
+   "NaNs produced"), negative ages for negative lengths (`agel_closed_form`,
+   `agel_negative_lengths_closed`). Lengths below the lookup table's first length (about
+   `-Linf * (e^(K D) - 1)` at `t0 - 1`, for `C = 0`) get its first age, `t0 - 1`
+   (`agel_negative_lengths`).
+3. **`D != 1` takes the lookup table**, and its ages before `t0` make it unsorted for `D = 0.5`
+   (lengths squared) and NaN for `D = 0.7`: `findInterval` stops ("'vec' must be sorted
+   non-decreasingly and not contain NAs"; `agel_d_half`, `agel_d07`). `D = 1/3` works
+   (`agel_d_third`).
+4. **The table runs from `t0 - 1` to `tmax + 10`**: with no length below `Linf`, `tmax` is 40
+   (`agel_none_below_linf`), and a `t0` above 51 makes `seq()` stop ("wrong sign in 'by'
+   argument"; `agel_seq_wrong_sign`). A length just below `Linf` makes a long table
+   (`agel_near_linf`: `1 - 1e-12` of `Linf`, about 66000 ages).
+5. **`C > 1` takes the first closest length** (`which.min`), so ties go to the youngest age
+   (`agel_c_above_1`, `agel_c_above_1_ties`).
+6. **`C` or `D` missing stops R** at `if(D == 1 & C == 0)` ("missing value where TRUE/FALSE
+   needed"), except that `NA & FALSE` is `FALSE`: a missing `D` with `C` not 0 carries on to an
+   all-NaN table, where `findInterval` stops for `C <= 1`. Rust returns
+   `MissingVbgfParameter` in the first case and `LookupTableUnsorted` in the second; for `C > 1`
+   see "Input validation". No reference case; unit tests.
+
+Measured on the 27 cases (1270 ages), all within `CLOSE`: 1268 bit-identical on aarch64 macOS;
+one closed-form age 8 ulp off (`log`, near `t0`) and one interpolated age 2 ulp off (the
+VBGF's `exp` and `sin`; see "Maths library").
 
 ## M_empirical
 
@@ -1228,6 +1292,141 @@ library function but `sqrt`, which IEEE 754 rounds exactly everywhere.
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
 one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`gzip -9`).
+## catchCurve
+
+`catch_curve(mid_lengths, Catch, &CatchCurveGrowth, &CatchCurveOptions)` ports `catchCurve(param,
+catch_columns, cumulative, calc_ogive, reg_int, reg_num, auto)` (`R/catchCurve.R`, lines
+232-683 at the pinned commit) for length-frequency data: total mortality Z from the
+length-converted catch curve (Pauly 1983, 1984) or its cumulative form (Jones and van Zalinge
+1981), and the selection ogive. Not ported: `binSize` (#49), `boot` and its arguments
+(`agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `CI`; #50), age-composition
+data (`param$age`, #51), choosing the points on a plot (`identify()`) and the plot.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$midLengths` | `mid_lengths` | The length classes |
+| `param$catch` | `Catch::Vector(&[f64])`, `Catch::Matrix(ArrayView2)` | A catch per class, or a matrix with a column per sample |
+| `param$par$Linf`, `K`, `t0`, `C`, `ts` (or the same in `param`) | `CatchCurveGrowth` (`new(linf, k)`: `t0`, `C`, `ts` 0, R's defaults) | Growth; `D` is 1 and `t_anchor` unused, as R passes only these to `VBGF` |
+| `param$M` (a single value) | `CatchCurveOptions::m` | Natural mortality, for `FM = Z - M` |
+| `catch_columns` | `CatchCurveOptions::catch_columns` (`Option<Vec<usize>>`, 0-based) | The columns to use; several are summed |
+| `cumulative`, `calc_ogive` | `CatchCurveOptions::cumulative`, `calc_ogive` | |
+| `reg_int` and `reg_num` | `RegressionPoints::Lines(Vec<(usize, usize)>)`, 0-based | First and last point of each line; `reg_num` is the number of pairs |
+| `auto = TRUE` | `RegressionPoints::Auto` | One line, chosen as R chooses it |
+| `t_midL` or `ln_Linf_L`; `lnC_dt` or `lnC` | `CatchCurve::x`, `y` | The points |
+| `reg_int`, `linear_mod`, `Z`, `se`, `confidenceInt`, `FM` | `CatchCurve::lines`: `RegressionLine { points, fit, intercept, slope, se_slope, z, se, conf_int, fm }` | One per line |
+| `intercept`, `linear_mod_sel`, `Sobs`, `ln_1_S_1`, `Sest`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` | `CatchCurve::ogive`: `SelectionOgive` | With `calc_ogive` |
+
+The steps, with their lines in `catchCurve.R`:
+
+1. Lines 272-275: the classes, `as.numeric(as.character(midLengths))` after dropping what
+   follows a `+` (`rformat::as_character`, `rformat::as_numeric`): 15 significant digits, and
+   NA for a mid-length R writes as `1e+05`.
+2. Lines 277-286: `catch_columns` needs a catch matrix, and columns within it.
+3. Lines 288-317: the catch vector: the column, or the columns' `rowSums(na.rm = TRUE)` in the
+   order given (`rnum::sum` of the non-missing values); for `cumulative`,
+   `rev(cumsum(rev(catch)))` (`rnum::cumsum`). A matrix without `catch_columns` is R's
+   "constant parameter system", which stops for length data (lines 288-294, 321-323).
+4. Lines 338-341: the catch and the classes must have the same length.
+5. Lines 345-360: `Linf` and `K` must be given.
+6. Lines 363-385: `interval = midLengths[2] - midLengths[1]`, the lower lengths `midLengths -
+   interval/2`, their ages `t_L1` (`age_at_length`), `dt` between consecutive lower lengths (the
+   last NA), `ln(Linf - L)` of the lower lengths, and the ages of the mid-lengths `t_midL`.
+7. Lines 389-393: `lnC = log(catch)`, `lnC_dt = log(catch/dt)` with every non-finite value NA.
+   The points are (`t_midL`, `lnC_dt`), or for `cumulative` (`ln_Linf_L`, `lnC`).
+8. Lines 518-535 and 715-724: the lines' points: `reg_int` checked by `checkRegInt` (whole
+   numbers from 1 to the number of points, not equal) and sorted; or for `auto`, `c(which(y ==
+   max(y, na.rm = TRUE)) + 1, which(x == max(x[which(y > 0.2)], na.rm = TRUE)))`.
+9. Lines 544-581, per line: `lm(yvar ~ xvar)` on rows `cutter[1]:cutter[2]` (`rstats::lm_line`),
+   `Z = abs(coefficients[2])`, `se = abs(coefficients[4])`, the confidence interval `Z -/+
+   abs(se) * qt(0.975, df.residual)` (`rstats::qt`), then for `cumulative` `Z` and `se` times
+   `K`.
+10. Lines 604-606: `FM = Z - M` per line when the data has one `M`.
+11. Lines 612-681, `calc_ogive`: R stops for the cumulative catch curve; else it takes the
+    points before the first point of the lines holding the smallest point, `Sobs = catch/(dt *
+    exp(intercept - Z * t))`, regresses `log(1/Sobs - 1)` on `t` (`T1`, `T2`), and computes
+    `Sest`, `t50`, `t75`, `t95` and `L50`, `L75`, `L95 = Linf * (1 - exp(-K * (t - t0)))`.
+
+### R behaviour reproduced on purpose
+
+1. **The summary's coefficients are read by position** (lines 558-560): `coefficients[2]` and
+   `[4]` are the slope and its standard error for a line, but when the slope cannot be
+   estimated (one point, or every age alike), the matrix has one row and they are the
+   intercept's standard error and p-value. `LineFit::summary_coefficient` indexes as R does;
+   `Z` is then NaN or that standard error (`catchcurve_auto_descending`,
+   `catchcurve_goatfish_cumulative_auto`, `catchcurve_ogive_first_point`).
+2. **The cumulative catch curve scales `Z` and `se` by `K`, not the confidence interval**
+   (lines 566-573), which stays in the units of the slope (`catchcurve_goatfish_cumulative`,
+   `catchcurve_test_cumulative`).
+3. **`lnC_dt` drops every non-finite value, `lnC` none** (line 393): a class without catch is a
+   missing point of the catch curve, but in the cumulative one `log(0) = -Inf` reaches `lm()`,
+   which stops ("NA/NaN/Inf in 'y'"; `catchcurve_lm_infinite_y`), as does a lower length at
+   `Linf` ("NA/NaN/Inf in 'x'"; `catchcurve_lm_infinite_x`). Missing points are left out by
+   `lm()`'s `na.omit`; a line with none left stops it ("0 (non-NA) cases";
+   `catchcurve_lm_no_cases`).
+4. **Ages from the VBGF's inverse**: lengths at or above `Linf` give `Inf` or NaN ages and so
+   missing points (`catchcurve_goatfish_auto`, `catchcurve_test_seasonal_auto`); a single
+   length class has no interval, so `VBGF` gets NA lengths and stops
+   (`catchcurve_one_class`); seasonal growth takes the lookup table
+   (`catchcurve_seasonal_ogive`, `catchcurve_vignette`).
+5. **`auto` takes R's two `which()`s as they come**: every highest point (plus 1) and every
+   point with the largest age above 0.2, the first two of which are the line, from the first to
+   the second even when that goes downwards (`catchcurve_auto_descending`: points 11 to 10),
+   and one past the last point, which the data frame gives as a missing row. Ties make more
+   than two (`catchcurve_auto_tie`). Fewer than two make `cutter[1]:cutter[2]` stop ("NA/NaN
+   argument"; `catchcurve_auto_no_points`).
+6. **`reg_int` is checked for every line before any regression** (`checkRegInt`,
+   `catchcurve_test_two_lines_bad`) and sorted, so either order gives the same line
+   (`catchcurve_test_reversed`).
+7. **The selection ogive's lines are chosen by `grep()`** (lines 616-619): `mini`, the smallest
+   point of all lines (counted from 1), is matched as text against each line's points, so 3
+   also selects a line from 13 (`catchcurve_two_lines_ogive_grep`). The intercepts and `Z` of
+   the selected lines are recycled with the ages, as R recycles vectors; more lines than
+   points make `lm()` stop ("variable lengths differ").
+8. **`1:(cutter[1] - 1)` is `c(1, 0)` when the line starts at the first point**, so the ogive
+   gets the first point alone (`catchcurve_ogive_first_point`), and a one-point regression with
+   NaN estimates.
+9. **Only `+Inf` becomes NA** in `ln_1_S_1` and the ages (lines 636-638): `Sobs` above 1 gives
+   NaN, which `lm()` leaves out (`catchcurve_vignette`), and stops it when nothing is left
+   (`catchcurve_ogive_no_cases`); `Sobs` of exactly 1 gives `-Inf`, which stops it too
+   ("NA/NaN/Inf in 'y'"; no case).
+10. **`intercept` in the result is the last line's** (the loop variable, line 661), not the
+    selected line's (`catchcurve_two_lines_ogive`).
+11. **`exp()` of one value is C's, of several R's** (`Sobs`, `Sest`), as in the VBGF
+    (reproduced behaviours 6 and 7).
+12. **`calc_ogive` with `cumulative` is checked after the regressions** (line 612): R stops
+    only once the lines are fitted, so an error of `lm()` comes first
+    (`catchcurve_ogive_cumulative`).
+
+Measured on the 43 cases (2199 values: points, lines, ogive), all within `CLOSE`: 2178
+bit-identical on aarch64 macOS. The other 21 are within 24 ulp: `log`, `exp` and `sin` of
+Apple's libm (the points, and through them the fits and `Sobs`, where `dt` cancels), and `qt`
+(confidence intervals 1 to 3 ulp; see "Student's t quantile").
+
+## R's statistics (rstats)
+
+`parrotfish_core::rstats` ports what the methods call from R's `stats` package, for R 4.6.1.
+
+`lm_line(x, y)` is `lm(y ~ x)` (`lm` and `lm.fit` in `src/library/stats/R/lm.R`, lines 20 and
+93; `Cdqrls` in `src/library/stats/src/lm.c`, line 42) with `summary()` of it (`summary.lm`,
+line 264):
+
+1. `na.omit`: pairs with a missing `x` or `y` are left out; none left stops ("0 (non-NA)
+   cases"); an infinite value stops `Cdqrls` ("NA/NaN/Inf in 'x'", then `'y'`).
+2. The QR decomposition of `[1, x]` by LINPACK's `dqrdc2` (`src/appl/dqrdc2.f`: Householder
+   reflections; a column whose norm falls below `1e-7` of its original moves to the end, and
+   the rank drops), then `dqrsl` with job 1110 (`Q'y`, the coefficients, the residuals),
+   through `dqrls`. The Fortran's loops and BLAS calls (`dnrm2`, `ddot`, `daxpy`, `dscal`;
+   `rstats::blas`, from R's `blas.f`, netlib 3.12) are kept in order.
+3. `summary.lm`: `rss` and `mss` with `sum()` and `mean()` (`rnum`), `resvar = rss/rdf`, the
+   standard errors from `chol2inv` (LAPACK's `dpotri`: `dtrti2` and `dlauu2`, as LAPACK takes
+   them for fewer than 64 columns), `t` and `2 * pt(|t|, rdf, lower.tail = FALSE)`;
+   `r.squared` 0 when only the intercept is estimated. The coefficient matrix has `rank` rows,
+   stored by column (`LineFit::summary_coefficients`).
+
+`qt(p, df)` ports `qt.c` for whole `df`: `df = 2` in closed form, `df = 1` through `tanpi`
+(R's `Rtanpi`), else Hill's (1970) approximation with `qnorm` (AS 241, `qnorm.c`), then at most
+10 Taylor steps of order 2 with `dt` (`dt.c`, with Loader's `stirlerr` and `bd0`) and `pt`,
+stopping once a step is below `1e-14 * |q|`. `pt` is not R's (see "Student's t quantile").
 
 ## Parity testing
 
@@ -1236,13 +1435,14 @@ one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`; `rrandom` for R's
+`mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
+`catchcurve`; `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
-R writes the inputs it used next to its results (the data, the `param` list, the ages, the
-measurements and the arguments of `lfqCreate` and `lfqModify`), and
+R writes the inputs it used next to its results (the data, the `param` list, the ages and
+lengths, the measurements, and the arguments of `lfqCreate`, `lfqModify` and `catchCurve`), and
 `crates/parrotfish-core/tests/parity.rs`, which has one comparison per family (`FAMILIES`),
 reads them, runs the port and compares at the family's tiers. One summary covers every family.
 The tests also check that the outputs come from the pinned commit, that every cases file has a
@@ -1259,8 +1459,8 @@ as the vignette does.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
@@ -1408,6 +1608,55 @@ behaviour 6). Its result depends on the library only where `log2(n)` is within r
 integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
 `rrandom` cases are bit-identical on aarch64 macOS too.
 
+`age_at_length` adds C's `log` (closed form) and the VBGF's `exp` and `sin` (its lookup
+table), and `catch_curve` `log` and `exp`. Effect, measured 2026-12-09 on aarch64 macOS, all
+within `CLOSE`: 1268 of 1270 ages and 2178 of 2199 catch curve values bit-identical; the
+largest differences 8 ulp (an age near `t0`) and 24 ulp (`Sobs`, where `dt` subtracts nearly
+equal ages). The x86_64 Linux counts are in CI's parity summary.
+
+### Linear algebra
+
+R's `lm()` does its QR decomposition with BLAS calls (`dnrm2`, `ddot`, `daxpy`, `dscal`) and
+`summary.lm()`'s `chol2inv()` with LAPACK (`dpotri`). `rocker/r-ver` links R to OpenBLAS, whose
+kernels are chosen for the CPU at run time and sum in other orders than the reference BLAS, so
+its last bits depend on the machine (and, on Apple Silicon, on what the emulator reports): with
+OpenBLAS, `lm(c(2.1, 3.9, 8.2, 9.8, 14.1) ~ c(1, 2, 4, 5, 7))` gave an intercept of
+0.016666666666664626, with the reference BLAS 0.016666666666666215. The reference image switches
+R to Ubuntu's reference BLAS and LAPACK 3.12.0 (`reference/r/Dockerfile`, recorded in
+`output/provenance.txt`), the algorithms of R's own internal BLAS (CRAN's Windows and macOS
+builds), and `rstats` ports those routines in their order. Rerunning every existing case with
+the reference BLAS gave byte-identical outputs (no earlier family calls BLAS). gfortran keeps
+the Fortran's order of operations on x86_64 (no fused multiply-add in the baseline), so Rust's
+`a * b + c` matches.
+
+Effect: every coefficient, standard error and `r.squared` of the `catchcurve` cases is
+bit-identical to R on aarch64 macOS where the points are. An R linked to an optimised BLAS
+(OpenBLAS, Accelerate, MKL) can differ from Rust in the last bits of a fit.
+
+### Student's t quantile
+
+R's `pt` (`src/nmath/pt.c`) is `pbeta` (TOMS 708, `toms708.c`, about 2300 lines), which is not
+ported (#48). `rstats::pt` computes the t distribution for whole degrees of freedom by the
+closed-form series of Abramowitz and Stegun (26.7.3, 26.7.4) for `x^2 <= n`, and farther out
+by the incomplete beta's hypergeometric series `dt(x, n) sqrt(n + x^2)/n * sum_k (1/2)_k/k! *
+(n/2)/(n/2 + k) * z^k` (`z = n/(n + x^2)`), whose terms are all positive; it is NaN for a `n`
+that is not whole, and does not take R's normal approximation above `n = 4e5`. R's `qt` stops
+its Newton steps once a step is below `1e-14 * |q|`, so a `pt` a few ulp from R's moves the
+quantile by up to about 20 ulp.
+
+Effect: `qt(0.975, df)` for `df` 1 to 1000 is within `1e-13` (relative) of R; `catchCurve`'s
+confidence intervals are bit-identical in most cases and 1 to 3 ulp off in 6 of the 43;
+`summary.lm`'s p-values (catchCurve's `coefficients[4]` for a one-row matrix) within `1e-13`.
+All within `CLOSE`.
+
+### Result names
+
+`catchCurve` renames every element of its result equal to `L50`, `L75` or `L95` (`names(ret2)
+[which(ret2 %in% L50)] <- "L50"`, lines 672-674): when `L50` is NaN, every NaN element (`t50`,
+`t75`, ...) is called `L95` in the end (`catchcurve_two_lines_ogive_grep`). The values are
+unchanged; `SelectionOgive` has a field per value, so Rust has no such names. The reference
+script reads the values by position and records R's names.
+
 ### Formatting doubles as text
 
 R groups doubles by their text in two places of `lfqCreate` (reproduced behaviours 4, 6 and 7):
@@ -1438,6 +1687,13 @@ and the plus groups people type, are far from both.
 `rformat` (`ELEFAN`'s conversions; see "R's as.character and as.numeric of doubles (rformat)")
 reproduces both steps, as R computes them on x86_64; moving `lfqCreate` onto it, with
 `lfqModify`, which shares its code, is #38.
+
+`catchCurve` rounds its mid-lengths through text (`as.numeric(as.character(midLengths))`,
+after `strsplit(.., "\\+")` to drop a plus-group sign; lines 272-275), and `catch_curve` does it
+with `rformat`, so it gives R's classes: mid-lengths that differ from their 15-digit decimal
+take the decimal (`catchcurve_rounded_midlengths`, `cumsum(rep(0.7, 25))`), and a mid-length R
+writes with a positive exponent (`1e+05`) splits at the `+` into `1e`, which is NA
+(`catchcurve_scientific_midlengths`).
 
 ### Years before 1000 and after 9999
 
@@ -1471,6 +1727,10 @@ runs on without a warning (no case covers it).
 `optimise_inf`; R's `fcn1` warns for NaN and -Inf too, but those cases never evaluate there),
 where `roptim::optimize` replaces the value silently. `ELEFAN` warns "no non-missing arguments to
 max; returning -Inf" before it stops on data without a positive peak (`elefan_no_peaks`).
+`VBGF` warns "NaNs produced" for lengths above `Linf` in the closed form, and so `catchCurve`
+does for most data sets (lengths above `Linf`, and `log(1/Sobs - 1)` of `Sobs` above 1);
+`qt(0.975, 0)` warns too, and `catchcurve_auto_no_points` warns in `max()`. `age_at_length` and
+`catch_curve` return the same NaN without a warning.
 
 ### Input validation
 
@@ -1515,6 +1775,14 @@ nonsense from:
 | `lfqModify`'s `years` that are not whole numbers, or NA after the first | Never match a year | Not representable (`i32`) |
 | `lfqModify`'s subsets leaving no sample or no length class | Returns data without samples or length classes (`lfqmodify_alba_years_none`, `lfqmodify_alba_lmin_all`, `lfqmodify_alba_max_before_min`), or stops in a later step (`lfqmodify_alba_lmin_all_bin`) | `EmptySelection` |
 | `lfqModify`'s plus group of one length class over several samples | Adds the samples' counts together, and returns one count with every sampling date (`lfqmodify_alba_one_class_plus`) | `PlusGroupAcrossSamples` |
+| `VBGF(L = )` with `C > 1` and a missing length, or a missing `D` | `which.min` finds no length and drops it, so the ages no longer line up with the lengths | `MissingLengthNonMonotonic`, `MissingVbgfParameter` |
+| `VBGF(L = )`'s lookup table of more than 10^7 ages (`MAX_LOOKUP_AGES`, about 10^4 years) | Computed up to 2^31 - 1, as memory allows | `InvalidLookupTable`, `LookupTableError::TooMany` |
+| `VBGF(L = )`'s lookup table of a single age with `C <= 1` (`t0 - 1` within rounding of `tmax + 10`) | Returns a result of the wrong length | `InvalidLookupTable`, `LookupTableError::TooFew` |
+| `catchCurve`'s `catch_columns` or `reg_int` not whole, below 1 or NA | Stops ("catch_columns has to contain column numbers ...", "reg_int has to contain ...") | Not representable (`usize`); 0-based, so R's column or point 1 is Rust's 0 |
+| `reg_int` and `auto = TRUE` together | `reg_int` is checked (and can stop R), then `auto` replaces it | Not representable: `RegressionPoints` is one or the other |
+| `reg_num` other than the number of lines in `reg_int` | Fewer: the extra lines are ignored (but count for the ogive's `grep()`); more: "subscript out of bounds", or a single `reg_int` vector used for every line | Not representable: one line per pair; an empty list is `NoRegressionLine` |
+| `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable |
+| `catchCurve` with no mid-lengths | Stops in `strsplit` | `EmptyData` |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -1569,6 +1837,21 @@ The ported functions fail where R stops, with reworded messages:
 | `ELEFAN` (`lfqFitCurves`) | The anchors' `seq()` stops for a cell (`K = 0`) | `InvalidCohortCount` |
 | `ELEFAN` (cross, `seq`) | "'from' must be a finite number" (`K = 0`), "wrong sign in 'by' argument" (a negative `K`), "'by' argument is much too small" (a tiny `K`), for the lookup's anchors | `InvalidCrossGrid`, with `CohortSeqError` |
 | `ELEFAN` (`[1, ]`) | "subscript out of bounds" (no finite score: `ASP = 0`) | `NoElefanScore` |
+| `VBGF(L = )` | "Either length L or age t has to be provided to calculate the corresponding." (`L` empty, or `L[1]` NA) | `MissingFirstLength` |
+| `VBGF(L = )` | "You have to provide either Linf or Winf." | `MissingLinf` |
+| `VBGF(L = )` | `if`: "missing value where TRUE/FALSE needed" (`C` or `D` NA) | `MissingVbgfParameter` |
+| `VBGF(L = )` (`seq`) | "'from' must be a finite number", "wrong sign in 'by' argument", "'by' argument is much too small" (the lookup table) | `InvalidLookupTable` with `LookupTableError::NotFinite`, `WrongSign`, `TooMany` |
+| `VBGF(L = )` (`findInterval`) | "'vec' must be sorted non-decreasingly and not contain NAs" (`D != 1`) | `LookupTableUnsorted` |
+| `catchCurve` | "catch_columns selects columns of a catch matrix, but the catch is a vector ..." | `CatchColumnsWithVector` |
+| `catchCurve` | "catch_columns has to contain column numbers of the catch matrix (between 1 and n)." | `InvalidCatchColumn` |
+| `catchCurve` | "The catch curve with constant time interval is not applicable to length-frequency data. Please provide a catch vector." (a matrix without `catch_columns`) | `CatchMatrixWithoutColumns` |
+| `catchCurve` | "Age/length classes and catch vector do not have the same length!" | `CatchLengthMismatch` |
+| `catchCurve` | "You need to assign values to Linf and K for the catch curve based on length-frequency data! ..." | `MissingGrowthParameters` |
+| `catchCurve` (`checkRegInt`) | "reg_int has to contain the numbers of the first and last point used for the regression line (whole numbers between 1 and n, ...)" | `InvalidRegressionPoints` |
+| `catchCurve` (`auto`) | `:`: "NA/NaN argument" (fewer than two points) | `AutoRegressionFailed` |
+| `catchCurve` (`lm`) | "0 (non-NA) cases"; "NA/NaN/Inf in 'x'" or `'y'` | `RegressionNoCases`, `RegressionNotFinite` |
+| `catchCurve` | "It is not possible to estimate the selection ogive for the cumulative catch curve." | `OgiveWithCumulative` |
+| `catchCurve` (`model.frame`) | "variable lengths differ (found for 't_ogive')" | `OgiveLengthsDiffer` |
 
 `sample` checks `n`, then `size`, then `size > n`, then the probabilities, and so do `sample_int`
 and `sample_int_prob`. No case reaches `InvalidSampleSize` (R would allocate 2^31 values to get
@@ -1578,7 +1861,10 @@ there); a unit test does.
 (`InvalidSeed`), then the fitness; `ga()` checks `maxiter`, `elitism`, `pcrossover`,
 `pmutation`, then the bounds, and so does `GaOptions::check`.
 
-`VBGF` checks the ages before `Linf`, and so does `length_at_age`. `M_empirical` checks the
+`VBGF` checks the ages before `Linf`, and so does `length_at_age`; `age_at_length` checks the
+lengths, `Linf`, then `C` and `D`. `catch_curve` stops in R's order: the catch columns, the
+catch's length, `Linf` and `K`, the VBGF, every line's points, each line's regression, then the
+selection ogive. `M_empirical` checks the
 methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`. `lfqFitCurves`
 stops in R's order: the anchors (`seq`), then the curves (`VBGF`), then the bins
 (`findInterval`). `lfq_create` stops in R's order too: `seq()`'s checks,

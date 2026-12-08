@@ -1,0 +1,1 @@
+'vec' must be sorted non-decreasingly and not contain NAs

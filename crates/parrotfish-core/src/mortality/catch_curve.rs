@@ -1,0 +1,763 @@
+//! Total mortality Z from the length-converted catch curve: TropFishR's `catchCurve`
+//! (`R/catchCurve.R` at the pinned commit) for length-frequency data, with its selection
+//! ogive (`calc_ogive`).
+//!
+//! The catch of each length class is set against the relative age of the class: the age at its
+//! mid-length (`t_midL`), with `ln(C/dt)`, `dt` the time the fish take to grow through the
+//! class; or, for the cumulative catch curve, `ln(Linf - L)` of its lower length, with the
+//! logarithm of the catch of that class and every larger one. Z is the slope of a straight line
+//! through the points the user chooses (`reg_int`, or `auto`), fitted with R's `lm()`
+//! ([`crate::rstats::lm_line`]); its confidence interval takes R's `qt()`
+//! ([`crate::rstats::qt`]). The ages come from the inverse of the VBGF
+//! ([`crate::growth::age_at_length`]), seasonal when `C` is not 0.
+//!
+//! Not ported: the age-based catch curves (`param$age`), choosing the points on a plot
+//! (`identify()`), `binSize`, `boot` and the plot. The R behaviours reproduced on purpose are
+//! listed in TECHNICAL.md, "catchCurve".
+
+use ndarray::ArrayView2;
+
+use crate::error::{Error, Result};
+use crate::growth::{VbgfParams, age_at_length};
+use crate::rstats::{LineFit, lm_line, qt};
+use crate::{rformat, rnum};
+
+/// The catch of the length-frequency data: R's `param$catch`.
+#[derive(Debug, Clone, Copy)]
+pub enum Catch<'a> {
+    /// A catch vector: one catch per length class.
+    Vector(&'a [f64]),
+    /// A catch matrix: a row per length class, a column per sample. `catchCurve` takes the
+    /// columns in [`CatchCurveOptions::catch_columns`], and stops without them.
+    Matrix(ArrayView2<'a, f64>),
+}
+
+/// The growth parameters `catchCurve` takes from the data (`R/catchCurve.R`, lines 345-357):
+/// from `param$par` if the data has it, else from `param` itself.
+///
+/// `catchCurve` passes only these to `VBGF`: so `D` is 1, and a `t_anchor` in the data is not
+/// used.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CatchCurveGrowth {
+    /// `Linf`. NaN (R's NA or a missing `Linf`) stops the catch curve.
+    pub linf: f64,
+    /// `K`. NaN stops the catch curve.
+    pub k: f64,
+    /// `t0`: R's default 0.
+    pub t0: f64,
+    /// `C`, the amplitude of the seasonal oscillation: R's default 0 (no oscillation).
+    pub c: f64,
+    /// `ts`, the summer point: R's default 0.
+    pub ts: f64,
+}
+
+impl CatchCurveGrowth {
+    /// `Linf` and `K`, with R's defaults for the others: `t0 = 0`, `C = 0`, `ts = 0`.
+    pub fn new(linf: f64, k: f64) -> Self {
+        Self {
+            linf,
+            k,
+            t0: 0.0,
+            c: 0.0,
+            ts: 0.0,
+        }
+    }
+
+    fn vbgf(&self) -> VbgfParams {
+        VbgfParams {
+            t0: self.t0,
+            c: self.c,
+            ts: self.ts,
+            ..VbgfParams::new(self.linf, self.k)
+        }
+    }
+}
+
+/// The points each regression line goes through: R's `reg_int` (with `reg_num`) or `auto`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegressionPoints {
+    /// A regression line per pair: its first and last point, 0-based, in either order (R's
+    /// `reg_int`, counted from 1; `reg_num` is the number of pairs).
+    Lines(Vec<(usize, usize)>),
+    /// One line, from the point after the highest to the last point above 0.2 (R's `auto =
+    /// TRUE`).
+    Auto,
+}
+
+/// The arguments of `catchCurve` besides the data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatchCurveOptions {
+    /// `catch_columns`: the columns of a catch matrix to use, 0-based; several are summed.
+    /// `None` (or empty) for a catch vector. R's default `NA`.
+    pub catch_columns: Option<Vec<usize>>,
+    /// `cumulative`: the cumulative catch curve. R's default `FALSE`.
+    pub cumulative: bool,
+    /// `calc_ogive`: also estimate the selection ogive. R's default `FALSE`.
+    pub calc_ogive: bool,
+    /// `reg_int`, `reg_num` and `auto`: the points of the regression lines.
+    pub points: RegressionPoints,
+    /// `param$M`, natural mortality, if the data has a single one: each line's fishing
+    /// mortality is then `Z - M`.
+    pub m: Option<f64>,
+}
+
+impl CatchCurveOptions {
+    /// One regression line through the given points (0-based), with R's defaults otherwise.
+    pub fn new(points: RegressionPoints) -> Self {
+        Self {
+            catch_columns: None,
+            cumulative: false,
+            calc_ogive: false,
+            points,
+            m: None,
+        }
+    }
+}
+
+/// A regression line of the catch curve and the mortality it gives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegressionLine {
+    /// The points of the line, 0-based, as R's result gives them (`reg_int`): the first and
+    /// the last, sorted, for [`RegressionPoints::Lines`]; for `auto`, the point after each
+    /// highest point and each point with the largest age above 0.2, the first two of which make
+    /// the line (from the first to the second, so possibly downwards, and one past the last
+    /// point, which R's data frame gives as a missing row).
+    pub points: Vec<usize>,
+    /// The fit: R's `lm(yvar ~ xvar)` and `summary()` of it.
+    pub fit: LineFit,
+    /// `summary(lm)$coefficients[1]`: the intercept.
+    pub intercept: f64,
+    /// `summary(lm)$coefficients[2]`: the slope, or the intercept's standard error when the
+    /// line has a single point or every age alike (R indexes the matrix as a vector).
+    pub slope: f64,
+    /// `summary(lm)$coefficients[4]`: the slope's standard error (or, as for `slope`, the
+    /// intercept's p-value).
+    pub se_slope: f64,
+    /// `Z`: `abs(slope)`, times `K` for the cumulative catch curve.
+    pub z: f64,
+    /// `se`: `abs(se_slope)`, times `K` for the cumulative catch curve.
+    pub se: f64,
+    /// `confidenceInt`: `abs(slope) -/+ abs(se_slope) * qt(0.975, df)` with the residual degrees
+    /// of freedom; not times `K` for the cumulative catch curve, as in R.
+    pub conf_int: [f64; 2],
+    /// `FM`: `Z - M` when the data has `M`.
+    pub fm: Option<f64>,
+}
+
+/// The selection ogive (`calc_ogive = TRUE`), from the points below the regression line with
+/// the smallest point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectionOgive {
+    /// `intercept`: the intercept of the last regression line (R keeps the loop's last).
+    pub intercept: f64,
+    /// The fit of `ln(1/Sobs - 1)` against the ages: R's `linear_mod_sel`.
+    pub fit: LineFit,
+    /// `T1`: the fit's `coefficients[1]`.
+    pub t1: f64,
+    /// `T2`: `abs()` of the fit's `coefficients[2]`.
+    pub t2: f64,
+    /// `Sobs`: the observed selection of each point before the line's first.
+    pub sobs: Vec<f64>,
+    /// `ln_1_S_1`: `log(1/Sobs - 1)`, `+Inf` replaced by NaN (R's NA).
+    pub ln_1_s_1: Vec<f64>,
+    /// `Sest`: the estimated selection of each point, `1/(1 + exp(T1 - T2 * x))`.
+    pub sest: Vec<f64>,
+    /// `t50`: `T1/T2`.
+    pub t50: f64,
+    /// `t75`: `(T1 + log(3))/T2`.
+    pub t75: f64,
+    /// `t95`: `(T1 - log(1/0.95 - 1))/T2`.
+    pub t95: f64,
+    /// `L50`: the length at `t50`, `Linf * (1 - exp(-K * (t50 - t0)))`.
+    pub l50: f64,
+    /// `L75`: the length at `t75`.
+    pub l75: f64,
+    /// `L95`: the length at `t95`.
+    pub l95: f64,
+}
+
+/// The result of [`catch_curve`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatchCurve {
+    /// The points' x: the relative age at each mid-length (`t_midL`), or for the cumulative
+    /// catch curve `ln(Linf - L)` of each lower length (`ln_Linf_L`).
+    pub x: Vec<f64>,
+    /// The points' y: `ln(C/dt)` (`lnC_dt`, NaN where not finite), or for the cumulative catch
+    /// curve `ln C(L, Linf)` (`lnC`).
+    pub y: Vec<f64>,
+    /// The regression lines, in the order given.
+    pub lines: Vec<RegressionLine>,
+    /// The selection ogive, with `calc_ogive`.
+    pub ogive: Option<SelectionOgive>,
+}
+
+/// The length-converted catch curve: TropFishR's `catchCurve(param, catch_columns, cumulative,
+/// calc_ogive, reg_int, reg_num, auto)` (`R/catchCurve.R`) for length-frequency data
+/// (`param$midLengths`), without the plot.
+///
+/// Fails as R stops, in R's order: with `catch_columns` for a catch vector or beyond the
+/// matrix, a catch matrix without `catch_columns`, a catch of another length than the
+/// mid-lengths, a missing `Linf` or `K`, lengths `VBGF` cannot convert to ages (a single length
+/// class, for one), points of a regression line beyond the catch curve or equal, no point for
+/// `auto`, a regression `lm()` cannot fit, and a selection ogive for the cumulative catch
+/// curve. Rust also rejects empty mid-lengths and an empty list of lines.
+pub fn catch_curve(
+    mid_lengths: &[f64],
+    catch: Catch<'_>,
+    growth: &CatchCurveGrowth,
+    options: &CatchCurveOptions,
+) -> Result<CatchCurve> {
+    let n_samples = match catch {
+        Catch::Vector(_) => 1,
+        Catch::Matrix(m) => m.ncols(),
+    };
+    if mid_lengths.is_empty() {
+        return Err(Error::EmptyData {
+            n_lengths: 0,
+            n_samples,
+        });
+    }
+    // classes <- as.character(res$midLengths); classes.num <- as.numeric(do.call(rbind,
+    // strsplit(classes, split = "\\+"))[, 1]): the mid-lengths to 15 significant digits, and
+    // NA for those R writes with a positive exponent ("1e+05" splits into "1e" and "05")
+    let classes_num: Vec<f64> = mid_lengths
+        .iter()
+        .map(|&l| {
+            let class = rformat::as_character(l);
+            let first = class.split('+').next().unwrap_or_default();
+            rformat::as_numeric(first).unwrap_or(f64::NAN)
+        })
+        .collect();
+
+    // catch_columns requires a catch matrix (catch_columns[1] of an empty vector is NA)
+    let columns = options
+        .catch_columns
+        .as_deref()
+        .filter(|columns| !columns.is_empty());
+    if let Some(columns) = columns {
+        let Catch::Matrix(matrix) = catch else {
+            return Err(Error::CatchColumnsWithVector);
+        };
+        if let Some(&column) = columns.iter().find(|&&c| c >= matrix.ncols()) {
+            return Err(Error::InvalidCatchColumn {
+                column,
+                ncol: matrix.ncols(),
+            });
+        }
+    }
+
+    // The catch vector: the column, or the sum of the columns (rowSums(na.rm = TRUE), in the
+    // order given), and for the cumulative catch curve rev(cumsum(rev(.))). A matrix without
+    // catch_columns is R's constant parameter system, which stops for length data.
+    let catch: Vec<f64> = match (catch, columns) {
+        (Catch::Vector(v), _) => v.to_vec(),
+        (Catch::Matrix(_), None) => return Err(Error::CatchMatrixWithoutColumns),
+        (Catch::Matrix(m), Some([column])) => m.column(*column).to_vec(),
+        (Catch::Matrix(m), Some(columns)) => (0..m.nrows())
+            .map(|i| rnum::sum(columns.iter().map(|&j| m[[i, j]]).filter(|v| !v.is_nan())))
+            .collect(),
+    };
+    let catch = if options.cumulative {
+        let reversed: Vec<f64> = catch.iter().rev().copied().collect();
+        let mut cum = rnum::cumsum(&reversed);
+        cum.reverse();
+        cum
+    } else {
+        catch
+    };
+    // if(length(classes) != length(catch)) stop("Age/length classes and catch vector do not
+    // have the same length!")
+    if catch.len() != classes_num.len() {
+        return Err(Error::CatchLengthMismatch {
+            classes: classes_num.len(),
+            catch: catch.len(),
+        });
+    }
+
+    // if(is.null(Linf) || is.null(K) || any(is.na(c(Linf, K)))) stop(...)
+    let CatchCurveGrowth { linf, k, t0, .. } = *growth;
+    if linf.is_nan() || k.is_nan() {
+        return Err(Error::MissingGrowthParameters);
+    }
+    let vbgf = growth.vbgf();
+
+    // interval <- midLengths[2] - midLengths[1]; lowerLengths <- midLengths - (interval / 2)
+    let midl = &classes_num;
+    let n = midl.len();
+    let interval = if n > 1 { midl[1] - midl[0] } else { f64::NAN };
+    let lower: Vec<f64> = midl.iter().map(|&l| l - interval / 2.0).collect();
+    // t_L1 <- VBGF(param = list(Linf, K, t0, C, ts), L = lowerLengths)
+    let t_l1 = age_at_length(&vbgf, &lower)?;
+    // dt[x1] <- t_L1[x1+1] - t_L1[x1]; the last NA
+    let dt: Vec<f64> = (0..n)
+        .map(|i| {
+            if i + 1 < n {
+                t_l1[i + 1] - t_l1[i]
+            } else {
+                f64::NAN
+            }
+        })
+        .collect();
+    // ln_Linf_L <- log(Linf - lowerLengths)
+    let ln_linf_l: Vec<f64> = lower.iter().map(|&l| (linf - l).ln()).collect();
+    // t_midL <- VBGF(param = list(Linf, K, t0, C, ts), L = midLengths)
+    let t_mid_l = age_at_length(&vbgf, midl)?;
+
+    let (xvar, yvar) = if options.cumulative {
+        // lnC <- log(catch)
+        let ln_c: Vec<f64> = catch.iter().map(|c| c.ln()).collect();
+        (ln_linf_l, ln_c)
+    } else {
+        // lnC_dt <- log(catch / dt); lnC_dt[which(!is.finite(lnC_dt))] <- NA
+        let ln_c_dt: Vec<f64> = catch
+            .iter()
+            .zip(&dt)
+            .map(|(c, d)| {
+                let y = (c / d).ln();
+                if y.is_finite() { y } else { f64::NAN }
+            })
+            .collect();
+        (t_mid_l, ln_c_dt)
+    };
+
+    // The points of each line (cutterList), and the rows each regression takes.
+    let cutters: Vec<Vec<usize>> = match &options.points {
+        RegressionPoints::Lines(lines) => {
+            if lines.is_empty() {
+                return Err(Error::NoRegressionLine);
+            }
+            // checkRegInt: every line is checked, then sorted
+            lines
+                .iter()
+                .map(|&(first, last)| {
+                    if first >= n || last >= n || first == last {
+                        Err(Error::InvalidRegressionPoints {
+                            first,
+                            last,
+                            points: n,
+                        })
+                    } else {
+                        Ok(vec![first.min(last), first.max(last)])
+                    }
+                })
+                .collect::<Result<_>>()?
+        }
+        RegressionPoints::Auto => vec![auto_points(&xvar, &yvar)],
+    };
+
+    let mut lines = Vec::with_capacity(cutters.len());
+    for cutter in &cutters {
+        // df.CC.cut <- df.CC[cutter[1]:cutter[2], ]: in either direction, a row of NA
+        // beyond the last point; lm(yvar ~ xvar, data = df.CC.cut)
+        // fewer than two points (auto): cutter[2] is NA, and a:NA stops R ("NA/NaN argument")
+        let [a, b, ..] = cutter[..] else {
+            return Err(Error::AutoRegressionFailed);
+        };
+        let rows: Vec<usize> = if a <= b {
+            (a..=b).collect()
+        } else {
+            (b..=a).rev().collect()
+        };
+        let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
+        let x: Vec<f64> = rows.iter().map(|&i| at(&xvar, i)).collect();
+        let y: Vec<f64> = rows.iter().map(|&i| at(&yvar, i)).collect();
+        let fit = lm_line(&x, &y)?;
+        let intercept = fit.summary_coefficient(1);
+        let slope = fit.summary_coefficient(2);
+        let se_slope = fit.summary_coefficient(4);
+        let mut z = slope.abs();
+        let mut se = se_slope.abs();
+        // confi <- abs(se_slope_lm1) * qt(0.975, sum_lm1$df[2])
+        let df = u32::try_from(fit.df_residual).unwrap_or(u32::MAX);
+        let confi = se_slope.abs() * qt(0.975, df);
+        let conf_int = [z + -confi, z + confi];
+        if options.cumulative {
+            z *= k;
+            se *= k;
+        }
+        lines.push(RegressionLine {
+            points: cutter.clone(),
+            fit,
+            intercept,
+            slope,
+            se_slope,
+            z,
+            se,
+            conf_int,
+            fm: options.m.map(|m| z - m),
+        });
+    }
+
+    if options.calc_ogive && options.cumulative {
+        return Err(Error::OgiveWithCumulative);
+    }
+    let ogive = if options.calc_ogive {
+        Some(selection_ogive(
+            &cutters, &lines, &xvar, &dt, &catch, linf, k, t0,
+        )?)
+    } else {
+        None
+    };
+    Ok(CatchCurve {
+        x: xvar,
+        y: yvar,
+        lines,
+        ogive,
+    })
+}
+
+/// `auto = TRUE` (lines 525-535): `c(which(yvar == max(yvar, na.rm = TRUE)) + 1,
+/// which(xvar == max(xvar[which(yvar > 0.2)], na.rm = TRUE)))`, 0-based.
+#[allow(clippy::float_cmp)] // R compares exactly
+fn auto_points(xvar: &[f64], yvar: &[f64]) -> Vec<usize> {
+    // max(.., na.rm = TRUE): -Inf when nothing is left (R warns)
+    let max = |v: &mut dyn Iterator<Item = f64>| {
+        v.filter(|v| !v.is_nan()).fold(f64::NEG_INFINITY, f64::max)
+    };
+    let max_y = max(&mut yvar.iter().copied());
+    let max_x = max(&mut xvar
+        .iter()
+        .zip(yvar)
+        .filter(|(_, y)| **y > 0.2)
+        .map(|(x, _)| *x));
+    let mut cutter: Vec<usize> = (0..yvar.len())
+        .filter(|&i| yvar[i] == max_y)
+        .map(|i| i + 1)
+        .collect();
+    cutter.extend((0..xvar.len()).filter(|&i| xvar[i] == max_x));
+    cutter
+}
+
+/// The selection ogive (lines 612-681).
+#[allow(clippy::too_many_arguments, clippy::float_cmp)] // R's variables; R compares exactly
+fn selection_ogive(
+    cutters: &[Vec<usize>],
+    lines: &[RegressionLine],
+    xvar: &[f64],
+    dt: &[f64],
+    catch: &[f64],
+    linf: f64,
+    k: f64,
+    t0: f64,
+) -> Result<SelectionOgive> {
+    // mini <- min(unlist(cutterList)); ind: the lines whose points' decimals contain mini's
+    // (grep(mini, x), on R's point numbers, counted from 1)
+    let mini = cutters.iter().flatten().min().map_or(0, |m| m + 1);
+    let pattern = mini.to_string();
+    let ind: Vec<bool> = cutters
+        .iter()
+        .map(|c| c.iter().any(|p| (p + 1).to_string().contains(&pattern)))
+        .collect();
+    // cutter <- unlist(cutterList[ind]); cutter[1], counted from 1
+    let c1 = cutters
+        .iter()
+        .zip(&ind)
+        .filter(|(_, sel)| **sel)
+        .flat_map(|(c, _)| c.iter())
+        .next()
+        .map_or(1, |c| c + 1);
+    // 1:(cutter[1] - 1), which is c(1, 0) (the first point) for cutter[1] = 1; NA beyond
+    let idx: Vec<usize> = if c1 == 1 {
+        vec![0]
+    } else {
+        (0..c1 - 1).collect()
+    };
+    let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
+    let mut t_ogive: Vec<f64> = idx.iter().map(|&i| at(xvar, i)).collect();
+    let dt_ogive: Vec<f64> = idx.iter().map(|&i| at(dt, i)).collect();
+    let catch_ogive: Vec<f64> = idx.iter().map(|&i| at(catch, i)).collect();
+
+    // Sobs <- catch_ogive/(dt_ogive * exp(unlist(intercept_lm1List[ind]) -
+    //                                     unlist(Z_lm1List[ind]) * t_ogive)), recycled as R does
+    let (intercepts, zs): (Vec<f64>, Vec<f64>) = lines
+        .iter()
+        .zip(&ind)
+        .filter(|(_, sel)| **sel)
+        .map(|(l, _)| (l.intercept, l.z))
+        .unzip();
+    let len = t_ogive.len().max(zs.len());
+    // exp() of a single value is C's, of several R's
+    let exp: fn(f64) -> f64 = if len == 1 { f64::exp } else { rnum::exp };
+    let sobs: Vec<f64> = (0..len)
+        .map(|i| {
+            let zt = zs[i % zs.len()] * t_ogive[i % t_ogive.len()];
+            let e = exp(intercepts[i % intercepts.len()] - zt);
+            catch_ogive[i % catch_ogive.len()] / (dt_ogive[i % dt_ogive.len()] * e)
+        })
+        .collect();
+    // ln_1_S_1 <- log((1/Sobs) - 1); +Inf (not -Inf) to NA, in ln_1_S_1 and t_ogive
+    let ln_1_s_1: Vec<f64> = sobs
+        .iter()
+        .map(|s| {
+            let v = ((1.0 / s) - 1.0).ln();
+            if v == f64::INFINITY { f64::NAN } else { v }
+        })
+        .collect();
+    for t in &mut t_ogive {
+        if *t == f64::INFINITY {
+            *t = f64::NAN;
+        }
+    }
+    // lm(ln_1_S_1 ~ t_ogive): model.frame stops when they differ in length
+    if ln_1_s_1.len() != t_ogive.len() {
+        return Err(Error::OgiveLengthsDiffer {
+            x: t_ogive.len(),
+            y: ln_1_s_1.len(),
+        });
+    }
+    let fit = lm_line(&t_ogive, &ln_1_s_1)?;
+    let t1 = fit.summary_coefficient(1);
+    let t2 = fit.summary_coefficient(2).abs();
+    // Sest <- 1/(1+exp(T1 - T2*xvar))
+    let exp: fn(f64) -> f64 = if xvar.len() == 1 { f64::exp } else { rnum::exp };
+    let sest: Vec<f64> = xvar
+        .iter()
+        .map(|&x| 1.0 / (1.0 + exp(t1 - t2 * x)))
+        .collect();
+    let t50 = t1 / t2;
+    let t75 = (t1 + 3.0_f64.ln()) / t2;
+    let t95 = (t1 - ((1.0 / 0.95) - 1.0_f64).ln()) / t2;
+    // Linf*(1-exp(-K*(t50-t0))), a scalar: C's exp
+    let length_at = |t: f64| linf * (1.0 - (-k * (t - t0)).exp());
+    Ok(SelectionOgive {
+        intercept: lines.last().map_or(f64::NAN, |l| l.intercept),
+        fit,
+        t1,
+        t2,
+        sobs,
+        ln_1_s_1,
+        sest,
+        t50,
+        t75,
+        t95,
+        l50: length_at(t50),
+        l75: length_at(t75),
+        l95: length_at(t95),
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::float_cmp)] // exact values are meant
+mod tests {
+    use super::*;
+    use ndarray::array;
+
+    /// test-mortality.R's make_length_catch(): 2 cm classes, the numbers dying in each class
+    /// for Z = 0.8, Linf = 60, K = 0.4.
+    fn length_catch() -> (Vec<f64>, Vec<f64>) {
+        let (z, linf, k) = (0.8, 60.0_f64, 0.4);
+        let ml: Vec<f64> = (0..26).map(|i| 5.0 + 2.0 * f64::from(i)).collect();
+        let catch = ml
+            .iter()
+            .map(|&l| {
+                let t_low = -(1.0 - (l - 1.0) / linf).ln() / k;
+                let t_up = -(1.0 - (l + 1.0) / linf).ln() / k;
+                1e5 * ((-z * t_low).exp() - (-z * t_up).exp())
+            })
+            .collect();
+        (ml, catch)
+    }
+
+    fn lines(points: &[(usize, usize)]) -> CatchCurveOptions {
+        CatchCurveOptions::new(RegressionPoints::Lines(points.to_vec()))
+    }
+
+    #[test]
+    fn recovers_z_as_test_mortality_does() {
+        // test-mortality.R: expect_equal(res$Z, 0.8, tolerance = 0.05) for reg_int = c(3, 20)
+        let (ml, catch) = length_catch();
+        let growth = CatchCurveGrowth::new(60.0, 0.4);
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &lines(&[(2, 19)])).unwrap();
+        assert!((res.lines[0].z - 0.8).abs() < 0.05, "{}", res.lines[0].z);
+        assert_eq!(res.x.len(), 26);
+        let [lo, hi] = res.lines[0].conf_int;
+        assert!(lo < res.lines[0].z && res.lines[0].z < hi);
+        // reg_int in either order
+        let reversed =
+            catch_curve(&ml, Catch::Vector(&catch), &growth, &lines(&[(19, 2)])).unwrap();
+        assert_eq!(reversed.lines[0].z, res.lines[0].z);
+        assert_eq!(reversed.lines[0].points, [2, 19]);
+        // the cumulative catch curve: Z near 0.8 too, and its confidence interval not times K
+        let cumulative = CatchCurveOptions {
+            cumulative: true,
+            ..lines(&[(2, 19)])
+        };
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &cumulative).unwrap();
+        let line = &res.lines[0];
+        assert!((line.z - 0.8).abs() < 0.05, "{}", line.z);
+        assert_eq!(line.z, line.slope.abs() * 0.4);
+        assert!(line.conf_int[0] < line.slope.abs() && line.slope.abs() < line.conf_int[1]);
+    }
+
+    #[test]
+    fn stops_where_r_stops() {
+        let (ml, catch) = length_catch();
+        let growth = CatchCurveGrowth::new(60.0, 0.4);
+        let cc = |o: &CatchCurveOptions| catch_curve(&ml, Catch::Vector(&catch), &growth, o);
+        assert_eq!(
+            cc(&lines(&[(2, 26)])),
+            Err(Error::InvalidRegressionPoints {
+                first: 2,
+                last: 26,
+                points: 26
+            })
+        );
+        assert!(matches!(
+            cc(&lines(&[(2, 2)])),
+            Err(Error::InvalidRegressionPoints { .. })
+        ));
+        // every line is checked first
+        assert!(matches!(
+            cc(&lines(&[(2, 9), (4, 29)])),
+            Err(Error::InvalidRegressionPoints { first: 4, .. })
+        ));
+        assert_eq!(cc(&lines(&[])), Err(Error::NoRegressionLine));
+        let with_columns = CatchCurveOptions {
+            catch_columns: Some(vec![0]),
+            ..lines(&[(2, 19)])
+        };
+        assert_eq!(cc(&with_columns), Err(Error::CatchColumnsWithVector));
+        let ogive_cumulative = CatchCurveOptions {
+            cumulative: true,
+            calc_ogive: true,
+            ..lines(&[(2, 19)])
+        };
+        assert_eq!(cc(&ogive_cumulative), Err(Error::OgiveWithCumulative));
+        let no_linf = CatchCurveGrowth::new(f64::NAN, 0.4);
+        assert_eq!(
+            catch_curve(&ml, Catch::Vector(&catch), &no_linf, &lines(&[(2, 19)])),
+            Err(Error::MissingGrowthParameters)
+        );
+        assert_eq!(
+            catch_curve(&ml, Catch::Vector(&catch[1..]), &growth, &lines(&[(2, 19)])),
+            Err(Error::CatchLengthMismatch {
+                classes: 26,
+                catch: 25
+            })
+        );
+        // a single class: no interval, so VBGF gets a NaN first length
+        assert_eq!(
+            catch_curve(&[10.5], Catch::Vector(&[5.0]), &growth, &lines(&[(0, 0)])),
+            Err(Error::MissingFirstLength)
+        );
+        assert!(matches!(
+            catch_curve(&[], Catch::Vector(&[]), &growth, &lines(&[(0, 1)])),
+            Err(Error::EmptyData { n_lengths: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn takes_the_columns_of_a_catch_matrix() {
+        let ml = [10.5, 11.5, 12.5, 13.5, 14.5, 15.5];
+        let m = array![
+            [5.0, 1.0],
+            [40.0, f64::NAN],
+            [30.0, 3.0],
+            [20.0, 2.0],
+            [10.0, 1.0],
+            [5.0, 0.5]
+        ];
+        let growth = CatchCurveGrowth::new(30.0, 0.5);
+        let opts = |columns: Vec<usize>| CatchCurveOptions {
+            catch_columns: Some(columns),
+            ..lines(&[(1, 5)])
+        };
+        let cc = |o: &CatchCurveOptions| catch_curve(&ml, Catch::Matrix(m.view()), &growth, o);
+        assert_eq!(cc(&lines(&[(1, 5)])), Err(Error::CatchMatrixWithoutColumns));
+        assert_eq!(
+            cc(&opts(vec![0, 2])),
+            Err(Error::InvalidCatchColumn { column: 2, ncol: 2 })
+        );
+        // one column as it is; two summed with NaN left out (rowSums(na.rm = TRUE))
+        // (the last point's y is NaN, dt being NA there, so compare the lines)
+        let one = cc(&opts(vec![0])).unwrap();
+        let first: Vec<f64> = m.column(0).to_vec();
+        let vector = catch_curve(&ml, Catch::Vector(&first), &growth, &lines(&[(1, 5)]));
+        assert_eq!(one.lines, vector.unwrap().lines);
+        let both = cc(&opts(vec![1, 0])).unwrap();
+        let summed = [6.0, 40.0, 33.0, 22.0, 11.0, 5.5];
+        let vector = catch_curve(&ml, Catch::Vector(&summed), &growth, &lines(&[(1, 5)]));
+        assert_eq!(both.lines, vector.unwrap().lines);
+    }
+
+    #[test]
+    fn mid_lengths_go_through_r_text() {
+        // as.character(1e5) is "1e+05", which strsplit(, "\\+") cuts to "1e": NA, so its
+        // lower length, age and dt are NaN, and so are the points around it
+        let ml: Vec<f64> = (0..11).map(|i| 99995.0 + f64::from(i)).collect();
+        let catch = [
+            5.0, 10.0, 20.0, 40.0, 35.0, 30.0, 25.0, 20.0, 15.0, 10.0, 5.0,
+        ];
+        let growth = CatchCurveGrowth::new(2e5, 0.1);
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &lines(&[(4, 10)])).unwrap();
+        assert!(res.x[5].is_nan() && res.y[4].is_nan() && res.y[5].is_nan());
+        assert!(res.x[4].is_finite() && res.y[6].is_finite());
+        // 0.1 + 0.2 is 0.3 to 15 digits: the classes are the decimals
+        let ml = [0.1 + 0.2, 0.4, 0.5, 0.6, 0.7];
+        let res = catch_curve(
+            &ml,
+            Catch::Vector(&[5.0, 9.0, 7.0, 5.0, 3.0]),
+            &CatchCurveGrowth::new(1.0, 0.5),
+            &lines(&[(1, 3)]),
+        )
+        .unwrap();
+        let exact = catch_curve(
+            &[0.3, 0.4, 0.5, 0.6, 0.7],
+            Catch::Vector(&[5.0, 9.0, 7.0, 5.0, 3.0]),
+            &CatchCurveGrowth::new(1.0, 0.5),
+            &lines(&[(1, 3)]),
+        )
+        .unwrap();
+        assert_eq!(res.lines, exact.lines);
+    }
+
+    #[test]
+    fn auto_takes_the_point_after_the_highest() {
+        // R: auto_points for y peaking at point 3 (0-based 2), last y above 0.2 at point 6
+        let x = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+        let y = [1.0, 2.0, 5.0, 4.0, 3.0, 1.0, 0.1];
+        assert_eq!(auto_points(&x, &y), [3, 5]);
+        // ties: every highest point, then every largest x
+        let y = [1.0, 5.0, 5.0, 4.0, f64::NAN, 1.0, 0.1];
+        assert_eq!(auto_points(&x, &y), [2, 3, 5]);
+        // nothing above 0.2: max(numeric(0)) is -Inf, which no x equals
+        assert_eq!(auto_points(&x, &[0.1; 7]), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(auto_points(&x, &[f64::NAN; 7]), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn auto_without_a_last_point_stops() {
+        let ml: Vec<f64> = (0..11).map(|i| 10.5 + f64::from(i)).collect();
+        let growth = CatchCurveGrowth::new(100.0, 0.1);
+        let opts = CatchCurveOptions::new(RegressionPoints::Auto);
+        // no catch: every ln(C/dt) is NA, so auto finds no point at all
+        let res = catch_curve(&ml, Catch::Vector(&[0.0; 11]), &growth, &opts);
+        assert_eq!(res, Err(Error::AutoRegressionFailed));
+    }
+
+    #[test]
+    fn grep_selects_the_lines_for_the_ogive() {
+        // two_lines_ogive_grep: mini 3 is in 3 and in 13
+        let (ml, catch) = length_catch();
+        let growth = CatchCurveGrowth::new(60.0, 0.4);
+        let opts = CatchCurveOptions {
+            calc_ogive: true,
+            ..lines(&[(2, 7), (12, 20)])
+        };
+        // two intercepts recycled over two points below point 3: Sobs of length 2
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &opts).unwrap();
+        let ogive = res.ogive.unwrap();
+        assert_eq!(ogive.sobs.len(), 2);
+        assert_eq!(ogive.intercept, res.lines[1].intercept);
+        // the first line alone, starting at point 1: 1:0 takes the first point only
+        let opts = CatchCurveOptions {
+            calc_ogive: true,
+            ..lines(&[(0, 20)])
+        };
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &opts);
+        // one point, so its regression has no slope: R gets NaN estimates, not an error
+        let ogive = res.unwrap().ogive.unwrap();
+        assert_eq!(ogive.sobs.len(), 1);
+        assert_eq!(ogive.fit.rank, 1);
+    }
+}

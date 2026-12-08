@@ -1,0 +1,1 @@
+catch_columns selects columns of a catch matrix, but the catch is a vector (e.g. after lfqModify(..., vectorise_catch = TRUE) with data of a single year). Remove the argument catch_columns.
