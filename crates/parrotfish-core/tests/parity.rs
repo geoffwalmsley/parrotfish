@@ -9,10 +9,11 @@
 //! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`;
 //!   `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s
 //!   `agemax`, `ncohort`, curve times and cohorts, and the cells hit; `lfqCreate`'s and
-//!   `lfqModify`'s mid-lengths, dates and catch; R's errors.
-//! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates, and
-//!   `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`:
-//!   `|rust - r| <= 1e-12 |r| + 1e-12`.
+//!   `lfqModify`'s mid-lengths, dates and catch; `catchCurve`'s regression points and degrees
+//!   of freedom; R's errors.
+//! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths and ages at length, `M_empirical`'s
+//!   estimates, `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`, and
+//!   `catchCurve`'s points, lines and selection ogive: `|rust - r| <= 1e-12 |r| + 1e-12`.
 //! - `EXACT`, bit for bit: every value of the `rrandom` family (`parity/rrandom.rs`), whose
 //!   `GA::ga()` runs go through `parrotfish_core::ga`.
 //! - `ELEFAN_GA` (`parity/elefan_ga.rs`): the estimates, bounds, solutions, last population and
@@ -33,17 +34,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
+use ndarray::Array2;
 use parrotfish_core::elefan::{
     FitCurves, FitCurvesData, FitCurvesOptions, GrowthParams, RestructureOptions, Restructured,
     lfq_restructure,
 };
-use parrotfish_core::growth::{VbgfParams, length_at_age};
+use parrotfish_core::growth::{VbgfParams, age_at_length, length_at_age};
 use parrotfish_core::lfq::{
     Aggregate, CreateOptions, LengthUnit, Measurements, ModifyOptions, lfq_create, lfq_modify,
 };
-use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
+use parrotfish_core::mortality::{
+    Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, EmpiricalInputs, EmpiricalM,
+    EmpiricalMethod, RegressionPoints, catch_curve, m_empirical,
+};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
-use parrotfish_core::{CohortSeqError, Error, GaSettingError, LfqData, date_to_year_decimal};
+use parrotfish_core::{
+    CohortSeqError, Error, GaSettingError, LfqData, LookupTableError, date_to_year_decimal,
+};
 
 #[path = "parity/elefan.rs"]
 mod elefan;
@@ -104,7 +111,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 12] = [
+const FAMILIES: [Family; 14] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -164,6 +171,16 @@ const FAMILIES: [Family; 12] = [
         name: "lfqmodify",
         r_function: "lfqModify",
         check: check_lfqmodify,
+    },
+    Family {
+        name: "ageatlength",
+        r_function: "VBGF(L = )",
+        check: check_ageatlength,
+    },
+    Family {
+        name: "catchcurve",
+        r_function: "catchCurve",
+        check: check_catchcurve,
     },
 ];
 
@@ -328,6 +345,51 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             CohortSeqError::TooMany => "'by' argument is much too small",
         }),
         Error::NoElefanScore => r_message == "subscript out of bounds",
+        // VBGF(L = ) and catchCurve
+        Error::MissingFirstLength => {
+            r_message.contains("Either length L or age t has to be provided")
+        }
+        Error::MissingVbgfParameter(_) => {
+            r_message.contains("missing value where TRUE/FALSE needed")
+        }
+        Error::InvalidLookupTable { reason, .. } => match reason {
+            LookupTableError::NotFinite => r_message.contains("'from' must be a finite number"),
+            LookupTableError::WrongSign => r_message.contains("wrong sign in 'by' argument"),
+            LookupTableError::TooMany => {
+                r_message.contains("'by' argument is much too small")
+                    || r_message.contains("invalid '(to - from)/by'")
+            }
+            _ => false,
+        },
+        Error::LookupTableUnsorted => {
+            r_message.contains("'vec' must be sorted non-decreasingly and not contain NAs")
+        }
+        Error::RegressionNoCases => r_message.contains("0 (non-NA) cases"),
+        Error::RegressionNotFinite { variable } => {
+            r_message.contains(&format!("NA/NaN/Inf in '{variable}'"))
+        }
+        Error::CatchColumnsWithVector => r_message
+            .contains("catch_columns selects columns of a catch matrix, but the catch is a vector"),
+        Error::InvalidCatchColumn { ncol, .. } => r_message.contains(&format!(
+            "catch_columns has to contain column numbers of the catch matrix (between 1 and {ncol})."
+        )),
+        Error::CatchMatrixWithoutColumns => r_message.contains(
+            "The catch curve with constant time interval is not applicable to length-frequency data",
+        ),
+        Error::CatchLengthMismatch { .. } => {
+            r_message.contains("Age/length classes and catch vector do not have the same length!")
+        }
+        Error::MissingGrowthParameters => {
+            r_message.contains("You need to assign values to Linf and K")
+        }
+        Error::InvalidRegressionPoints { points, .. } => r_message.contains(&format!(
+            "reg_int has to contain the numbers of the first and last point used for the regression line (whole numbers between 1 and {points},"
+        )),
+        Error::NoRegressionLine => r_message.contains("subscript out of bounds"),
+        Error::AutoRegressionFailed => r_message.contains("NA/NaN argument"),
+        Error::OgiveWithCumulative => r_message
+            .contains("It is not possible to estimate the selection ogive for the cumulative"),
+        Error::OgiveLengthsDiffer { .. } => r_message.contains("variable lengths differ"),
         _ => false,
     }
 }
@@ -704,6 +766,28 @@ struct CloseCount {
 }
 
 impl CloseCount {
+    /// The case's summary line, or its problems.
+    fn finish(
+        self,
+        what: &str,
+        warnings: &str,
+        mut problems: Vec<String>,
+    ) -> Result<Checked, String> {
+        if problems.is_empty() {
+            Ok(Checked {
+                line: format!(
+                    "{what} {}/{} identical (max |diff| {:.1e}){warnings}",
+                    self.identical, self.values, self.max_abs
+                ),
+                identical: self.identical,
+                values: self.values,
+            })
+        } else {
+            problems.truncate(10);
+            Err(problems.join("; "))
+        }
+    }
+
     fn check(&mut self, what: &str, rust: f64, r: f64, problems: &mut Vec<String>) {
         self.values += 1;
         if identical(rust, r) {
@@ -1036,6 +1120,307 @@ fn check_lfqmodify(_case: &Case, dir: &Path) -> Result<Checked, String> {
     }
     let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
     compare_lfq(&rust, dir, &warnings)
+}
+
+// ---- VBGF, age at length -----------------------------------------------------------------
+
+fn read_numbers(path: &Path) -> Result<Vec<f64>, String> {
+    read_column(path)?
+        .iter()
+        .map(|v| parse_r_number(v))
+        .collect()
+}
+
+fn check_ageatlength(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let par = read_vbgf_params(dir)?;
+    let l = read_numbers(&dir.join("L.csv"))?;
+    let result = age_at_length(&par, &l);
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error);
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    let r_t = read_numbers(&dir.join("t.csv"))?;
+    if rust.len() != r_t.len() {
+        return Err(format!("{} ages, R {}", rust.len(), r_t.len()));
+    }
+    let mut problems = Vec::new();
+    let mut count = CloseCount::default();
+    for (i, (&a, &b)) in rust.iter().zip(&r_t).enumerate() {
+        count.check(&format!("t[{i}] (L = {})", l[i]), a, b, &mut problems);
+    }
+    count.finish("t", &warnings, problems)
+}
+
+// ---- catchCurve ---------------------------------------------------------------------------
+
+/// The `name,value` rows of a file R wrote.
+fn read_name_values(path: &Path) -> Result<Vec<(String, String)>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    text.lines()
+        .skip(1)
+        .map(|line| {
+            line.split_once(',')
+                .map(|(n, v)| (n.to_owned(), v.to_owned()))
+                .ok_or_else(|| format!("{}: '{line}'", path.display()))
+        })
+        .collect()
+}
+
+/// R's point or column number (from 1) as Rust's index (from 0).
+fn r_index(s: &str) -> Result<usize, String> {
+    let v = parse_r_number(s)?;
+    if v >= 1.0 && v == v.floor() && v < 1e9 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Ok(v as usize - 1)
+    } else {
+        Err(format!("R's index {s} has no Rust counterpart"))
+    }
+}
+
+/// The inputs of a catchCurve case: mid-lengths, the catch (a vector when its one column is
+/// named `catch`), the growth parameters and the options.
+type CatchCurveInputs = (
+    Vec<f64>,
+    Array2<f64>,
+    bool,
+    CatchCurveGrowth,
+    CatchCurveOptions,
+);
+
+fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
+    let mid_lengths = read_numbers(&dir.join("midlengths.csv"))?;
+    let text = fs::read_to_string(dir.join("catch.csv")).map_err(|e| e.to_string())?;
+    let mut lines = text.lines();
+    let header = lines.next().ok_or("catch.csv: empty")?;
+    let ncol = header.split(',').count();
+    let values = lines
+        .flat_map(|line| line.split(','))
+        .map(parse_r_number)
+        .collect::<Result<Vec<f64>, _>>()?;
+    let catch = Array2::from_shape_vec((values.len() / ncol, ncol), values)
+        .map_err(|e| format!("catch.csv: {e}"))?;
+    let vector = header == "catch";
+
+    let mut growth = CatchCurveGrowth::new(f64::NAN, f64::NAN);
+    let mut m = None;
+    for (name, value) in read_name_values(&dir.join("param.csv"))? {
+        let v = parse_r_number(&value)?;
+        match name.as_str() {
+            "Linf" => growth.linf = v,
+            "K" => growth.k = v,
+            "t0" => growth.t0 = v,
+            "C" => growth.c = v,
+            "ts" => growth.ts = v,
+            "M" => m = Some(v),
+            other => return Err(format!("param.csv: unknown parameter {other}")),
+        }
+    }
+
+    let mut options = CatchCurveOptions::new(RegressionPoints::Lines(Vec::new()));
+    options.m = m;
+    let (mut reg_int, mut reg_num, mut auto) = (Vec::new(), 1, false);
+    for (name, value) in read_name_values(&dir.join("options.csv"))? {
+        match name.as_str() {
+            "catch_columns" if value == "NA" => options.catch_columns = None,
+            "catch_columns" => {
+                options.catch_columns = Some(
+                    value
+                        .split(' ')
+                        .map(r_index)
+                        .collect::<Result<Vec<usize>, _>>()?,
+                );
+            }
+            "cumulative" => options.cumulative = value == "TRUE",
+            "calc_ogive" => options.calc_ogive = value == "TRUE",
+            "reg_int" if value.is_empty() => {}
+            "reg_int" => {
+                for pair in value.split(';') {
+                    let p: Vec<usize> = pair.split(' ').map(r_index).collect::<Result<_, _>>()?;
+                    let [a, b] = p[..] else {
+                        return Err(format!("reg_int '{pair}' is not a pair"));
+                    };
+                    reg_int.push((a, b));
+                }
+            }
+            "reg_num" => reg_num = r_index(&value)? + 1,
+            "auto" => auto = value == "TRUE",
+            other => return Err(format!("options.csv: unknown argument {other}")),
+        }
+    }
+    // Rust has one line per pair, or one for auto: R's reg_num must agree.
+    options.points = if auto {
+        if !reg_int.is_empty() || reg_num != 1 {
+            return Err("auto with reg_int or reg_num has no Rust counterpart".into());
+        }
+        RegressionPoints::Auto
+    } else {
+        if reg_int.len() != reg_num {
+            return Err(format!(
+                "{} lines in reg_int but reg_num {reg_num}: no Rust counterpart",
+                reg_int.len()
+            ));
+        }
+        RegressionPoints::Lines(reg_int)
+    };
+    Ok((mid_lengths, catch, vector, growth, options))
+}
+
+fn read_rows(path: &Path) -> Result<Vec<Vec<String>>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(text
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').map(str::to_owned).collect())
+        .collect())
+}
+
+fn compare_catchcurve(rust: &CatchCurve, dir: &Path) -> Result<CloseCount, Vec<String>> {
+    let mut problems = Vec::new();
+    let mut count = CloseCount::default();
+    let num = |s: &str, problems: &mut Vec<String>| {
+        parse_r_number(s).unwrap_or_else(|e| {
+            problems.push(e);
+            f64::NAN
+        })
+    };
+    let rows = |file: &str, problems: &mut Vec<String>| {
+        read_rows(&dir.join(file)).unwrap_or_else(|e| {
+            problems.push(e);
+            Vec::new()
+        })
+    };
+
+    let points = rows("points.csv", &mut problems);
+    if points.len() == rust.x.len() {
+        for (i, p) in points.iter().enumerate() {
+            let (x, y) = (num(&p[0], &mut problems), num(&p[1], &mut problems));
+            count.check(&format!("x[{i}]"), rust.x[i], x, &mut problems);
+            count.check(&format!("y[{i}]"), rust.y[i], y, &mut problems);
+        }
+    } else {
+        problems.push(format!("{} points, R {}", rust.x.len(), points.len()));
+    }
+
+    let lines = rows("lines.csv", &mut problems);
+    if lines.len() == rust.lines.len() {
+        for (i, (r, line)) in lines.iter().zip(&rust.lines).enumerate() {
+            // from, to and df: EXACT
+            let from = line.points.first().map(|p| (p + 1).to_string());
+            let to = line.points.get(1).map(|p| (p + 1).to_string());
+            if from.as_deref() != Some(r[0].as_str()) || to.as_deref() != Some(r[1].as_str()) {
+                problems.push(format!(
+                    "line {i}: points {:?}, R {}-{}",
+                    line.points, r[0], r[1]
+                ));
+            }
+            if line.fit.df_residual.to_string() != r[6] {
+                problems.push(format!("line {i}: df {}, R {}", line.fit.df_residual, r[6]));
+            }
+            let values = [
+                ("intercept", line.intercept, &r[2]),
+                ("slope", line.slope, &r[3]),
+                ("se_slope", line.se_slope, &r[4]),
+                ("r_squared", line.fit.r_squared, &r[5]),
+                ("Z", line.z, &r[7]),
+                ("se", line.se, &r[8]),
+                ("ci_low", line.conf_int[0], &r[9]),
+                ("ci_high", line.conf_int[1], &r[10]),
+                ("FM", line.fm.unwrap_or(f64::NAN), &r[11]),
+            ];
+            for (what, a, b) in values {
+                let b = num(b, &mut problems);
+                count.check(&format!("line {i} {what}"), a, b, &mut problems);
+            }
+        }
+    } else {
+        problems.push(format!("{} lines, R {}", rust.lines.len(), lines.len()));
+    }
+
+    let ogive_file = dir.join("ogive.csv");
+    match (&rust.ogive, ogive_file.is_file()) {
+        (None, false) => {}
+        (Some(o), true) => {
+            let r = rows("ogive.csv", &mut problems);
+            let rust_values = [
+                ("intercept", o.intercept),
+                ("T1", o.t1),
+                ("T2", o.t2),
+                ("t50", o.t50),
+                ("t75", o.t75),
+                ("t95", o.t95),
+                ("L50", o.l50),
+                ("L75", o.l75),
+                ("L95", o.l95),
+            ];
+            if r.len() == rust_values.len() {
+                for ((name, a), row) in rust_values.iter().zip(&r) {
+                    if row[0] != *name {
+                        problems.push(format!("ogive.csv: {} for {name}", row[0]));
+                    }
+                    let b = num(&row[1], &mut problems);
+                    count.check(name, *a, b, &mut problems);
+                }
+            } else {
+                problems.push(format!("ogive.csv: {} rows", r.len()));
+            }
+            let sobs = rows("sobs.csv", &mut problems);
+            if sobs.len() == o.sobs.len() {
+                for (i, row) in sobs.iter().enumerate() {
+                    let (s, l) = (num(&row[0], &mut problems), num(&row[1], &mut problems));
+                    count.check(&format!("Sobs[{i}]"), o.sobs[i], s, &mut problems);
+                    count.check(&format!("ln_1_S_1[{i}]"), o.ln_1_s_1[i], l, &mut problems);
+                }
+            } else {
+                problems.push(format!("{} Sobs, R {}", o.sobs.len(), sobs.len()));
+            }
+            let sest = rows("sest.csv", &mut problems);
+            if sest.len() == o.sest.len() {
+                for (i, row) in sest.iter().enumerate() {
+                    let s = num(&row[0], &mut problems);
+                    count.check(&format!("Sest[{i}]"), o.sest[i], s, &mut problems);
+                }
+            } else {
+                problems.push(format!("{} Sest, R {}", o.sest.len(), sest.len()));
+            }
+        }
+        (rust_ogive, _) => problems.push(format!(
+            "selection ogive: Rust {}, R {}",
+            rust_ogive.is_some(),
+            ogive_file.is_file()
+        )),
+    }
+    if problems.is_empty() {
+        Ok(count)
+    } else {
+        Err(problems)
+    }
+}
+
+fn check_catchcurve(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let (mid_lengths, catch, vector, growth, options) = read_catchcurve_inputs(dir)?;
+    let catch = if vector {
+        Catch::Vector(catch.as_slice().ok_or("catch.csv: not contiguous")?)
+    } else {
+        Catch::Matrix(catch.view())
+    };
+    let result = catch_curve(&mid_lengths, catch, &growth, &options);
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error).map(|mut c| {
+            c.line.push_str(&warnings);
+            c
+        });
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    let count = compare_catchcurve(&rust, dir).map_err(|mut p| {
+        p.truncate(10);
+        p.join("; ")
+    })?;
+    let z: Vec<String> = rust.lines.iter().map(|l| format!("{:.6}", l.z)).collect();
+    count.finish(&format!("Z {}:", z.join(" ")), &warnings, Vec::new())
 }
 
 // ---- the tests ---------------------------------------------------------------------------

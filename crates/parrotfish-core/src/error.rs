@@ -374,6 +374,139 @@ pub enum Error {
         /// Number of samples.
         n_samples: usize,
     },
+
+    // ---- VBGF, age at length --------------------------------------------------------------
+    /// `VBGF(param, L = L)` gets no lengths, or a missing (NaN) first length. R: "Either length
+    /// L or age t has to be provided to calculate the corresponding." (only `L[1]` is checked).
+    #[error("VBGF needs lengths, and the first must not be missing (NaN)")]
+    MissingFirstLength,
+
+    /// `C` or `D` is missing (NaN). R: `if (D == 1 & C == 0)` stops with "missing value where
+    /// TRUE/FALSE needed".
+    #[error("{0} is missing (NaN)")]
+    MissingVbgfParameter(&'static str),
+
+    /// The lookup table of ages for age at length, `seq(t0 - 1, tmax + 10, 0.001)`, cannot be
+    /// laid out. R: `seq()` stops ("'from' must be a finite number", "wrong sign in 'by'
+    /// argument", "'by' argument is much too small").
+    #[error("cannot lay out VBGF's lookup table of ages from {from} to {to} by 0.001: {reason}")]
+    InvalidLookupTable {
+        /// `t0 - 1`.
+        from: f64,
+        /// `tmax + 10`.
+        to: f64,
+        /// Why not.
+        reason: LookupTableError,
+    },
+
+    /// The lookup table of lengths has NaN or decreases, as for `D != 1` with ages before `t0`
+    /// (R: `findInterval` stops with "'vec' must be sorted non-decreasingly and not contain
+    /// NAs").
+    #[error(
+        "VBGF's lookup table of lengths is not sorted or has NaN (as with D != 1, for ages before t0), so the ages at length cannot be looked up"
+    )]
+    LookupTableUnsorted,
+
+    /// A missing (NaN) length with `C > 1`. R's `which.min` finds no closest length and drops
+    /// it, so the ages no longer line up with the lengths; Rust rejects it.
+    #[error("length {} is missing (NaN); with C > 1, R loses its age", .index + 1)]
+    MissingLengthNonMonotonic {
+        /// 0-based index of the length.
+        index: usize,
+    },
+
+    // ---- lm (catchCurve's regressions) ----------------------------------------------------
+    /// A regression has no case without a missing value. R's `lm`: "0 (non-NA) cases".
+    #[error("the regression has no points without a missing value")]
+    RegressionNoCases,
+
+    /// A regression has an infinite value. R's `lm`: "NA/NaN/Inf in 'x'" (or `'y'`).
+    #[error("the regression has an infinite {variable}")]
+    RegressionNotFinite {
+        /// `"x"` or `"y"`.
+        variable: &'static str,
+    },
+
+    // ---- catchCurve -----------------------------------------------------------------------
+    /// `catch_columns` with a catch vector. R: "catch_columns selects columns of a catch
+    /// matrix, but the catch is a vector ...".
+    #[error("catch_columns selects columns of a catch matrix, but the catch is a vector")]
+    CatchColumnsWithVector,
+
+    /// A column of `catch_columns` is not in the catch matrix. R: "catch_columns has to
+    /// contain column numbers of the catch matrix (between 1 and n)."
+    #[error("catch column {} is not in the catch matrix, which has {ncol} columns", .column + 1)]
+    InvalidCatchColumn {
+        /// The 0-based column.
+        column: usize,
+        /// The columns of the matrix.
+        ncol: usize,
+    },
+
+    /// A catch matrix without `catch_columns`: R takes the catch curve with constant parameter
+    /// system, and stops for length data ("The catch curve with constant time interval is not
+    /// applicable to length-frequency data. Please provide a catch vector.").
+    #[error(
+        "a catch matrix needs catch_columns: the catch curve with constant time intervals does not apply to length-frequency data"
+    )]
+    CatchMatrixWithoutColumns,
+
+    /// The catch and the length classes differ in length. R: "Age/length classes and catch
+    /// vector do not have the same length!"
+    #[error("{classes} length classes, but {catch} catches")]
+    CatchLengthMismatch {
+        /// The number of length classes.
+        classes: usize,
+        /// The number of catches.
+        catch: usize,
+    },
+
+    /// `Linf` or `K` is missing (NaN). R: "You need to assign values to Linf and K for the
+    /// catch curve based on length-frequency data! ..."
+    #[error("the catch curve of length-frequency data needs Linf and K, and one is missing (NaN)")]
+    MissingGrowthParameters,
+
+    /// A point of a regression line is not one of the points of the catch curve, or the first
+    /// and last are the same. R: "reg_int has to contain the numbers of the first and last
+    /// point used for the regression line (whole numbers between 1 and n, ...)".
+    #[error(
+        "regression line from point {} to {}: the points must differ and lie between 1 and {points}",
+        .first + 1, .last + 1
+    )]
+    InvalidRegressionPoints {
+        /// The first point, 0-based.
+        first: usize,
+        /// The last point, 0-based.
+        last: usize,
+        /// The points of the catch curve.
+        points: usize,
+    },
+
+    /// No regression line given (an empty list). R: `cutterList[[1]]` stops with "subscript
+    /// out of bounds".
+    #[error("no regression line given")]
+    NoRegressionLine,
+
+    /// `auto` finds no last point: no point of the catch curve is above 0.2, or the highest is
+    /// missing. R: `cutter[1]:cutter[2]` stops with "NA/NaN argument".
+    #[error("auto finds no regression line: no point of the catch curve is above 0.2")]
+    AutoRegressionFailed,
+
+    /// The selection ogive of the cumulative catch curve. R: "It is not possible to estimate
+    /// the selection ogive for the cumulative catch curve."
+    #[error("the selection ogive cannot be estimated from the cumulative catch curve")]
+    OgiveWithCumulative,
+
+    /// The selection ogive's regression gets more `ln(1/S - 1)` values than ages: with several
+    /// regression lines, R recycles their intercepts and Z over the points below the first.
+    /// R's `lm`: "variable lengths differ (found for 't_ogive')".
+    #[error("the selection ogive's regression has {y} values for {x} ages")]
+    OgiveLengthsDiffer {
+        /// The ages.
+        x: usize,
+        /// The values of `ln(1/Sobs - 1)`.
+        y: usize,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
@@ -414,6 +547,26 @@ pub enum GaSettingError {
     /// No variables (`lower` is empty). R has no defined result. Rust only.
     #[error("there must be at least one variable")]
     NoVariables,
+}
+
+/// Why VBGF's lookup table of ages cannot be laid out ([`Error::InvalidLookupTable`]): the
+/// `seq()` check that fails (`seq.default`, R 4.6.1), or Rust's limit on its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LookupTableError {
+    /// `t0 - 1` is infinite or NaN. R: "'from' must be a finite number".
+    #[error("the first age is not finite")]
+    NotFinite,
+    /// `tmax + 10` is below `t0 - 1`. R: "wrong sign in 'by' argument".
+    #[error("the last age is below the first")]
+    WrongSign,
+    /// More ages than Rust allows (`MAX_LOOKUP_AGES`, 10^7; R stops above 2^31 - 1, "'by'
+    /// argument is much too small").
+    #[error("more than 10000000 ages")]
+    TooMany,
+    /// A single age (`t0 - 1` at or within rounding of `tmax + 10`) with `C <= 1`, which leaves
+    /// nothing to interpolate between. R returns a result of the wrong length.
+    #[error("a single age, nothing to interpolate between")]
+    TooFew,
 }
 
 /// Why `lfqFitCurves` cannot lay out its cohorts ([`Error::InvalidCohortCount`]): the `seq()`

@@ -1,0 +1,1 @@
+You need to assign values to Linf and K for the catch curve based on length-frequency data! Add the growth parameters to the data, e.g. lfq$par <- list(Linf = 80, K = 0.5, t0 = 0) or, with the results of ELEFAN_GA, lfq <- lfqModify(lfq, par = res_GA$par).

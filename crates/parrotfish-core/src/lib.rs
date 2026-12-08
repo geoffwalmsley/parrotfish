@@ -7,7 +7,8 @@
 //! Methods live in a module per family ([`elefan`], [`mortality`]); what several families use
 //! ([`growth`], the von Bertalanffy growth function; [`rrandom`], R's random number generator;
 //! [`ga`], the GA package's genetic algorithm; [`roptim`], R's optimiser; [`rformat`], R's
-//! conversions between numbers and strings; [`rnum`], R's arithmetic), the data they share
+//! conversions between numbers and strings; [`rnum`], R's arithmetic; [`rstats`], R's `lm()`
+//! and `qt()`), the data they share
 //! ([`LfqData`]) and the crate's [`Error`] are at the root.
 //!
 //! ```
@@ -34,7 +35,8 @@ pub mod rformat;
 pub mod rnum;
 pub mod roptim;
 pub mod rrandom;
+pub mod rstats;
 pub mod wide;
 
-pub use error::{CohortSeqError, Error, GaSettingError, Result};
+pub use error::{CohortSeqError, Error, GaSettingError, LookupTableError, Result};
 pub use lfq::{LfqData, date_to_year_decimal};

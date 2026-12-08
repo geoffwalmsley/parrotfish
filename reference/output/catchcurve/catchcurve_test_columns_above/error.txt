@@ -1,0 +1,1 @@
+catch_columns has to contain column numbers of the catch matrix (between 1 and 8).

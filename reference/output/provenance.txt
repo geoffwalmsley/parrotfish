@@ -2,3 +2,5 @@ R version 4.6.1 (2026-06-24)
 platform x86_64-pc-linux-gnu
 TropFishR 1.7.7 at commit 15cf896d6f3c5bb3d060a7f2ae6b2ced1f44040a
 CRAN https://p3m.dev/cran/__linux__/noble/2026-11-16
+BLAS /usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0
+LAPACK /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0

@@ -16,13 +16,14 @@ parity tests compare against (`crates/parrotfish-core/tests/parity.rs`).
 | --- | --- | --- |
 | TropFishR | [`TROPFISHR_COMMIT`](TROPFISHR_COMMIT) | `15cf896` (2026-11-15, version 1.7.7, the GitHub development version) |
 | R | [`r/Dockerfile`](r/Dockerfile) | 4.6.1 (`rocker/r-ver:4.6.1`, Ubuntu 24.04) |
+| BLAS and LAPACK | [`r/Dockerfile`](r/Dockerfile) | Ubuntu's reference (netlib) BLAS and LAPACK 3.12.0, in place of the image's OpenBLAS, so `lm()` gives the same bits on every machine (`TECHNICAL.md`, "Linear algebra") |
 | TropFishR's CRAN dependencies | [`r/Dockerfile`](r/Dockerfile) | Posit Package Manager snapshot of 2026-11-16 |
 | Platform | [`run_r_reference.sh`](run_r_reference.sh) | `linux/amd64` (80-bit long double), override with `PLATFORM` |
 
 The port follows the development version, not CRAN's release, because it has fixes the port
 should have (for example `lfqRestructure`'s `addl.sqrt`, upstream commit `7ef59e4`). The image
 installs TropFishR from a `git` checkout of the pinned commit. Each run writes
-`output/provenance.txt` (R version, platform, TropFishR commit, CRAN snapshot) and
+`output/provenance.txt` (R version, platform, TropFishR commit, CRAN snapshot, BLAS and LAPACK) and
 `output/r-package-versions.csv`; a parity test checks the outputs come from the pinned commit.
 
 Moving the pin is a change of its own: read `git -C reference/TropFishR diff <old> <new> -- R/`
@@ -52,6 +53,8 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `ascharacter` | [`cases/ascharacter.csv`](cases/ascharacter.csv) | R's `as.character()` and `as.numeric()` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` |
 | `elefan` | [`cases/elefan.csv`](cases/elefan.csv) | `ELEFAN` | `parrotfish_core::elefan::elefan_with` |
 | `lfqmodify` | [`cases/lfqmodify.csv`](cases/lfqmodify.csv) | `lfqModify` | `parrotfish_core::lfq::lfq_modify` |
+| `ageatlength` | [`cases/ageatlength.csv`](cases/ageatlength.csv) | `VBGF` (age at length, `L = `) | `parrotfish_core::growth::age_at_length` |
+| `catchcurve` | [`cases/catchcurve.csv`](cases/catchcurve.csv) | `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -259,6 +262,39 @@ without `minDate`; samples out of order and of one date; the paths R takes once 
 the catch to a vector (one sample, one length class); subsets that leave nothing; and every
 way `lfqModify` stops.
 
+### ageatlength
+
+| Column | Meaning |
+| --- | --- |
+| `Linf`, `K`, `t0`, `t_anchor`, `C`, `ts`, `D` | The `param` list, as for `vbgf` |
+| `L` | The lengths: an R expression, such as `seq(1, 79, 0.5)` |
+
+Cases cover the closed form (`C = 0`, `D = 1`) and the lookup table (`C` between 0 and 1, `C =
+1`, `C` above 1 with its closest-length search and ties, negative `C`, `D = 1/3`), one length
+and several, `t_anchor`, `ts`, `catchCurve`'s lower lengths of `goatfish` (some above `Linf`), negative, missing
+and infinite lengths, none below `Linf`, lengths near `Linf`, and the ways `VBGF` stops for age
+at length: no lengths, a missing first length, a missing `Linf`, an unsorted lookup table (`D =
+0.5`, `D = 0.7`) and `seq()`'s wrong sign.
+
+### catchcurve
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression giving the data (a list with `midLengths`, `catch` and the growth parameters, or `par`), evaluated with TropFishR attached; `make_length_catch()`, `cc_lfq7()` and `cc_vignette()` in `r/run_reference.R` build the data of TropFishR's tests and vignette |
+| `catch_columns`, `reg_int` | R expressions of the arguments, such as `1:2` and `list(c(16, 21), c(9, 15))`; empty for R's defaults (`NA`, `NULL`) |
+| `cumulative`, `calc_ogive`, `auto` | `TRUE` or `FALSE` |
+| `reg_num` | `reg_num`; empty for R's default, 1 |
+
+`plot` is always `FALSE`; `auto = TRUE` stands in for `identify()` in the examples that call it.
+Cases cover the examples of `catchCurve.R` (`synLFQ3` with the selection ogive, `goatfish`,
+cumulative), TropFishR's tests (the length-converted and cumulative catch curves recovering Z,
+`reg_int` in either order, seasonal growth with `auto`, summed columns) and the tutorial vignette
+(seasonal growth, a plus group, the selection ogive); one, summed and reordered catch columns,
+missing catches, two regression lines with the selection ogive (including `grep()`'s match of 3
+in 13), the ogive from the first point, `M` in the data, `auto` with ties, downwards and with no
+residual degrees of freedom, mid-lengths R rounds to 15 digits or writes as `1e+05` (which it reads back as NA), and every way `catchCurve` stops
+for length data, in `lm()` and `seq()` included.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -378,6 +414,27 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `options.csv` | The other arguments, R's defaults included, as `name,value` rows (`NA` for R's `NA`; `plus_group` is `FALSE` or the mid-length; `years` repeats its name). The Rust test reads them |
 | `catch.csv` | The result: `midLengths`, `dates` and `catch` in the wide layout; a vector catch as one column (one sample) or one row (one length class) |
 | `shape.txt` | Instead of `catch.csv`, when R returns no samples or no length classes, or a catch that fits neither: its number of counts, mid-lengths and dates |
+
+`output/ageatlength/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `param.csv` | The `param` list passed to `VBGF`, as `name,value` rows. The Rust test reads it |
+| `L.csv` | The lengths passed (column `L`). The Rust test reads them |
+| `t.csv` | The ages at length (column `t`) |
+
+`output/catchcurve/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `midlengths.csv` | The mid-lengths (column `length`). The Rust test reads them |
+| `catch.csv` | The catch: a column `catch` for a vector, `catch1`, `catch2`, ... for a matrix. The Rust test reads it |
+| `param.csv` | The growth parameters `catchCurve` takes from the data (`Linf`, `K`, `t0`, `C`, `ts`; `NA` when missing), and `M` if the data has a single one, as `name,value` rows. The Rust test reads them |
+| `options.csv` | The other arguments, as `name,value` rows (`catch_columns` and a `reg_int` pair space-separated, lines separated by `;`). The Rust test reads them |
+| `points.csv` | The points of the catch curve (`x,y`: `t_midL` and `lnC_dt`, or `ln_Linf_L` and `lnC`) |
+| `lines.csv` | Per regression line: its first and last point, `summary.lm`'s `coefficients[1]`, `[2]` and `[4]`, `r.squared`, the residual degrees of freedom, `Z`, `se`, the confidence interval and `FM` |
+| `ogive.csv` | With `calc_ogive`: `intercept`, `T1`, `T2`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` (`name,value,r_name`; read by position, with the name R's result gives each, since lines 672-674 rename some) |
+| `sobs.csv`, `sest.csv` | With `calc_ogive`: `Sobs` and `ln_1_S_1`; `Sest` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

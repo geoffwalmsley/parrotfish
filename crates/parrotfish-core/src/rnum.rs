@@ -39,6 +39,29 @@ pub(crate) fn sum(xs: impl IntoIterator<Item = f64>) -> f64 {
     if s.is_finite() { s + c } else { s }
 }
 
+/// R's `cumsum(x)` of doubles (`rcumsum` in R 4.6.1's `cum.c`): a running sum in `long
+/// double`, each partial sum rounded to a double. NaN and infinite values propagate as in R.
+pub(crate) fn cumsum(xs: &[f64]) -> Vec<f64> {
+    let mut sum = 0.0_f64;
+    let mut compensation = 0.0_f64;
+    xs.iter()
+        .map(|&x| {
+            let t = sum + x;
+            compensation += if sum.abs() >= x.abs() {
+                (sum - t) + x
+            } else {
+                (x - t) + sum
+            };
+            sum = t;
+            if sum.is_finite() {
+                sum + compensation
+            } else {
+                sum
+            }
+        })
+        .collect()
+}
+
 /// R's `mean(x)` of doubles; NaN for an empty slice, as in R. Rcpp's sugar `mean()` (Rcpp
 /// 1.1.2, `sugar/functions/mean.h`) makes the same two passes in `long double`: GA's selection
 /// ([`crate::ga::ls_selection`]) takes Rcpp's `mean()`, and its summary R's.
@@ -311,6 +334,16 @@ mod tests {
         assert_eq!(sum([1.0, f64::INFINITY]), f64::INFINITY);
         assert!(sum([f64::INFINITY, f64::NEG_INFINITY]).is_nan());
         assert!(sum([1.0, f64::NAN]).is_nan());
+    }
+
+    #[test]
+    fn cumsum_keeps_a_compensated_running_sum() {
+        // a plain running sum gives 0 for the last
+        assert_eq!(cumsum(&[1e16, 1.0, -1e16]), [1e16, 1e16, 1.0]);
+        assert_eq!(cumsum(&[0.1, 0.2, 0.3]), [0.1, 0.30000000000000004, 0.6]);
+        assert!(cumsum(&[]).is_empty());
+        let c = cumsum(&[1.0, f64::NAN, 2.0]);
+        assert!(c[0] == 1.0 && c[1].is_nan() && c[2].is_nan());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # R reference environment for the TropFishR parity tests.
 #
 # Pins every dependency so the R outputs are reproducible:
-#   - R 4.6.1 (rocker/r-ver, Ubuntu 24.04)
+#   - R 4.6.1 (rocker/r-ver, Ubuntu 24.04), with the reference BLAS and LAPACK (below)
 #   - TropFishR's CRAN dependencies from the Posit Package Manager snapshot of 2026-11-16
 #   - TropFishR itself from GitHub at the commit in reference/TROPFISHR_COMMIT, passed in as
 #     TROPFISHR_COMMIT by run_r_reference.sh. The port follows the development version, which
@@ -34,6 +34,17 @@ RUN test -n "${TROPFISHR_COMMIT}" \
 
 # Record the exact package versions in the image.
 RUN R -q -e "ip <- installed.packages()[, c('Package', 'Version')]; write.csv(ip[order(ip[, 'Package']), ], '/opt/r-package-versions.csv', row.names = FALSE)"
+
+# lm() (catchCurve) does its QR decomposition with BLAS (dnrm2, ddot, daxpy, dscal) and
+# summary.lm() its chol2inv() with LAPACK. rocker/r-ver links R to OpenBLAS, whose kernels are
+# chosen for the CPU at run time (and, on Apple Silicon, for what the emulator reports), so the
+# last bits of lm() would depend on the machine that ran the reference. The reference BLAS and
+# LAPACK (netlib 3.12.0: the algorithms of R's own internal BLAS, as in CRAN's Windows and macOS
+# builds) give the same bits on every machine.
+RUN MA="$(uname -m)-linux-gnu" \
+    && update-alternatives --set "libblas.so.3-${MA}" "/usr/lib/${MA}/blas/libblas.so.3" \
+    && update-alternatives --set "liblapack.so.3-${MA}" "/usr/lib/${MA}/lapack/liblapack.so.3" \
+    && R -q -e "si <- sessionInfo(); print(c(si\$BLAS, si\$LAPACK)); stopifnot(!grepl('openblas', c(si\$BLAS, si\$LAPACK)))"
 
 COPY run_reference.R /opt/parrotfish-ref/
 ENTRYPOINT ["Rscript", "/opt/parrotfish-ref/run_reference.R"]
