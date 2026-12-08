@@ -7,6 +7,7 @@ parity tests compare against (`crates/parrotfish-core/tests/parity.rs`).
 ./reference/run_r_reference.sh                     # build the image, run every case in cases/
 ./reference/run_r_reference.sh mock_ma3 vbgf_d2    # only the named cases, of any family
 ./reference/fetch_tropfishr.sh                     # clone the R source to reference/TropFishR, to read it
+./reference/simulate_measurements.sh               # simulate the lfqcreate measurements in input/
 ```
 
 ## What is pinned
@@ -45,6 +46,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `mempirical` | [`cases/mempirical.csv`](cases/mempirical.csv) | `M_empirical` | `parrotfish_core::mortality::m_empirical` |
 | `rrandom` | [`cases/rrandom.csv`](cases/rrandom.csv) | R's `set.seed`, `runif`, `rnorm`, `sample`; GA 3.2.5's operators and `ga()` | `parrotfish_core::rrandom::RRng`; the test-only replay of `ga()` |
 | `fitcurves` | [`cases/fitcurves.csv`](cases/fitcurves.csv) | `lfqFitCurves` (after `lfqRestructure`) | `parrotfish_core::elefan::FitCurvesData::fit` |
+| `lfqcreate` | [`cases/lfqcreate.csv`](cases/lfqcreate.csv) | `lfqCreate` | `parrotfish_core::lfq::lfq_create` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -141,6 +143,29 @@ hand-worked mock data, a given and a fractional `agemax`, anchors on sampling ti
 0 to 1, no cohort at all, negative lengths, unordered and repeated dates, uneven length classes,
 a length on a bin limit, no positive peak (`ASP = 0`), and the five ways it stops.
 
+### lfqcreate
+
+| Column | Meaning |
+| --- | --- |
+| `source` | `csv:<file>`: measurements in `input/`, in the long CSV layout (`date,length[,frequency]`); `extdata:<file>`: an example file of TropFishR's vignette "Length-frequency data" (`lfq1.csv`, `lfq2.csv`), read as the vignette reads it |
+| `frequency` | `TRUE` passes the `frequency` column as `Fname`; `FALSE` leaves it out, so each measurement counts once |
+| `bin_size`, `Lmin`, `length_unit`, `aggregate_dates` | The arguments; an empty cell leaves the argument out, so R's default applies |
+| `plus_group` | A mid-length, passed as `plus_group = c(TRUE, <mid-length>)`; empty for no plus group |
+
+The `lfqcreate_*.csv` files in `input/` are simulated in R with fixed seeds by
+[`r/simulate_measurements.R`](r/simulate_measurements.R) (run it with
+`./simulate_measurements.sh`, which uses the same image): the example of `lfqCreate.R`, the raw
+data of TropFishR's tests (and its mm and m versions), and cohorts growing by a VBGF, in cm and in
+m, with frequencies, unsorted rows, zero and missing lengths and missing dates. The others
+(`lfqcreate_boundaries.csv`, `lfqcreate_digits.csv`, `lfqcreate_seq_fuzz.csv` and the inputs on
+which R stops) are written by hand. The files are committed; rerun the script only to add or
+change a data set.
+
+Cases cover the example and tests of `lfqCreate.R`, the vignette's files, every argument, bin
+sizes that are not exact in binary (0.1, 0.3, 0.7) with lengths on their breaks, lengths in mm
+and m, `seq()`'s fuzz, lengths and plus groups that R rounds to 15 significant digits, missing
+frequencies, and every way `lfqCreate` stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -206,6 +231,14 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `par.csv` | The parameter sets, one per row (`Linf,K,t_anchor,C,ts`; an empty cell was left out of `par`). The Rust test reads them |
 | `scores.csv` | Per set: `agemax`, `ncohort`, the number of curve points, `ESP`, `fASP`, `fESP`, and the cells hit (`hit`, `lfqFitCurves`'s internal vector after flagging out, read by a trace on exit: `cell:count`, 1-based, column-major) |
 | `Lt.csv` | For a case with one set: the curve points, `lfq$Lt` (`t,Lt,ct,rel_age`) |
+
+`output/lfqcreate/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `measurements.csv` | The measurements passed to R, in the long layout (`NA` kept). The Rust test reads them |
+| `options.csv` | The other arguments, R's defaults included, as `name,value` rows (`plus_group` is `FALSE` or the mid-length). The Rust test reads them |
+| `catch.csv` | The result: `midLengths`, `dates` and `catch` in the wide layout |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

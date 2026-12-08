@@ -1,0 +1,6 @@
+name,value
+bin_size,1
+Lmin,4
+length_unit,cm
+aggregate_dates,TRUE
+plus_group,50.5

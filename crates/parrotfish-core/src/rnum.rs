@@ -1,5 +1,5 @@
 //! R's floating-point arithmetic, where it differs from Rust's: reductions, `exp()`, `sin()`,
-//! `^` and `round()`.
+//! `^` and `round()`; and doubles written as text (`as.character()`).
 //!
 //! R accumulates `sum()` and `mean()` of doubles in `long double`: 80-bit on x86_64 Linux
 //! and Windows, 128-bit on aarch64 Linux, plain double on macOS arm64. `mean()` then makes a
@@ -269,6 +269,30 @@ fn pow_di(mut x: f64, mut n: i32) -> f64 {
     xn
 }
 
+/// A key for R's `as.character(x)` of a double: two doubles get the same key where R gives
+/// them the same string, as `factor()` and `aggregate()` group them.
+///
+/// R 4.6.1 (`coerceToString` in `coerce.c`, which sets `R_print.digits` to
+/// `DBL_DIG`, and `StringFromReal` in `printutils.c`) writes `x` with 15 significant digits,
+/// rounded by `sprintf`, and drops trailing zeros; so `0.1 + 0.2` and `0.3` are both `"0.3"`.
+/// The key is `x` rounded to 15 significant digits (`{:.14e}`, rounded half to even on the
+/// exact binary value, like glibc's `sprintf`). R counts the digits it needs from a
+/// long-double scaling (`scientific` in `format.c`), which can round the wrong way where `x`
+/// is within about 2^-64 of halfway between two 15-digit decimals; there the key can group
+/// differently from R (TECHNICAL.md, "Formatting doubles as text").
+pub(crate) fn as_character_key(x: f64) -> String {
+    format!("{x:.14e}")
+}
+
+/// R's `as.numeric(as.character(x))` for a double: `x` rounded to 15 significant digits.
+///
+/// Rust parses the 15-digit decimal correctly rounded; R's `R_strtod` (`util.c`) divides by
+/// the power of ten in long double, which can round differently for decimals with 5 or more
+/// digits after the point (TECHNICAL.md, "Formatting doubles as text").
+pub(crate) fn as_numeric_as_character(x: f64) -> f64 {
+    as_character_key(x).parse().unwrap_or(f64::NAN)
+}
+
 #[cfg(test)]
 #[allow(clippy::float_cmp)] // exact values are meant: these check bit-for-bit results
 mod tests {
@@ -406,5 +430,39 @@ mod tests {
         assert_eq!(pow_di(10.0, 3), 1000.0);
         assert_eq!(pow_di(10.0, -2), 1.0 / 100.0);
         assert_eq!(pow_di(10.0, 0), 1.0);
+    }
+
+    #[test]
+    fn as_character_groups_doubles_by_15_significant_digits() {
+        assert_eq!(as_character_key(0.1 + 0.2), as_character_key(0.3));
+        assert_eq!(
+            as_character_key(9.999_999_999_999_998),
+            as_character_key(10.0)
+        );
+        assert_eq!(
+            as_character_key(10.000_000_000_000_002),
+            as_character_key(10.0)
+        );
+        assert_ne!(
+            as_character_key(10.000_000_000_000_1),
+            as_character_key(10.0)
+        );
+        // Ties at the 15th digit round to even, as R's sprintf does: R gives "1e+14",
+        // "100000000000002" and "123456789012344" (R 4.6.1).
+        assert_eq!(
+            as_character_key(100_000_000_000_000.5),
+            as_character_key(1e14)
+        );
+        assert_eq!(
+            as_character_key(100_000_000_000_001.5),
+            as_character_key(100_000_000_000_002.0)
+        );
+        assert_eq!(
+            as_character_key(123_456_789_012_344.5),
+            as_character_key(123_456_789_012_344.0)
+        );
+        assert_eq!(as_numeric_as_character(15.750_000_000_000_002), 15.75);
+        assert_eq!(as_numeric_as_character(f64::INFINITY), f64::INFINITY);
+        assert!(as_numeric_as_character(f64::NAN).is_nan());
     }
 }

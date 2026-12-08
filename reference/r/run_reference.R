@@ -44,6 +44,10 @@
 #                  hit (lfqFitCurves's internal hit, after flagging out: cell:count, 1-based,
 #                  column-major)
 #   Lt.csv         the curve points (lfq$Lt: t, Lt, ct, rel.age), for a case with one set
+# lfqcreate (lfqCreate):
+#   measurements.csv  the measurements passed to lfqCreate (long format, NA kept)
+#   options.csv       its other arguments, R's defaults included (name,value)
+#   catch.csv         the lfq data it made (wide format: midLengths, dates, catch)
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -412,6 +416,79 @@ run_fitcurves <- function(case) {
   cat(sprintf("%-26s %d parameter set(s), ESP %.6f\n", case$case, length(pars), fits[[1]]$ESP))
 }
 
+# The long CSV format of parrotfish-core's Measurements: a header naming the columns date
+# (YYYY-MM-DD), length and, optionally, frequency; one row per measurement. Empty cells, NA
+# and NaN are missing values.
+read_long <- function(path) {
+  raw <- read.csv(path, colClasses = "character", na.strings = character(0), strip.white = TRUE)
+  to_num <- function(x) { x[x %in% c("", "NA", "NaN")] <- NA; as.numeric(x) }
+  date <- raw$date
+  date[date %in% c("", "NA")] <- NA
+  data <- data.frame(date = as.Date(date), length = to_num(raw$length))
+  if (!is.null(raw$frequency)) data$frequency <- to_num(raw$frequency)
+  data
+}
+
+# Measurements: csv:<file> in input/ (long format), or extdata:<file>, an example file of
+# TropFishR's vignette "Length-frequency data", read as the vignette reads it.
+load_measurements <- function(source) {
+  kind <- sub(":.*$", "", source)
+  name <- sub("^[^:]*:", "", source)
+  if (kind == "csv") return(read_long(file.path(REF, "input", name)))
+  if (kind == "extdata") {
+    path <- system.file("extdata", name, package = "TropFishR")
+    if (name == "lfq1.csv") {
+      raw <- read.csv(path)
+      return(data.frame(date = as.Date(raw$date, format = "%d.%m.%Y"), length = raw$length))
+    }
+    if (name == "lfq2.csv") {
+      raw <- read.csv2(path)
+      return(data.frame(date = as.Date(raw$DATE, format = "%d/%m/%y"),
+                        length = raw$Length_CM, frequency = raw$Frequency))
+    }
+  }
+  stop("unknown source: ", source)
+}
+
+# lfqCreate's arguments are left out where the case's cell is empty, so R's defaults apply;
+# options.csv records the values R used. plus_group is c(TRUE, <mid-length>), or left out.
+run_lfqcreate <- function(case) {
+  dir <- case_dir("lfqcreate", case$case)
+  data <- load_measurements(case$source)
+  use_freq <- as.logical(case$frequency)
+  stopifnot(!is.na(use_freq), !use_freq || !is.null(data$frequency))
+  if (!use_freq) data$frequency <- NULL
+  cols <- list(date = ifelse(is.na(data$date), "NA", format(data$date, "%Y-%m-%d")),
+               length = num(data$length))
+  if (use_freq) cols$frequency <- num(data$frequency)
+  writeLines(c(paste(names(cols), collapse = ","), do.call(paste, c(cols, sep = ","))),
+             file.path(dir, "measurements.csv"))
+
+  args <- list(data = data, Lname = "length", Dname = "date")
+  if (use_freq) args$Fname <- "frequency"
+  if (nzchar(case$bin_size)) args$bin_size <- as.numeric(case$bin_size)
+  if (nzchar(case$Lmin)) args$Lmin <- as.numeric(case$Lmin)
+  if (nzchar(case$length_unit)) args$length_unit <- case$length_unit
+  if (nzchar(case$aggregate_dates)) args$aggregate_dates <- as.logical(case$aggregate_dates)
+  if (nzchar(case$plus_group)) args$plus_group <- c(TRUE, as.numeric(case$plus_group))
+  used <- function(name) if (is.null(args[[name]])) eval(formals(lfqCreate)[[name]]) else args[[name]]
+  pg <- used("plus_group")
+  writeLines(c("name,value",
+               paste0("bin_size,", num(used("bin_size"))),
+               paste0("Lmin,", num(used("Lmin"))),
+               paste0("length_unit,", used("length_unit")),
+               paste0("aggregate_dates,", toupper(used("aggregate_dates"))),
+               paste0("plus_group,", if (isTRUE(as.logical(pg[1]))) num(pg[2]) else "FALSE")),
+             file.path(dir, "options.csv"))
+
+  res <- call_r(dir, case$case, function() do.call(lfqCreate, args))
+  if (is.null(res)) return(invisible())
+  stopifnot(inherits(res$dates, "Date"), is.matrix(res$catch))
+  write_wide(file.path(dir, "catch.csv"), res$midLengths, res$dates, res$catch)
+  cat(sprintf("%-26s %d x %d, %g fish\n", case$case, nrow(res$catch), ncol(res$catch),
+              sum(res$catch)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -419,7 +496,8 @@ RUNNERS <- list(
   date2yeardec = run_date2yeardec,
   mempirical = run_mempirical,
   rrandom = run_rrandom,
-  fitcurves = run_fitcurves
+  fitcurves = run_fitcurves,
+  lfqcreate = run_lfqcreate
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

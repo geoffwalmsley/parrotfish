@@ -17,7 +17,7 @@ results or behaviour.
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (replayed in the tests); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
-| `lfqCreate` | none | Not ported: input is a ready catch matrix in the wide CSV layout | |
+| `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `ELEFAN_GA`, `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
 
@@ -31,8 +31,10 @@ rust-toolchain.toml           Rust 1.97.1 with rustfmt, clippy and the wasm32 ta
 crates/
   parrotfish-core/            pure Rust, compiles to wasm32; all the arithmetic lives here
     src/lfq.rs                LfqData (TropFishR's lfq object), date_to_year_decimal
+    src/lfq/create.rs         lfq_create (lfqCreate.R), Measurements, CreateOptions
     src/wide.rs               the wide CSV layout (read_wide_csv)
-    src/rnum.rs               R's sum() and mean(), and its exp(), sin(), ^ and round()
+    src/long.rs               the long CSV layout of measurements (read_long_csv)
+    src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/error.rs              Error, the crate's error type
     src/growth/               growth functions that several families use
@@ -83,6 +85,21 @@ byte-order mark and CRLF line ends are accepted. The R reference outputs use the
 
 `LfqData::new` checks the data (see "Input validation" for how this differs from R). The dates
 need not be ordered or unique, as in R.
+
+Individual measurements, the input of `lfq_create` (`Measurements`: one date, length and,
+optionally, frequency per row), are read from the long CSV layout (`parrotfish_core::long`):
+
+```
+date,length,frequency
+2024-01-15,10.5,2
+2024-01-15,12,1
+2024-02-15,NA,1
+```
+
+A header naming the columns `date` (`YYYY-MM-DD`), `length` and, optionally, `frequency`, in any
+order (other columns are ignored), then one row per measurement. Empty cells, `NA` and `NaN` are
+missing; `lfq_create` drops rows with a missing date or length, as R does. A missing date is
+`None` in `Measurements::dates`, a missing length or frequency NaN.
 
 ## lfqRestructure
 
@@ -494,6 +511,92 @@ The steps, with R's line numbers:
 `fASP = 851/1735` (`ASP = 1735/884`). No peak is hit twice, so `flagging.out` changes nothing
 (`fitcurves_mock_noflag`). R's output and the unit test agree.
 
+## lfqCreate
+
+`lfq_create(&Measurements, &CreateOptions)` ports `lfqCreate(data, Lname, Dname, Fname,
+bin_size, Lmin = Lmin, length_unit, plus_group, aggregate_dates)` (`R/lfqCreate.R`, lines 53-173
+at the pinned commit): it bins individual length measurements into length-frequency data, an
+`LfqData`. `species`, `stock`, `comment`, `plot` and the interactive plus group (`plus_group =
+TRUE`, which asks on the console) are not ported.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `data[[Dname]]`, `data[[Lname]]`, `data[[Fname]]` | `Measurements::dates`, `lengths`, `frequencies` | One row per measurement; without frequencies each counts once |
+| `bin_size` | `CreateOptions::bin_size` | Width of the length classes, in cm; default 1 (the R documentation says 2, the code 1) |
+| `Lmin` | `CreateOptions::lmin` | Lower end of the first class; default 0 |
+| `length_unit` | `CreateOptions::length_unit` (`LengthUnit::Cm`, `Mm`, `M`) | Unit of the lengths; default `"cm"` |
+| `aggregate_dates` | `CreateOptions::aggregate_dates` | One sample per month, dated the 15th; default `FALSE` |
+| `plus_group = c(TRUE, pg)` | `CreateOptions::plus_group: Some(pg)` | The class with mid-length `pg` collects its own and every larger class; default none |
+| `midLengths`, `dates`, `catch` | `LfqData::mid_lengths()`, `dates()`, `catch()` | The result |
+
+The steps, with their lines in `lfqCreate.R`:
+
+1. Lines 70-71: convert the lengths to cm (`* 100` for m, `/ 10` for mm).
+2. Lines 74-84: drop lengths of 0 (after the conversion), missing lengths and missing dates;
+   order the measurements by date (stably, so a date's measurements keep their order).
+3. Lines 87-89: the sample of a measurement is its date, or the 15th of its month.
+4. Lines 92-93: the breaks `seq(Lmin, max(length) + bin_size, by = bin_size)`, and the
+   mid-lengths `breaks + bin_size/2` (`seq_by` follows `seq.default` of R 4.6.1).
+5. Lines 95-99: `aggregate()` sums the frequencies per sample and length.
+6. Lines 102-125: per sample, count the lengths of each class (from its break up to the next,
+   and for the last from its break up), sum their frequencies per class with `aggregate()`, and
+   `merge()` the sums onto the breaks; classes without lengths, and missing sums, are 0.
+7. Lines 128-160: the plus group sums its own and every larger class (`colSums`) and drops the
+   larger ones.
+
+The sums are R's `sum()` and `colSums()` (`rnum::sum`). Frequencies are usually whole numbers, so
+any order of summation gives the same counts; `rnum::sum` keeps them identical for fractional
+ones too.
+
+### R behaviour reproduced on purpose
+
+1. **The breaks are `Lmin + i * bin_size`**, not a running sum, with `seq()`'s fuzz: `n =
+   as.integer((to - from)/by + 1e-10)`, and the last break cut back to `to` by `pmin()`. Where
+   `bin_size` is not exact in binary, a length on a nominal break falls on the side the
+   multiplication decides: with `bin_size = 0.1`, `6 * 0.1` is 0.6000000000000001, so a length
+   of 0.6 is in the class from 0.5 (`lfqcreate_seq_fuzz`, `lfqcreate_example_bin01`,
+   `lfqcreate_cohorts_bin03`, `lfqcreate_cohorts_m_bin01`). The classes run to the largest
+   length plus `bin_size`, so the last one is usually empty.
+2. **Lengths are converted before anything else** (lines 70-71), so the conversion decides
+   which side of a break a length is on: 0.2 m is 20.000000000000004 cm, above the break 20,
+   and 0.29 m is 28.999999999999996 cm, below 29 (`lfqcreate_cohorts_m_bin01`).
+3. **Lengths of 0 are dropped, but not negative lengths, nor lengths below `Lmin`.** Those are
+   in no class, so `aggregate()` gets fewer class labels than lengths, and R stops with
+   "arguments must have same length" (`lfqcreate_negative_length`,
+   `lfqcreate_lmin_above_length`).
+4. **Lengths are grouped by `as.character()`** (`aggregate()` groups with `factor()`): lengths
+   equal to 15 significant digits are one length, the length of the group's first measurement in
+   the order of the data, and are binned by it. 9.999999999999998 and 10 go to the class below
+   10 in a sample where 9.999999999999998 comes first, to the class from 10 otherwise
+   (`lfqcreate_digits`). See "Formatting doubles as text".
+5. **A missing frequency makes its whole class 0 in that sample**, not just its measurement:
+   `sum()` gives NA, and line 125 sets NA counts to 0 (`lfqcreate_boundaries`).
+6. **Class labels are grouped by `as.character()` too**, and `merge()` matches them exactly:
+   breaks equal to 15 significant digits (classes narrower than that) give all their fish to the
+   first of them that has fish. No reference case reaches this; a unit test does.
+7. **The plus group is rounded to 15 significant digits** (`as.numeric(as.character(...))`,
+   line 147) before it is compared exactly with the mid-lengths: 15.750000000000002 selects the
+   class 15.75 (`lfqcreate_plus_group_digits`), and with `bin_size = 0.1` the mid-length
+   15.750000000000002 can be selected by no plus group, so R stops with "argument of length 0"
+   (`lfqcreate_example_bin01_plus`).
+
+### The boundary data, worked by hand
+
+`reference/input/lfqcreate_boundaries.csv` (case `lfqcreate_boundaries`, and the unit tests in
+`lfq/create.rs`), with `Lmin = 10` and `bin_size = 1`: the largest length is 14.999, so the
+breaks are `seq(10, 15.999, 1)`, 10 to 15, and the mid-lengths 10.5 to 15.5. The zero length,
+the missing length and the missing date are dropped.
+
+| Sample | Lengths (frequency) | Counts, 10.5 to 15.5 |
+| --- | --- | --- |
+| 2024-01-10 | 10 (2), 10.5 (3), 11 (1), 12.25 (1 + 2), 14.999 (1) | 5, 1, 3, 0, 1, 0 |
+| 2024-02-05 | 11 (1), 13 (2), 13.5 (NA), 14 (1) | 0, 1, 0, 0, 1, 0 |
+| 2024-03-01 | 12.5 (NA) | 0, 0, 0, 0, 0, 0 |
+
+Lengths on a break (10, 11, 13, 14) are in the class above it. The class 13.5 of 2024-02-05 is
+0, although 13 has 2 fish, because 13.5 has a missing frequency. With the plus group 13.5, the
+class 13.5 has 1 and 1 (`lfqcreate_boundaries_plus`).
+
 ## Parity testing
 
 ### Reference outputs
@@ -501,21 +604,28 @@ The steps, with R's line numbers:
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`, `fitcurves`, and `rrandom` for R's random numbers and `GA::ga()`'s draws): a cases
+`mempirical`, `fitcurves`, `lfqcreate`, and `rrandom` for R's random numbers and `GA::ga()`'s draws): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
-R writes the inputs it used next to its results (the data, the `param` list, the ages), and
+R writes the inputs it used next to its results (the data, the `param` list, the ages, the
+measurements and the arguments of `lfqCreate`), and
 `crates/parrotfish-core/tests/parity.rs`, which has one comparison per family (`FAMILIES`),
 reads them, runs the port and compares at the family's tiers. One summary covers every family.
 The tests also check that the outputs come from the pinned commit, that every cases file has a
 comparison, that case names are unique across families, and that every output folder has a
 case.
 
+The measurements of the `lfqcreate` cases are simulated in R with fixed seeds
+(`reference/r/simulate_measurements.R`, run by `reference/simulate_measurements.sh`) or written
+by hand, and committed to `reference/input/` in the long layout; two cases read the example
+files of TropFishR's vignette "Length-frequency data" (`inst/extdata/lfq1.csv`, `lfq2.csv`)
+as the vignette does.
+
 ### Tolerance tiers
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); whether R stops, and why | identical (`rrandom`: bit for bit, -0 apart from 0) |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); whether R stops, and why | identical (`rrandom`: bit for bit, -0 apart from 0) |
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
@@ -536,7 +646,7 @@ as a curve point 1, and flagging out at the last cell of a peak instead of its h
 counting bits instead of R's `ceil(log2(n))` fails `rrandom_sample_replace_2p49p1`, and drawing
 for `runif(a, a)` fails `rrandom_runif_equal`.
 
-Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate and `rrandom` value is
+Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` value and `rrandom` value is
 bit-identical to R, and so is every cell `lfqFitCurves` hits. The VBGF's lengths, and
 `lfqFitCurves`'s lengths, relative ages and scores, are all bit-identical on x86_64 Linux; on aarch64 macOS 21188 of 21221 VBGF
 lengths and 5321 of 5324 `lfqFitCurves` values are (see "Maths library"). The
@@ -606,14 +716,49 @@ behaviour 6). Its result depends on the library only where `log2(n)` is within r
 integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
 `rrandom` cases are bit-identical on aarch64 macOS too.
 
+### Formatting doubles as text
+
+R groups doubles by their text in two places of `lfqCreate` (reproduced behaviours 4, 6 and 7):
+`aggregate()` groups lengths and class labels with `factor()`, which matches
+`as.character(x)`, and the plus group goes through `as.numeric(as.character(pg))`.
+`as.character()` of a double (R 4.6.1: `coerceToString` in `coerce.c`, `StringFromReal` in
+`printutils.c`) writes 15 significant digits with `sprintf` and drops trailing zeros.
+`rnum::as_character_key` rounds to 15 significant digits with Rust's formatting (`{:.14e}`),
+which rounds the exact binary value half to even, as glibc's `sprintf` does, and
+`rnum::as_numeric_as_character` parses that back, correctly rounded.
+
+Two steps of R's are not reproduced:
+
+- R first counts the significant digits it needs from `x` scaled by a power of ten in long
+  double (`scientific` in `format.c`), which rounds twice. For a double within about 2^-64
+  (relative) of halfway between two 15-digit decimals, R can write one digit fewer than the
+  correctly rounded 15, and so group it with other doubles than Rust does.
+- R parses text with `R_strtod` (`util.c`), which divides the digits by the power of ten
+  in long double and then rounds to double. For decimals with 5 or more digits after the
+  point, that can differ from the correctly rounded double in the last bit, and so decide
+  whether a plus group matches a mid-length.
+
+Effect: none in the reference cases. Lengths read from text with up to 15 significant digits,
+and the plus groups people type, are far from both.
+
+### Integer arithmetic
+
+R keeps whole-number columns read by `read.csv` as integers (the lengths of
+`inst/extdata/lfq1.csv`, the frequencies of `lfq2.csv`), and `sum()` of integers stops being
+exact at 2^31 - 1: it gives NA with a warning, so `lfqCreate` would count that class as 0. Rust
+reads every number as a double, whose sums of whole numbers are exact to 2^53. Effect: none
+below 2147483647 fish in one class; above that R's count is 0 and Rust's the sum.
+
 ### Warnings
 
 R's `warning()`s are recorded by the reference script (`warnings.txt`) and shown in the parity
-summary; Rust has no warnings. Four cases warn. Two warn "NaNs produced": `VBGF` with infinite
+summary; Rust has no warnings. Five cases warn. Two warn "NaNs produced": `VBGF` with infinite
 ages (`sin(Inf)`), and `M_empirical` with a negative temperature (`log10(-2)`,
 `mempirical_negative_temp`); `length_at_age` and `m_empirical` return the same NaN without a
 warning. `runif(n, a, b)` with `b < a` warns "NAs produced", where `RRng::runif` returns NaN;
 and `set.seed(-2147483648)` warns "NAs introduced by coercion to integer range" before it stops.
+`lfqCreate` with no measurements left warns in `max()` ("no non-missing arguments to max;
+returning -Inf") before it stops (`lfqcreate_no_lengths`).
 
 ### Input validation
 
@@ -635,6 +780,14 @@ nonsense from:
 | `Linf`, `K` or `t_anchor` left out of `lfqFitCurves`'s `par` | Stops ("Linf, K and t_anchor have to provided in par.") | Not representable: `GrowthParams` has all five |
 | Other entries of `lfqFitCurves`'s `par` (`D`, `t0`) | Passed on to `VBGF` (`D` changes the curves; `t0` is replaced by the anchor) | Not representable: `D` is always 1, as ELEFAN sets it |
 | `rcounts` and `peaks_mat` of another shape than the catch matrix | Cannot happen: `lfqRestructure` adds them to the same `lfq` list | `FitCurvesData::new` takes them separately, and returns `ShapeMismatch` |
+| `lfqCreate`'s columns of different lengths | Not possible in a data frame | `MeasurementsMismatch` |
+| `bin_size` 0, negative, missing or infinite | `seq()` stops for 0, NA and most negative sizes; a negative size with `Lmin` above the largest length gives decreasing breaks | `InvalidBinSize` (both stop in `lfqcreate_bin_zero`, `lfqcreate_bin_negative`) |
+| `bin_size` so large that the largest length plus it overflows | `seq()` stops ("'to' must be a finite number") | `InvalidBinSize` |
+| More than 1000000 length classes (`MAX_LENGTH_CLASSES`) | Computed up to 2147483647, as memory allows | `TooManyLengthClasses`, like R above 2147483647 (`lfqcreate_bin_tiny`) |
+| Negative or infinite frequencies | Summed; a class can come out negative, infinite or, for `Inf - Inf`, 0 | `InvalidFrequency` |
+| `length_unit` other than `"cm"`, `"mm"`, `"m"` | Taken as cm | Not representable (`LengthUnit`) |
+| Dates with a fraction of a day (`Date` is a double) | Separate samples that print as the same day | Not representable (`chrono::NaiveDate`) |
+| `plus_group = TRUE` without a mid-length | Asks for one on the console | Not ported |
 
 No reference case covers these, since R has no defined result for them, or Rust cannot express
 them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -657,7 +810,13 @@ The ported functions fail where R stops, with reworded messages:
 | `sample` | "cannot take a sample larger than the population when 'replace = FALSE'" | `SampleLargerThanPopulation` |
 | `sample` with `prob` | "NA in probability vector", "negative probability", "too few positive probabilities" | `NonFiniteProbability`, `NegativeProbability`, `TooFewPositiveProbabilities` |
 | Rcpp's `sample` with `prob` | "Probabilities must be finite and non-negative!", "Too few positive probabilities!" | The same three variants |
-
+| `lfqCreate` | `seq()`: "'from' must be a finite number" (`Lmin` missing) | `InvalidLmin` |
+| `lfqCreate` | `seq()`: "'to' must be a finite number" (no measurements left, after `max()` warns) | `NoMeasurements` |
+| `lfqCreate` | `seq()`: "'to' must be a finite number" (an infinite length) | `InfiniteLength` |
+| `lfqCreate` | `seq()`: "wrong sign in 'by' argument" (`Lmin` above the largest length plus `bin_size`) | `LminAboveLengths` |
+| `lfqCreate` | `seq()`: "'by' argument is much too small" (more than 2147483647 classes) | `TooManyLengthClasses` |
+| `lfqCreate` | `aggregate()`: "arguments must have same length" (a length below `Lmin`) | `LengthBelowLmin` (the first sample with one, and its smallest length) |
+| `lfqCreate` | "argument of length 0" (the plus group is not a mid-length) | `PlusGroupNotMidLength` |
 | `lfqFitCurves` (`seq`) | "'from' must be a finite number" (`agemax` infinite or NaN, as from `K = 0`) | `InvalidCohortCount`, `CohortSeqError::NotFinite` |
 | `lfqFitCurves` (`seq`) | "wrong sign in 'by' argument" (fewer than 0 cohorts, from a negative `agemax`) | `InvalidCohortCount`, `CohortSeqError::WrongSign` |
 | `lfqFitCurves` (`seq`) | "'by' argument is much too small" (more than 2^31 - 1 cohorts, from a tiny `K`) | `InvalidCohortCount`, `CohortSeqError::TooMany` |
@@ -671,7 +830,8 @@ there); a unit test does.
 `VBGF` checks the ages before `Linf`, and so does `length_at_age`. `M_empirical` checks the
 methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`. `lfqFitCurves`
 stops in R's order: the anchors (`seq`), then the curves (`VBGF`), then the bins
-(`findInterval`).
+(`findInterval`). `lfq_create` stops in R's order too: `seq()`'s checks,
+then the samples in date order, then the plus group, after its own input validation.
 
 ## Notes for Phase 2
 
