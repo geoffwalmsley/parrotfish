@@ -1,0 +1,8 @@
+name,value
+popSize,20
+maxiter,10
+run,10
+pmutation,0
+elitism,0
+MA,7
+seed,3

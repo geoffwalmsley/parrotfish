@@ -1,0 +1,7 @@
+name,value
+popSize,20
+maxiter,10
+run,10
+pcrossover,0
+MA,7
+seed,3

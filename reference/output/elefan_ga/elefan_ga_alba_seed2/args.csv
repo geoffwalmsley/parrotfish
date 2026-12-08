@@ -1,0 +1,13 @@
+name,value
+low_Linf,8.9776092556074154
+low_K,1
+low_t_anchor,0
+up_Linf,13.704995099800005
+up_K,4
+up_t_anchor,1
+popSize,60
+maxiter,50
+run,20
+pmutation,0.20000000000000001
+MA,7
+seed,2

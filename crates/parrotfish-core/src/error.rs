@@ -261,6 +261,59 @@ pub enum Error {
     /// digits). R: `lfqCreate` stops with "argument of length 0".
     #[error("the plus group {0} is not one of the mid-lengths")]
     PlusGroupNotMidLength(f64),
+    /// A setting of the genetic algorithm is out of range. R: `GA::ga` stops (TECHNICAL.md,
+    /// "Errors", has R's messages); two of the checks are Rust's own.
+    #[error("invalid setting of the genetic algorithm: {0}")]
+    InvalidGaSetting(GaSettingError),
+
+    /// Every fitness value of a generation of the genetic algorithm is missing (NaN), as for
+    /// ELEFAN on data without positive peaks (`ASP = 0`). R goes on for at most one generation,
+    /// then stops (`object@run` becomes NA) or returns no solution.
+    #[error("every fitness value of generation {iter} is missing (NaN)")]
+    NoFitness {
+        /// The generation, from 1.
+        iter: usize,
+    },
+}
+
+/// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
+/// the order `GA::ga` (GA 3.2.5, `R/ga.R`) checks them.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+pub enum GaSettingError {
+    /// `maxiter` is 0. R: "The maximum number of iterations must be at least 1.".
+    #[error("maxiter must be at least 1")]
+    MaxIterBelowOne,
+    /// `elitism` is above `popSize`. R: "The elitism cannot be larger that population size.".
+    #[error("elitism ({elitism}) cannot be larger than the population size ({pop_size})")]
+    ElitismAbovePopSize {
+        /// The elitism.
+        elitism: usize,
+        /// The population size.
+        pop_size: usize,
+    },
+    /// `pcrossover` is outside \[0, 1\] or NaN. R: "Probability of crossover must be between 0
+    /// and 1.".
+    #[error("the probability of crossover must be between 0 and 1, got {0}")]
+    CrossoverProbability(f64),
+    /// `pmutation` is outside \[0, 1\] or NaN. R: "If numeric probability of mutation must be
+    /// between 0 and 1.".
+    #[error("the probability of mutation must be between 0 and 1, got {0}")]
+    MutationProbability(f64),
+    /// `lower` and `upper` differ in length. R: "lower and upper must be vector of the same
+    /// length!".
+    #[error("lower has {lower} bounds and upper {upper}; they must be the same length")]
+    BoundsLength {
+        /// Length of `lower`.
+        lower: usize,
+        /// Length of `upper`.
+        upper: usize,
+    },
+    /// `popSize` is 0 (with `elitism` 0). R has no defined result. Rust only.
+    #[error("the population size must be at least 1")]
+    EmptyPopulation,
+    /// No variables (`lower` is empty). R has no defined result. Rust only.
+    #[error("there must be at least one variable")]
+    NoVariables,
 }
 
 /// Why `lfqFitCurves` cannot lay out its cohorts ([`Error::InvalidCohortCount`]): the `seq()`

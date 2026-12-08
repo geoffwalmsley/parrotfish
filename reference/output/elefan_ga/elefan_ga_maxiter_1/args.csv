@@ -1,0 +1,5 @@
+name,value
+popSize,20
+maxiter,1
+MA,7
+seed,3

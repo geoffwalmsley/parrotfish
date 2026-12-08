@@ -413,6 +413,17 @@ impl RRng {
     }
 }
 
+/// A seed for [`RRng::set_seed`] from 32 random bits, for a run given no seed: R's `seed = NULL`
+/// seeds from the clock and cannot be reproduced, so a caller without a seed draws one (from the
+/// operating system, or `crypto.getRandomValues` in the browser), passes it through this, runs
+/// with it and reports it. The seed is the top 31 bits, 0 to 2^31 - 1: never R's NA
+/// (-2^31), and positive, as R users write seeds.
+#[must_use]
+#[allow(clippy::cast_possible_wrap)] // below 2^31
+pub fn seed_from_random_bits(bits: u32) -> i32 {
+    (bits >> 1) as i32
+}
+
 /// An index below a length that fits in memory.
 fn index(i: u64) -> usize {
     usize::try_from(i).unwrap_or(usize::MAX)
@@ -781,5 +792,15 @@ mod tests {
         let (q, a) = walker_tables(&[0.5, 0.25, 0.25]);
         assert_eq!(q, [1.0, 1.75, 2.75]);
         assert_eq!(a, [0, 0, 0]);
+    }
+
+    #[test]
+    fn seeds_from_random_bits_are_valid_and_non_negative() {
+        assert_eq!(seed_from_random_bits(0), 0);
+        assert_eq!(seed_from_random_bits(1), 0);
+        assert_eq!(seed_from_random_bits(2222), 1111);
+        assert_eq!(seed_from_random_bits(u32::MAX), i32::MAX);
+        assert_eq!(seed_from_random_bits(0x8000_0000), 1 << 30);
+        assert!(RRng::set_seed(seed_from_random_bits(u32::MAX)).is_ok());
     }
 }

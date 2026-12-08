@@ -1,15 +1,17 @@
 //! The `rrandom` family: R's random number generator, R's and Rcpp's `sample()`, GA's
 //! operators and whole `ga()` runs (`reference/cases/rrandom.csv`), compared at `EXACT`: every
-//! draw, every value written and the generator's state after the call, bit for bit.
+//! draw, every value written and the generator's state after the call, bit for bit. The `ga()`
+//! runs go through `parrotfish_core::ga::ga` on fitness functions of `+ - * /` and `floor`
+//! only, so they test the draws alone.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use parrotfish_core::Error;
+use parrotfish_core::ga::{self, GaOptions, NoMonitor};
 use parrotfish_core::rrandom::RRng;
 
-use crate::ga_replay::{self, GaArgs};
 use crate::{Case, Checked, parse_r_number, r_conditions};
 
 /// The arguments R used (`input.csv`): a vector repeats its name.
@@ -121,20 +123,37 @@ fn run(call: &str, input: &Input, dir: &Path) -> Result<Result<Outputs, Error>, 
     let seed = seed as i32;
     if call == "ga" {
         let name = &input.text("fitness").ok_or("input.csv: no fitness")?[0];
-        let fitness = ga_replay::fitness_function(name)
-            .ok_or_else(|| format!("no fitness function {name}"))?;
-        let args = GaArgs {
-            lower: input.numbers("lower")?,
-            upper: input.numbers("upper")?,
+        let fitness =
+            fitness_function(name).ok_or_else(|| format!("no fitness function {name}"))?;
+        // ga() as the runner calls it: pcrossover 0.8, elitism max(1, round(popSize * 0.05))
+        let options = GaOptions {
             pop_size: input.size("popSize")?,
             maxiter: input.size("maxiter")?,
             run: input.size("run")?,
             pmutation: input.number("pmutation")?,
-            seed,
+            pcrossover: 0.8,
+            elitism: None,
+            max_fitness: f64::INFINITY,
         };
-        let out = ga_replay::ga(fitness, &args);
+        let (lower, upper) = (input.numbers("lower")?, input.numbers("upper")?);
+        let mut rng = match RRng::set_seed(seed) {
+            Ok(rng) => rng,
+            Err(e) => return Ok(Err(e)),
+        };
+        let out = match ga::ga(
+            |x: &[f64]| Ok(fitness(x)),
+            &lower,
+            &upper,
+            &options,
+            &mut rng,
+            &mut NoMonitor,
+        ) {
+            Ok(out) => out,
+            Err(e) => return Ok(Err(e)),
+        };
+        let rows = |m: &ndarray::Array2<f64>| m.rows().into_iter().map(|r| r.to_vec()).collect();
         return Ok(Ok(with_state(
-            &out.rng,
+            &rng,
             vec![
                 (
                     "result.csv",
@@ -146,10 +165,13 @@ fn run(call: &str, input: &Input, dir: &Path) -> Result<Result<Outputs, Error>, 
                         })
                         .collect(),
                 ),
-                ("summary_max.csv", column_f64(out.summary_max)),
-                ("population.csv", out.population),
+                (
+                    "summary_max.csv",
+                    column_f64(out.summary.iter().map(|s| s.max)),
+                ),
+                ("population.csv", rows(&out.population)),
                 ("fitness.csv", column_f64(out.fitness)),
-                ("solution.csv", out.solution),
+                ("solution.csv", rows(&out.solution)),
             ],
         )));
     }
@@ -190,7 +212,7 @@ fn run(call: &str, input: &Input, dir: &Path) -> Result<Result<Outputs, Error>, 
             }
         }
         "ga_population" => {
-            let pop = ga_replay::population(
+            let pop = ga::population(
                 &mut rng,
                 input.size("popSize")?,
                 &input.numbers("lower")?,
@@ -206,19 +228,21 @@ fn run(call: &str, input: &Input, dir: &Path) -> Result<Result<Outputs, Error>, 
                     .get(m as usize - 1)
                     .ok_or_else(|| format!("no parent {m}"))
             };
-            let (c1, c2) = ga_replay::la_crossover(&mut rng, parent(mates[0])?, parent(mates[1])?);
+            let (c1, c2) = ga::la_crossover(&mut rng, parent(mates[0])?, parent(mates[1])?);
             vec![("children.csv", vec![c1, c2])]
         }
         "ga_mutation" => {
             let (lower, upper) = (input.numbers("lower")?, input.numbers("upper")?);
             let mutants = read_rows(&dir.join("parents.csv"))?
                 .iter()
-                .map(|p| ga_replay::ra_mutation(&mut rng, p, &lower, &upper))
-                .collect();
+                .map(|p| ga::ra_mutation(&mut rng, p, &lower, &upper))
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("ra_mutation: {e}"))?;
             vec![("mutants.csv", mutants)]
         }
         "ga_selection" => {
-            let sel = ga_replay::ls_selection(&mut rng, &input.numbers("fitness")?);
+            let sel = ga::ls_selection(&mut rng, &input.numbers("fitness")?)
+                .map_err(|e| format!("ls_selection: {e}"))?;
             vec![("values.csv", column(sel.iter().map(|&i| i + 1)))]
         }
         other => return Err(format!("unknown call {other}")),
@@ -313,5 +337,41 @@ pub(crate) fn check_rrandom(case: &Case, dir: &Path) -> Result<Checked, String> 
     } else {
         problems.truncate(10);
         Err(problems.join("; "))
+    }
+}
+
+fn sq(x: f64) -> f64 {
+    x * x // R's x^2 is x * x (R_POW); the R functions write x * x
+}
+
+/// `fit_tie3` of `reference/r/run_reference.R`: plateaus of equal fitness.
+fn fit_tie3(x: &[f64]) -> f64 {
+    -(20.0 * (sq((x[0] - 80.0) / 20.0) + sq((x[1] - 0.5) / 0.4) + sq(x[2] - 0.25))).floor() / 20.0
+}
+
+/// `fit_tie5` of `reference/r/run_reference.R`: plateaus, five parameters.
+fn fit_tie5(x: &[f64]) -> f64 {
+    -(10.0
+        * (sq((x[0] - 80.0) / 10.0)
+            + sq((x[1] - 0.5) / 0.2)
+            + sq(x[2] - 0.25)
+            + sq(x[3] - 0.75)
+            + sq(x[4] - 0.5)))
+    .floor()
+        / 10.0
+}
+
+/// `fit_smooth3` of `reference/r/run_reference.R`: no plateaus.
+fn fit_smooth3(x: &[f64]) -> f64 {
+    -(sq((x[0] - 80.0) / 20.0) + sq((x[1] - 0.5) / 0.4) + sq(x[2] - 0.25))
+}
+
+/// The fitness function of the R script with this name.
+fn fitness_function(name: &str) -> Option<fn(&[f64]) -> f64> {
+    match name {
+        "fit_tie3" => Some(fit_tie3),
+        "fit_tie5" => Some(fit_tie5),
+        "fit_smooth3" => Some(fit_smooth3),
+        _ => None,
     }
 }

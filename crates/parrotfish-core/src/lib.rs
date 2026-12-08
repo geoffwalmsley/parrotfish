@@ -6,8 +6,8 @@
 //!
 //! Methods live in a module per family ([`elefan`], [`mortality`]); what several families use
 //! ([`growth`], the von Bertalanffy growth function; [`rrandom`], R's random number generator;
-//! [`rnum`], R's arithmetic), the data they share ([`LfqData`]) and the crate's [`Error`] are at
-//! the root.
+//! [`ga`], the GA package's genetic algorithm; [`rnum`], R's arithmetic), the data they share
+//! ([`LfqData`]) and the crate's [`Error`] are at the root.
 //!
 //! ```
 //! use parrotfish_core::LfqData;
@@ -24,6 +24,7 @@
 
 pub mod elefan;
 mod error;
+pub mod ga;
 pub mod growth;
 pub mod lfq;
 pub mod long;
@@ -32,5 +33,5 @@ pub mod rnum;
 pub mod rrandom;
 pub mod wide;
 
-pub use error::{CohortSeqError, Error, Result};
+pub use error::{CohortSeqError, Error, GaSettingError, Result};
 pub use lfq::{LfqData, date_to_year_decimal};

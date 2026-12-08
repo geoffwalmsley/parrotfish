@@ -1,0 +1,15 @@
+name,value
+low_Linf,60
+up_Linf,110
+up_K,2
+seasonalised,FALSE
+addl.sqrt,TRUE
+flagging.out,FALSE
+popSize,50
+maxiter,30
+run,10
+pmutation,0.14999999999999999
+pcrossover,0.59999999999999998
+MA,11
+agemax,4
+seed,7
