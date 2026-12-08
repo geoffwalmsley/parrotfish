@@ -1,0 +1,151 @@
+// ELEFAN_GA in a worker: ElefanGaWorker (js/elefan-client.js) driving js/elefan-protocol.js in
+// a Node.js worker_threads Worker, as the web app drives js/elefan-worker.js in a Web Worker.
+// Progress, the result, the seed, errors, cancelling (terminating the worker) and stopping
+// early (the shared flag).
+
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Worker } from "node:worker_threads";
+
+import { ElefanGaWorker } from "../../js/elefan-client.js";
+import { pf, reference } from "./reference.mjs";
+
+const workerUrl = new URL("./elefan-worker.node.mjs", import.meta.url);
+const alba = readFileSync(join(reference, "output/elefan_ga/elefan_ga_alba/input.csv"), "utf8");
+const lfq = pf.LfqData.fromCsv(alba);
+// A short fit, and one that runs until stopped (a generation takes about a millisecond).
+const SHORT = { ma: 7, popSize: 20, maxiter: 10, seed: 3 };
+const ENDLESS = { ma: 7, popSize: 20, maxiter: 1e6, run: 1e6, seed: 3 };
+
+/** An ElefanGaWorker on worker_threads, counting the workers it makes. */
+function makeWorker() {
+  const made = [];
+  const fits = new ElefanGaWorker(() => {
+    const worker = new Worker(workerUrl);
+    made.push(worker);
+    return worker;
+  });
+  return { fits, made };
+}
+
+/** Resolves after `n` progress reports, with a control that also aborts `controller`. */
+function afterProgress(n, controller) {
+  const seen = [];
+  let resolve;
+  const reached = new Promise((r) => (resolve = r));
+  const onProgress = (g) => {
+    seen.push(g);
+    if (seen.length === n) {
+      controller?.abort();
+      resolve();
+    }
+  };
+  return { seen, reached, onProgress };
+}
+
+test("a fit in a worker reports each generation and gives elefanGa's result", async () => {
+  const { fits } = makeWorker();
+  const seen = [];
+  const result = await fits.fit(lfq, SHORT, { onProgress: (g) => seen.push(g) });
+  assert.deepEqual(result, pf.elefanGa(lfq, SHORT));
+  assert.deepEqual(
+    seen.map((g) => g.iter),
+    Array.from({ length: result.iter }, (_, i) => i + 1),
+  );
+  assert.deepEqual(Float64Array.from(seen, (g) => g.bestFitness), result.bestFitness);
+  assert.equal(fits.busy, false);
+  // The arrays of an LfqData are taken too, and the worker is reused.
+  assert.deepEqual(await fits.fit(lfq.toArrays(), SHORT), result);
+  fits.terminate();
+});
+
+test("without a seed, the worker draws one and reports it", async () => {
+  const { fits } = makeWorker();
+  const { seed: _, ...unseeded } = SHORT;
+  const result = await fits.fit(lfq, unseeded);
+  assert.ok(Number.isInteger(result.seed) && result.seed >= 0 && result.seed < 2 ** 31);
+  // The reported seed repeats the run.
+  assert.deepEqual(pf.elefanGa(lfq, { ...unseeded, seed: result.seed }), result);
+  fits.terminate();
+});
+
+test("errors come back as ParrotfishErrors with their kind", async () => {
+  const { fits } = makeWorker();
+  await assert.rejects(fits.fit(lfq, { ...SHORT, elitism: 21 }), (e) => {
+    assert.equal(e.name, "ParrotfishError");
+    assert.equal(e.kind, "InvalidGaSetting");
+    assert.match(e.message, /elitism \(21\) cannot be larger than the population size \(20\)/);
+    return true;
+  });
+  await assert.rejects(fits.fit(lfq, { ...SHORT, popsize: 20 }), { kind: "InvalidArgument" });
+  await assert.rejects(fits.fit({ midLengths: [1] }, SHORT), { kind: "InvalidArgument" });
+  // Rejected before posting.
+  await assert.rejects(fits.fit(lfq, { ...SHORT, progress: () => {} }), TypeError);
+  // The worker still serves fits.
+  assert.equal((await fits.fit(lfq, SHORT)).iter, 10);
+  fits.terminate();
+});
+
+test("one fit at a time", async () => {
+  const { fits } = makeWorker();
+  const first = fits.fit(lfq, SHORT);
+  assert.equal(fits.busy, true);
+  await assert.rejects(fits.fit(lfq, SHORT), /already running/);
+  await first;
+  fits.terminate();
+});
+
+test("cancelling terminates the worker, and the next fit makes a new one", async () => {
+  const { fits, made } = makeWorker();
+  const controller = new AbortController();
+  const { seen, reached, onProgress } = afterProgress(3, controller);
+  const fit = fits.fit(lfq, ENDLESS, { onProgress, signal: controller.signal });
+  await reached;
+  await assert.rejects(fit, { name: "AbortError" });
+  assert.equal(seen.length, 3, "no progress after the cancel");
+  assert.equal(fits.busy, false);
+  assert.equal(made.length, 1);
+  // A signal already aborted rejects at once, without a worker.
+  await assert.rejects(fits.fit(lfq, SHORT, { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(made.length, 1);
+  // The next fit runs in a new worker.
+  assert.deepEqual(await fits.fit(lfq, SHORT), pf.elefanGa(lfq, SHORT));
+  assert.equal(made.length, 2);
+  fits.terminate();
+});
+
+test("terminate rejects a running fit", async () => {
+  const { fits } = makeWorker();
+  const { reached, onProgress } = afterProgress(1);
+  const fit = fits.fit(lfq, ENDLESS, { onProgress });
+  await reached;
+  fits.terminate();
+  await assert.rejects(fit, { name: "AbortError" });
+});
+
+test("stopping early keeps the result so far", async () => {
+  assert.equal(ElefanGaWorker.canStopEarly, true, "Node.js has SharedArrayBuffer");
+  const { fits } = makeWorker();
+  const stop = new AbortController();
+  const { reached, onProgress } = afterProgress(5, stop);
+  const fit = fits.fit(lfq, ENDLESS, { onProgress, stopSignal: stop.signal });
+  await reached;
+  const result = await fit;
+  assert.equal(result.stop, "cancelled");
+  assert.ok(result.iter >= 5, `${result.iter} generations`);
+  // The result of a run with maxiter set to that generation.
+  const shorter = pf.elefanGa(lfq, { ...ENDLESS, maxiter: result.iter });
+  assert.equal(shorter.stop, "maxiter");
+  assert.deepEqual({ ...result, stop: "maxiter" }, shorter);
+  fits.terminate();
+});
+
+test("a worker that fails rejects the fit", async () => {
+  const fits = new ElefanGaWorker(
+    () => new Worker("throw new Error('cannot load')", { eval: true }),
+  );
+  await assert.rejects(fits.fit(lfq, SHORT), /cannot load/);
+  assert.equal(fits.busy, false);
+});

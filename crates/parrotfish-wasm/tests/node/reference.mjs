@@ -1,0 +1,154 @@
+// Reading TropFishR's reference outputs (reference/output/) and comparing at the tiers of the
+// Rust parity tests (TECHNICAL.md, "Tolerance tiers"; crates/parrotfish-core/tests/parity.rs).
+
+import { readFileSync, existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** The Node.js build of the package (`npm run build:node`). */
+export const pkgNode = join(here, "../../pkg-node/parrotfish_wasm.js");
+export const pf = createRequire(import.meta.url)(pkgNode);
+export const reference = join(here, "../../../../reference");
+
+const CLOSE_REL = 1e-12;
+const CLOSE_ABS = 1e-12;
+
+/** `CLOSE`: |rust - r| <= 1e-12 |r| + 1e-12. */
+export const close = (a, r) => Math.abs(a - r) <= CLOSE_REL * Math.abs(r) + CLOSE_ABS;
+
+/** Equal, NaN (R's NA and NaN) equal to NaN: what the parity summary counts as identical. */
+export const identical = (a, r) => a === r || (Number.isNaN(a) && Number.isNaN(r));
+
+/** Bit for bit, -0 apart from 0 (NaN equal to NaN): `EXACT` for `ELEFAN_GA`'s values. */
+export const sameBits = (a, r) => Object.is(a, r);
+
+/** A number as R writes it: `%.17g`, `NA`, `NaN`, `Inf`, `-Inf`. */
+export function rNumber(s) {
+  if (s === "NA" || s === "NaN") return NaN;
+  if (s === "Inf") return Infinity;
+  if (s === "-Inf") return -Infinity;
+  const v = Number(s);
+  if (s.trim() === "" || Number.isNaN(v)) throw new Error(`not a number: '${s}'`);
+  return v;
+}
+
+/** The fields of a CSV line, with double-quoted fields (which may hold commas). */
+export function csvFields(line) {
+  const fields = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      fields.push(field);
+      field = "";
+    } else field += c;
+  }
+  fields.push(field);
+  return fields;
+}
+
+/** The rows of a CSV file as objects keyed by its header. */
+export function readRows(path) {
+  const [header, ...lines] = readFileSync(path, "utf8").trimEnd().split("\n");
+  const names = csvFields(header);
+  return lines.map((line) => {
+    const fields = csvFields(line);
+    return Object.fromEntries(names.map((name, i) => [name, fields[i] ?? ""]));
+  });
+}
+
+/** A cases file, `reference/cases/<family>.csv`. */
+export const readCases = (family) => readRows(join(reference, "cases", `${family}.csv`));
+
+/** A table R wrote in the wide layout, as { rows, cols, data (row-major) }. */
+export function readWide(path) {
+  const lines = readFileSync(path, "utf8").trim().split("\n");
+  const cols = lines[0].split(",").length - 1;
+  const data = [];
+  for (const line of lines.slice(1)) {
+    for (const cell of line.split(",").slice(1)) data.push(rNumber(cell));
+  }
+  return { rows: lines.length - 1, cols, data };
+}
+
+/** R's error message, if R stopped. */
+export function rError(dir) {
+  const file = join(dir, "error.txt");
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
+}
+
+/** Whether a ParrotfishError is the one R stopped with (as `same_error` in parity.rs). */
+export function sameError(error, rMessage) {
+  if (!(error instanceof Error) || error.name !== "ParrotfishError") return false;
+  const m = error.message;
+  const rSays = (s) => rMessage.includes(s);
+  switch (error.kind) {
+    case "InvalidMovingAverage":
+      return rSays("MA must be an odd integer");
+    case "EmptySample": {
+      const [, index, date] = m.match(/^sample (\d+) \(date (\S+)\)/) ?? [];
+      return rSays(`Sample ${index} (Date: ${date}) contains only zeros`);
+    }
+    case "MissingLinf":
+      return rSays("You have to provide either Linf or Winf");
+    case "InvalidCohortCount":
+      if (m.endsWith("the number is not finite")) return rSays("'from' must be a finite number");
+      if (m.endsWith("the number is negative")) return rSays("wrong sign in 'by' argument");
+      if (m.endsWith("the number is above 2^31 - 1")) return rSays("'by' argument is much too small");
+      return false;
+    case "LengthBinsUnsorted":
+      return rSays("'vec' must be sorted non-decreasingly and not contain NAs");
+    case "InvalidGaSetting":
+      if (m.includes("maxiter must be at least 1")) {
+        return rSays("The maximum number of iterations must be at least 1.");
+      }
+      if (m.includes("cannot be larger than the population size")) {
+        return rSays("The elitism cannot be larger that population size.");
+      }
+      if (m.includes("probability of crossover")) {
+        return rSays("Probability of crossover must be between 0 and 1.");
+      }
+      if (m.includes("probability of mutation")) {
+        return rSays("If numeric probability of mutation must be between 0 and 1.");
+      }
+      return false;
+    default:
+      return false;
+  }
+}
+
+/** Counts values compared at `CLOSE`, and the bit-identical ones. */
+export class CloseCount {
+  identical = 0;
+  values = 0;
+  maxAbs = 0;
+
+  /** Records a value; returns a problem, or undefined. */
+  check(what, a, r) {
+    this.values += 1;
+    if (identical(a, r)) {
+      this.identical += 1;
+      return undefined;
+    }
+    if (Number.isFinite(a) && Number.isFinite(r) && close(a, r)) {
+      this.maxAbs = Math.max(this.maxAbs, Math.abs(a - r));
+      return undefined;
+    }
+    return `${what}: ${a} vs R ${r}`;
+  }
+
+  toString() {
+    return `${this.identical}/${this.values} identical (max |diff| ${this.maxAbs.toExponential(1)})`;
+  }
+}
