@@ -75,6 +75,13 @@ the workflow: Backlog → Ready → In progress → In review → Done.
 - Every ticket has a **Parity coverage** section naming the R reference cases it adds or
   changes, and its pull request reports the parity summary before and after.
 
+## The web app's design
+
+`DESIGN.md` holds the web app's design rules and `docs/design/` its boards (#20). **Use the
+`build-to-design` skill** for any web ticket that changes what users see: read the ticket's
+Design section, `DESIGN.md` and the boards before building, and compare in light and dark
+before the pull request.
+
 ## Keep TECHNICAL.md up to date
 
 `TECHNICAL.md` must describe the code as it is. Update it in the same change whenever you port a

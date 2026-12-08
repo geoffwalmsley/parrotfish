@@ -142,7 +142,10 @@ reference/                    R reference setup and committed outputs (reference
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
   bench/bench.R, bench_r.sh   R's timings of the benchmarked calls, in the reference image
-.claude/skills/               port-from-r, update-technical-docs, ticket
+DESIGN.md                     the web app's design language (#20; a proposal until #21-#24 build it)
+docs/design/                  the design boards: static HTML per screen, light and dark
+  build_boards.py             generates them from DESIGN.md's tokens and reference/output/
+.claude/skills/               port-from-r, update-technical-docs, ticket, build-to-design
 ```
 
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan` and `mortality`
