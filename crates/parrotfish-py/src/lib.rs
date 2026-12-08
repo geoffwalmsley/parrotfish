@@ -1,13 +1,43 @@
-//! Python bindings of parrotfish-core: the native module `parrotfish._core` of the `parrotfish` package.
+//! Python bindings of parrotfish-core: the native module `parrotfish._core` of the `parrotfish`
+//! package.
 //!
-//! A stub until Phase 3, which adds the API (numpy arrays in, dictionaries out). Keep this crate
-//! thin: conversions only, no ELEFAN arithmetic, which belongs in parrotfish-core.
+//! Keep this crate thin: it converts between Python objects and parrotfish-core's types, and
+//! does no arithmetic, which belongs in parrotfish-core. The Python package
+//! (`python/parrotfish/`) re-exports these names in its submodules (`parrotfish.elefan`), and
+//! `python/parrotfish/_core.pyi` types them. TECHNICAL.md, "Python API", describes the
+//! conversions.
 
+use pyo3::create_exception;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
+mod convert;
+mod elefan;
+mod lfq;
+
+create_exception!(
+    parrotfish,
+    ParrotfishError,
+    PyValueError,
+    "Invalid input, or a TropFishR `stop()`: the message says which.\n\nA `ValueError`."
+);
+
+/// A [`parrotfish_core::Error`] as a [`ParrotfishError`], with its message.
+pub(crate) fn core_error(err: parrotfish_core::Error) -> PyErr {
+    ParrotfishError::new_err(err.to_string())
+}
+
+/// A [`ParrotfishError`] for input that cannot be converted.
+pub(crate) fn invalid(message: impl Into<String>) -> PyErr {
+    ParrotfishError::new_err(message.into())
+}
 
 /// The native module `parrotfish._core`.
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("ParrotfishError", m.py().get_type::<ParrotfishError>())?;
+    m.add_class::<lfq::LfqData>()?;
+    m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     Ok(())
 }

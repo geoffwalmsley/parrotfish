@@ -8,14 +8,46 @@ description = "Length-based fish stock assessment (ELEFAN and more), a Rust port
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
 dynamic = ["version"]
+dependencies = ["numpy>=1.24"]
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
 ]
+
+[project.optional-dependencies]
+# Only for LfqData.from_pandas, which takes a DataFrame the caller already has.
+pandas = ["pandas>=2.0"]
+
+[dependency-groups]
+dev = ["maturin>=1.16,<2", "mypy>=1.18", "pandas>=2.0", "pytest>=8", "ruff>=0.14"]
 
 [tool.maturin]
 python-source = "python"
 module-name = "parrotfish._core"
 # Only for the wheel: `cargo test` links the crate without it.
 features = ["pyo3/extension-module"]
+# Bytecode from local test runs.
+exclude = ["**/__pycache__/**"]
+
+# `uv run maturin develop` builds and installs the package into .venv; `uv sync` and `uv run`
+# install only its dependencies, so they never start a (slow, release) build of their own.
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib", "-ra"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "NPY", "PT", "RUF", "PYI"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["parrotfish"]

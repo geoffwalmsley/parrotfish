@@ -21,7 +21,7 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | Not started |
-| 3 | Python and WebAssembly APIs | Stubs only |
+| 3 | Python and WebAssembly APIs | Python: `LfqData` and `restructure`, matching R on the 18 `lfqRestructure` cases; WebAssembly: stub |
 | 4 | Web app (Vite, React, Plotly) | Not started |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
@@ -42,6 +42,16 @@ wasm-pack build crates/parrotfish-wasm --target web      # WebAssembly package
 ./reference/simulate_measurements.sh                      # simulate the lfqCreate test measurements
 ```
 
+The Python package, from `crates/parrotfish-py` (uv makes `.venv` there and installs the
+dev tools `uv.lock` pins; nothing is installed globally):
+
+```sh
+uv run maturin develop                       # build the module into .venv (again after Rust changes or `uv sync`)
+uv run pytest                                # Python tests, R parity of restructure included
+uv run ruff check && uv run ruff format --check
+uv run python -m mypy.stubtest parrotfish    # the type stubs match the module
+```
+
 ## Example
 
 `cargo run -p parrotfish-core --example restructure_mock` runs this
@@ -54,6 +64,19 @@ use parrotfish_core::elefan::{RestructureOptions, lfq_restructure};
 let lfq = LfqData::from_csv_reader(std::fs::File::open("reference/input/mock.csv")?)?;
 let r = lfq_restructure(&lfq, RestructureOptions { ma: 3, addl_sqrt: false })?;
 println!("ASP = {}", r.asp);   // 1.9626696832579185, as TropFishR
+```
+
+And from Python:
+
+```python
+import parrotfish
+from parrotfish.elefan import restructure
+
+lfq = parrotfish.LfqData.from_csv("reference/input/mock.csv")
+# or parrotfish.LfqData(mid_lengths, dates, catch) from numpy arrays,
+# or parrotfish.LfqData.from_pandas(df) for a wide DataFrame
+r = restructure(lfq, ma=3)
+print(r["asp"])   # 1.9626696832579185, as TropFishR
 ```
 
 ## Licence
