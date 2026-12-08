@@ -30,6 +30,13 @@
 #   Bl.csv         the body lengths passed, if any
 #   M.csv          the matrix of estimates (name,M; the row names, NA for an unnamed row)
 #   Ml.csv         instead of M.csv, Gislason's data frame (Bl,Ml)
+# rrandom (R's random number generator, sample(), and the draws of GA::ga()):
+#   input.csv      the arguments R used (name,value; a vector repeats its name)
+#   state.csv      .Random.seed[-1] after the call: the position, then the 624 words
+#   values.csv     the draws of runif, the samples, the GA's selected rows
+#   parents.csv    the population the GA operators start from (a row per individual)
+#   population.csv, children.csv, mutants.csv   the GA operators' results (a row each)
+#   result.csv, summary_max.csv, fitness.csv, solution.csv, population.csv   a ga() run
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -203,12 +210,138 @@ run_mempirical <- function(case) {
   }
 }
 
+# rrandom: R's random number generator (RNGkind's defaults: Mersenne-Twister, Inversion,
+# Rejection), R's sample(), and the draws of GA::ga() (GA 3.2.5), which ELEFAN_GA calls. Each
+# case calls set.seed(seed), then one function, and writes what it returned and the generator's
+# state after it.
+
+# The fitness functions of the ga() cases: + - * / and floor only, so that the Rust replay
+# computes the same fitness bit for bit. fit_tie3 and fit_tie5 have plateaus of equal fitness, as
+# ELEFAN's score has (ties in order(), in the selection probabilities and in the solution).
+RRANDOM_FITNESS <- list(
+  fit_tie3 = function(x) {
+    -floor(20 * (((x[1] - 80) / 20) * ((x[1] - 80) / 20) +
+                 ((x[2] - 0.5) / 0.4) * ((x[2] - 0.5) / 0.4) +
+                 (x[3] - 0.25) * (x[3] - 0.25))) / 20
+  },
+  fit_tie5 = function(x) {
+    -floor(10 * (((x[1] - 80) / 10) * ((x[1] - 80) / 10) +
+                 ((x[2] - 0.5) / 0.2) * ((x[2] - 0.5) / 0.2) +
+                 (x[3] - 0.25) * (x[3] - 0.25) +
+                 (x[4] - 0.75) * (x[4] - 0.75) +
+                 (x[5] - 0.5) * (x[5] - 0.5))) / 10
+  },
+  fit_smooth3 = function(x) {
+    -(((x[1] - 80) / 20) * ((x[1] - 80) / 20) +
+      ((x[2] - 0.5) / 0.4) * ((x[2] - 0.5) / 0.4) +
+      (x[3] - 0.25) * (x[3] - 0.25))
+  }
+)
+
+# A matrix, a row per individual: a header x1, x2, ..., then the rows.
+write_rows <- function(path, m) {
+  m <- as.matrix(m)
+  writeLines(c(paste0("x", seq_len(ncol(m)), collapse = ","),
+               vapply(seq_len(nrow(m)), function(i) paste(num(as.numeric(m[i, ])), collapse = ","), "")),
+             path)
+}
+
+write_values <- function(path, x) writeLines(c("value", num(as.numeric(x))), path)
+
+# A ga object, as the GA operators take it: ga() with a constant fitness, stopped after the
+# first population (drawn with seed 1).
+rrandom_ga_object <- function(lower, upper, popSize) {
+  GA::ga("real-valued", fitness = function(x) 0, lower = lower, upper = upper,
+         popSize = popSize, maxiter = 1, seed = 1, monitor = FALSE)
+}
+
+run_rrandom <- function(case) {
+  dir <- case_dir("rrandom", case$case)
+  input <- list(seed = as.numeric(case$seed))
+  for (name in c("n", "size", "replace", "min", "max", "popSize", "maxiter", "run", "pmutation")) {
+    if (nzchar(case[[name]])) {
+      input[[name]] <- if (name == "replace") as.logical(case[[name]]) else as.numeric(case[[name]])
+    }
+  }
+  for (name in c("prob", "lower", "upper")) {
+    if (nzchar(case[[name]])) input[[name]] <- as.numeric(eval_r(case[[name]]))
+  }
+  # fitness: a function's name for ga(), the fitness values for the selection
+  if (nzchar(case$fitness)) {
+    input$fitness <- if (case$call == "ga") case$fitness else as.numeric(eval_r(case$fitness))
+  }
+
+  obj <- NULL
+  if (case$call %in% c("ga_population", "ga_crossover", "ga_mutation")) {
+    obj <- rrandom_ga_object(input$lower, input$upper, input$popSize)
+    if (case$call != "ga_population") write_rows(file.path(dir, "parents.csv"), obj@population)
+    if (case$call == "ga_crossover") input$mates <- c(3, 7)
+  }
+  if (case$call == "ga_selection") {
+    # Row i of the population is (i, i, i), so a selected row shows its index.
+    popSize <- length(input$fitness)
+    obj <- rrandom_ga_object(c(35, 0.01, 0), c(105, 1, 1), popSize)
+    obj@population <- matrix(as.double(rep(seq_len(popSize), 3)), ncol = 3)
+    obj@fitness <- input$fitness
+  }
+
+  text <- function(v) if (is.character(v)) v else if (is.logical(v)) toupper(as.character(v)) else num(v)
+  writeLines(c("name,value", unlist(lapply(names(input), function(nm) paste(nm, text(input[[nm]]), sep = ",")))),
+             file.path(dir, "input.csv"))
+
+  res <- call_r(dir, case$case, function() {
+    if (case$call != "ga") set.seed(input$seed)
+    out <- switch(case$call,
+      set.seed = list(),
+      runif = list(values = runif(input$n, input$min %||% 0, input$max %||% 1)),
+      rnorm = { rnorm(input$n); list() },
+      sample = list(values = sample.int(input$n, input$size, replace = input$replace)),
+      sample_prob = list(values = sample.int(length(input$prob), input$size, replace = input$replace,
+                                             prob = input$prob)),
+      ga_population = list(population = GA:::gareal_Population_Rcpp(obj)),
+      ga_crossover = list(children = GA:::gareal_laCrossover_Rcpp(obj, as.integer(input$mates))$children),
+      ga_mutation = list(mutants = t(vapply(seq_len(input$popSize),
+                                            function(i) GA:::gareal_raMutation_Rcpp(obj, i),
+                                            numeric(ncol(obj@population))))),
+      ga_selection = list(values = GA:::gareal_lsSelection_Rcpp(obj)$population[, 1]),
+      ga = {
+        g <- GA::ga("real-valued", fitness = RRANDOM_FITNESS[[input$fitness]],
+                    lower = input$lower, upper = input$upper, popSize = input$popSize,
+                    maxiter = input$maxiter, run = input$run, pmutation = input$pmutation,
+                    pcrossover = 0.8, elitism = base::max(1, round(input$popSize * 0.05)),
+                    seed = input$seed, monitor = FALSE)
+        list(ga = g)
+      },
+      stop("unknown rrandom call: ", case$call))
+    out$state <- .Random.seed[-1]
+    out
+  })
+  if (is.null(res)) return(invisible())
+
+  writeLines(c("state", sprintf("%d", res$state)), file.path(dir, "state.csv"))
+  if (!is.null(res$values)) write_values(file.path(dir, "values.csv"), res$values)
+  for (name in c("population", "children", "mutants")) {
+    if (!is.null(res[[name]])) write_rows(file.path(dir, paste0(name, ".csv")), res[[name]])
+  }
+  if (!is.null(res$ga)) {
+    g <- res$ga
+    writeLines(c("iter,fitnessValue", paste(g@iter, num(g@fitnessValue), sep = ",")),
+               file.path(dir, "result.csv"))
+    writeLines(c("max", num(g@summary[, "max"])), file.path(dir, "summary_max.csv"))
+    write_rows(file.path(dir, "population.csv"), g@population)
+    writeLines(c("fitness", num(g@fitness)), file.path(dir, "fitness.csv"))
+    write_rows(file.path(dir, "solution.csv"), g@solution)
+  }
+  cat(sprintf("%-26s %s, generator at %d\n", case$case, case$call, res$state[1]))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
   vbgf = run_vbgf,
   date2yeardec = run_date2yeardec,
-  mempirical = run_mempirical
+  mempirical = run_mempirical,
+  rrandom = run_rrandom
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

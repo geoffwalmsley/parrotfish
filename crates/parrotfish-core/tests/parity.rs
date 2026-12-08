@@ -10,6 +10,8 @@
 //!   R's errors.
 //! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths and `M_empirical`'s estimates,
 //!   `|rust - r| <= 1e-12 |r| + 1e-12`.
+//! - `EXACT`, bit for bit: every value of the `rrandom` family (`parity/rrandom.rs`), with the
+//!   test-only replay of `GA::ga()` in `parity/ga_replay.rs`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -27,6 +29,11 @@ use parrotfish_core::growth::{VbgfParams, length_at_age};
 use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
 use parrotfish_core::{Error, LfqData, date_to_year_decimal};
+
+#[path = "parity/ga_replay.rs"]
+mod ga_replay;
+#[path = "parity/rrandom.rs"]
+mod rrandom;
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
@@ -80,7 +87,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 4] = [
+const FAMILIES: [Family; 5] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -100,6 +107,11 @@ const FAMILIES: [Family; 4] = [
         name: "mempirical",
         r_function: "M_empirical",
         check: check_mempirical,
+    },
+    Family {
+        name: "rrandom",
+        r_function: "set.seed, runif, sample and GA::ga()",
+        check: rrandom::check_rrandom,
     },
 ];
 

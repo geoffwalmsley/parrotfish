@@ -12,7 +12,7 @@
 //! TECHNICAL.md, "Summation", has the differences measured against R.
 //!
 //! R's `exp()` and `sin()` of a vector, and its `^`, special-case some arguments before they
-//! call the C library ([`exp`], [`sin`], [`pow`]; R 4.6.1, `src/main/arithmetic.c`), so they
+//! call the C library (`exp`, `sin`, `pow`; R 4.6.1, `src/main/arithmetic.c`), so they
 //! can differ from [`f64::exp`], [`f64::sin`] and [`f64::powf`] in the last bit. The C library
 //! itself (glibc in the R reference image) can differ from Rust's maths library in the last
 //! bit too; TECHNICAL.md, "Maths library", has the measured differences.
@@ -39,8 +39,10 @@ pub(crate) fn sum(xs: impl IntoIterator<Item = f64>) -> f64 {
     if s.is_finite() { s + c } else { s }
 }
 
-/// R's `mean(x)` of doubles; NaN for an empty slice, as in R.
-pub(crate) fn mean(xs: &[f64]) -> f64 {
+/// R's `mean(x)` of doubles; NaN for an empty slice, as in R. Rcpp's sugar `mean()` (Rcpp
+/// 1.1.2, `sugar/functions/mean.h`) makes the same two passes in `long double`. Public for the
+/// replay of `GA::ga()` in the parity tests, whose selection takes Rcpp's `mean()`.
+pub fn mean(xs: &[f64]) -> f64 {
     #[allow(clippy::cast_precision_loss)] // exact below 2^53 elements
     let n = xs.len() as f64;
     let (s, c) = compensated_sum(xs.iter().copied());

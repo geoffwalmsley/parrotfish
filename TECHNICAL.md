@@ -15,6 +15,7 @@ results or behaviour.
 | `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not age at length, weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R on x86_64 Linux, 21188/21221 on aarch64 macOS |
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
+| R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (replayed in the tests); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | none | Not ported: input is a ready catch matrix in the wide CSV layout | |
 | `lfqFitCurves` | none | Phase 2 | |
@@ -32,6 +33,7 @@ crates/
     src/lfq.rs                LfqData (TropFishR's lfq object), date_to_year_decimal
     src/wide.rs               the wide CSV layout (read_wide_csv)
     src/rnum.rs               R's sum() and mean(), and its exp(), sin(), ^ and round()
+    src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/error.rs              Error, the crate's error type
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
@@ -40,6 +42,8 @@ crates/
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
     tests/parity.rs           R parity tests over reference/cases/
+    tests/parity/rrandom.rs   the rrandom family's comparison
+    tests/parity/ga_replay.rs a test-only replay of GA::ga(), draw for draw
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack
@@ -53,8 +57,9 @@ reference/                    R reference setup and committed outputs (reference
 
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan` and `mortality`
 now; selectivity and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
-`rnum`, `Error`, and `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
-all use).
+`rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
+all use) and `rrandom` (R's random numbers, which the GA, the bootstrap and any later
+stochastic method draw).
 
 ## Data model
 
@@ -305,6 +310,84 @@ negatives) at 11 values of `digits` from -2 to 320 (measured 2026-12-09).
    VBGF (reproduced behaviours 6 and 7). The two differ only where the exponent is within
    2^-26 of 0, where M is 1 and rounds to 1.000 either way, so no case can tell them apart.
 
+## R's random number generator (rrandom)
+
+`ELEFAN_GA` is matched to R draw for draw (#10, option C; see "Notes for Phase 2"), so
+`parrotfish_core::rrandom` ports R's generator and the `sample()`s that `GA::ga()` (GA 3.2.5) and
+TropFishR's resampling (`lfqResample`) use. It ports R 4.6.1's C code and Rcpp 1.1.2's headers, as
+installed in the R reference image, with R's default `RNGkind()`: `"Mersenne-Twister"`,
+`"Inversion"`, `"Rejection"`. It is not TropFishR code, so the sources are R's, not the pinned
+commit's.
+
+| R (file in R 4.6.1, or Rcpp 1.1.2) | Rust | What it does |
+| --- | --- | --- |
+| `set.seed(seed)`: `do_setseed`, `RNG_Init`, `FixupSeeds` (`src/main/RNG.c`) | `RRng::set_seed` | 50 rounds of `69069 * seed + 1`, then 625 more fill the state; the position is set to 624 |
+| `.Random.seed[-1]` | `RRng::state` | The position, then the 624 words, as R's signed integers |
+| `unif_rand()`: `MT_genrand`, `fixup` (`RNG.c`) | `RRng::unif_rand` | Mersenne-Twister, tempered, times 2^-32; 0 becomes `0.5 * i2_32m1` |
+| `runif(1, a, b)` (`src/nmath/runif.c`); Rcpp's `runif(n, a, b)` (`stats/random/runif.h`) | `RRng::runif` | `a + (b - a) * u`, redrawing `u` outside (0, 1) |
+| `norm_rand()` with `"Inversion"` (`src/nmath/snorm.c`) | `RRng::skip_norm_rand` | Only the two draws of each value, not the value (`qnorm`) |
+| `R_unif_index(dn)` with `"Rejection"`, `rbits` (`RNG.c`) | `RRng::unif_index` (crate-private) | Rejection sampling from the integers below 2^`ceil(log2(dn))`, built from 16-bit chunks |
+| `sample.int(n, size, replace)`: `do_sample` (`src/main/random.c`); `do_sample2` (`src/main/unique.c`) | `RRng::sample_int` | 1-based; with replacement, or a partial shuffle, or the hash (`do_sample2`) when `sample.int`'s `useHash` is true |
+| `sample.int(length(prob), size, TRUE, prob)`: `FixupProb`, `ProbSampleReplace`, `walker_ProbSampleReplace` (`random.c`) | `RRng::sample_int_prob` | 1-based; inversion over the probabilities sorted by `revsort`, or Walker's alias method when more than 200 values have `n * p > 0.1` |
+| Rcpp's `sample(x, size, TRUE)`: `EmpiricalSample` (`sugar/functions/sample.h`) | `RRng::rcpp_sample_index` | 0-based; `(int)(n * unif_rand())` |
+| Rcpp's `sample(x, size, TRUE, prob)`: `Normalize`, `SampleReplace`, `WalkerSample` | `RRng::rcpp_sample_prob` | 0-based; as R's, but Walker's alias method draws once per value |
+| `revsort` (`src/main/sort.c`) | `revsort` (private) | Heapsort into descending order, with the identities alongside |
+
+Not ported: the values of `rnorm` (R's `qnorm`; `ga()` needs only its draws), `sample()` with
+`prob` and without replacement (`ProbSampleNoReplace`; nothing uses it yet), the other
+`RNGkind`s and `sample.kind = "Rounding"`, a hand-set `.Random.seed`, and `set.seed(NULL)` (R
+seeds from the clock; see "Notes for Phase 2" for the seed the ported methods will take).
+
+The generator uses integer arithmetic, IEEE `+ - * /` and `floor` only, apart from
+`R_unif_index`'s `log2` (reproduced behaviour 6), so it gives the same draws on every platform,
+wasm32 included.
+
+### R behaviour reproduced on purpose
+
+1. **`ga()` draws 20 numbers before its first population.** `ga()` calls `rnorm(10)` after
+   `set.seed(seed)`, only to name the columns of its summary (`GA/R/ga.R`, line 181), and each
+   normal value takes two uniforms with `"Inversion"` (`snorm.c`, line 268). The replay calls
+   `skip_norm_rand(10)` (`rrandom_rnorm_10`, and every `ga()` case).
+2. **Rcpp's `sample()` is not R's.** It picks an index as `(int)(n * unif_rand())`, R's old
+   `"Rounding"`, where R calls `R_unif_index` (at least one 16-bit chunk per draw, with
+   rejection). Its Walker alias method draws `unif_rand() * n` once per value; R's draws an
+   index and then a uniform. GA's selection and mutation run in C++ and draw through Rcpp
+   (`rrandom_ga_mutation`, `rrandom_ga_selection_f250`).
+3. **`revsort` is not stable.** Both `sample()`s sort the probabilities into descending order
+   with R's heapsort and then pick by that order, so tied probabilities (tied fitness, which
+   ELEFAN's score has often) come out in heapsort's order. `revsort` follows R's loop line for
+   line (`rrandom_prob_p100`, `rrandom_ga_selection_f40`).
+4. **`runif(n, a, a)` returns `a` and draws nothing**, in R and in Rcpp: a parameter fixed by
+   `low_par == up_par` shifts every later draw (`rrandom_runif_equal`). A non-finite bound or
+   `b < a` gives NaN, also without drawing (`rrandom_runif_reversed`; R warns "NAs produced").
+5. **`R_unif_index(1)` still draws** (one 16-bit chunk, masked to 0), so `sample(1, k, TRUE)`
+   advances the stream (`rrandom_sample_replace_1`).
+6. **`R_unif_index` takes `bits = (int) ceil(log2(dn))`** (`RNG.c`, line 898). For `dn` just
+   above a large power of two, `log2` rounds to the integer below: `log2(2^49 + 1)` is 49, so R
+   draws 49-bit numbers and never returns `2^49`. `unif_index` calls `f64::log2` as R calls C's
+   (`rrandom_sample_replace_2p49p1`; counting the bits of `dn - 1` instead fails it).
+7. **`sample.int` hashes for large `n`.** Its default `useHash` (`n > 1e7`, without replacement,
+   no `prob`, `size <= n/2`) calls `do_sample2`, which redraws a duplicate up to 100 times and
+   keeps the 100th. `sample_int` does the same (`rrandom_sample_hash_2e7`,
+   `rrandom_sample_hash_3e9`). The hash and the partial shuffle give the same values unless a
+   draw repeats, which these cases don't reach, so the cases document R's path rather than test
+   it.
+8. **`FixupProb` sums the positive probabilities left to right in double**; Rcpp's `Normalize`
+   sums all of them, zeros included, which gives the same double.
+
+### Replaying GA::ga()
+
+`crates/parrotfish-core/tests/parity/ga_replay.rs` replays `ga(type = "real-valued")` with
+`ELEFAN_GA`'s settings (`pcrossover = 0.8`, `elitism = max(1, round(popSize * 0.05))`,
+`parallel = FALSE`), its default operators (in C++: `gareal_Population_Rcpp`,
+`gareal_lsSelection_Rcpp`, `gareal_laCrossover_Rcpp`, `gareal_raMutation_Rcpp`), and R's loop: the
+stable `order()`, `garun`, elitism with `duplicated()`, and the solution rounded to multiples of
+2^-26 when several individuals tie. It is test code: #11 ports `ELEFAN_GA` on it. Its fitness
+functions use `+ - * /` and `floor` only (`fit_tie3`, `fit_tie5`, `fit_smooth3` in
+`reference/r/run_reference.R`), so the fitness is bit-identical and the cases test the draws
+alone. The selection's mean is Rcpp's `mean()`, two passes in long double like R's, which is why
+`rnum::mean` is public.
+
 ## Parity testing
 
 ### Reference outputs
@@ -312,7 +395,7 @@ negatives) at 11 values of `digits` from -2 to 320 (measured 2026-12-09).
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`): a cases
+`mempirical`, and `rrandom` for R's random numbers and `GA::ga()`'s draws): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
 R writes the inputs it used next to its results (the data, the `param` list, the ages), and
@@ -326,7 +409,7 @@ case.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; whether R stops, and why | identical |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); whether R stops, and why | identical (`rrandom`: bit for bit, -0 apart from 0) |
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
@@ -339,9 +422,12 @@ while a real change of the algorithm shows up at 1e-2 or more. Moving step F's s
 clearing of the -1 scores (`lfqRestructure`, reproduced behaviour 4) fails 15 of the 18 cases;
 leaving out the VBGF's `S(t0)` term fails 13 of the 26, and ignoring `t_anchor` 12. Storing
 Gunderson and Dygert's estimate fails 5 of the 33 `M_empirical` cases, and scaling Pauly's
-estimates for `schooling` before rounding fails 1.
+estimates for `schooling` before rounding fails 1. In `rrandom`, leaving out `ga()`'s hidden
+`rnorm(10)` fails all four `ga()` cases, a stable sort instead of `revsort` fails 10 cases,
+counting bits instead of R's `ceil(log2(n))` fails `rrandom_sample_replace_2p49p1`, and drawing
+for `runif(a, a)` fails `rrandom_runif_equal`.
 
-Every `rcounts` value, `ASP`, decimal year and `M_empirical` estimate is bit-identical to R. The VBGF's lengths are all
+Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate and `rrandom` value is bit-identical to R. The VBGF's lengths are all
 bit-identical on x86_64 Linux, and 21188 of 21221 on aarch64 macOS (see "Maths library"). The
 summary reports the identical values per case and per family, the platform Rust ran on and, for
 the VBGF, the largest difference in units in the last place and as a share of `CLOSE`'s
@@ -395,13 +481,19 @@ Effect, measured 2026-11-24 on the 26 VBGF cases (21221 lengths), all within `CL
 such last-bit differences unless one falls on a rounding boundary: its 464 estimates are
 bit-identical to R on x86_64 Linux and on aarch64 macOS (measured 2026-12-09).
 
+`rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
+behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
+integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
+`rrandom` cases are bit-identical on aarch64 macOS too.
+
 ### Warnings
 
 R's `warning()`s are recorded by the reference script (`warnings.txt`) and shown in the parity
-summary; Rust has no warnings. Two cases warn, both "NaNs produced": `VBGF` with infinite ages
-(`sin(Inf)`), and `M_empirical` with a negative temperature (`log10(-2)`,
-`mempirical_negative_temp`). `length_at_age` and `m_empirical` return the same NaN without a
-warning.
+summary; Rust has no warnings. Four cases warn. Two warn "NaNs produced": `VBGF` with infinite
+ages (`sin(Inf)`), and `M_empirical` with a negative temperature (`log10(-2)`,
+`mempirical_negative_temp`); `length_at_age` and `m_empirical` return the same NaN without a
+warning. `runif(n, a, b)` with `b < a` warns "NAs produced", where `RRng::runif` returns NaN;
+and `set.seed(-2147483648)` warns "NAs introduced by coercion to integer range" before it stops.
 
 ### Input validation
 
@@ -418,6 +510,8 @@ nonsense from:
 | An unknown name in `M_empirical`'s `method` (a typo such as `"Then_max"`) | Adds an NA row, silently | Not representable: `EmpiricalMethod` lists the 12 methods, and `from_r_name` returns `None` for any other name |
 | `M_empirical`'s inputs other than `Bl` as vectors | Recycled, or an error when the matrix is filled ("number of items to replace ...") | Not representable: one `f64` each |
 | `M_empirical`'s `schooling` as NA | Stops (`if (NA)`) | Not representable: `bool` |
+| Rcpp's `sample()` of an empty vector, `size > 0` | Indexes past the end (undefined) | `RRng::rcpp_sample_index`: `InvalidPopulationSize` |
+| A seed, `n` or `size` that is not a whole number, negative or NA | `set.seed` and `sample` truncate or stop | Not representable (`i32`, `u64`, `usize`) |
 
 No reference case covers these, since R has no defined result for them, or Rust cannot express
 them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -434,21 +528,55 @@ The ported functions fail where R stops, with reworded messages:
 | `VBGF` | "Either length L or age t has to be provided to calculate the corresponding." (`t` empty, or `t[1]` NA) | `MissingFirstAge` |
 | `VBGF` | "You have to provide either Linf or Winf." (`Linf` NA) | `MissingLinf` |
 | `M_empirical` | "AlversonCarney requires K_l and tmax", and one such message per method (lines 145-168) | `MissingMortalityInput { method, requires }`, with R's message, except two corrected: "RikhterEfanov requires tm50" (R: "... requires K_l and tm50", though it checks only `tm50`) and "Then_tmax requires tmax" (R: "Then_max requires tmax") |
+| `set.seed` | "supplied seed is not a valid integer" (-2^31, R's `NA_integer_`) | `InvalidSeed` |
+| `sample` | "invalid first argument" (`n = 0` with `size > 0`; `n > 4.5e15`; more than 2^31 - 1 probabilities) | `InvalidPopulationSize` |
+| `sample` | "invalid 'size' argument" (`size > 2^31 - 1` where R takes it as an integer: with `prob`, or through the hash) | `InvalidSampleSize` |
+| `sample` | "cannot take a sample larger than the population when 'replace = FALSE'" | `SampleLargerThanPopulation` |
+| `sample` with `prob` | "NA in probability vector", "negative probability", "too few positive probabilities" | `NonFiniteProbability`, `NegativeProbability`, `TooFewPositiveProbabilities` |
+| Rcpp's `sample` with `prob` | "Probabilities must be finite and non-negative!", "Too few positive probabilities!" | The same three variants |
+
+`sample` checks `n`, then `size`, then `size > n`, then the probabilities, and so do `sample_int`
+and `sample_int_prob`. No case reaches `InvalidSampleSize` (R would allocate 2^31 values to get
+there); a unit test does.
 
 `VBGF` checks the ages before `Linf`, and so does `length_at_age`. `M_empirical` checks the
 methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`.
 
 ## Notes for Phase 2
 
-Read from the pinned R source; each is a point where the project brief and TropFishR differ, and
-TropFishR is followed.
+Read from the pinned R source: points where the project brief and TropFishR differ (TropFishR
+is followed), and the decisions taken for the ports still to come.
 
 - **The score** (`R/lfqFitCurves.R`): `Rn = fESP = 10^(ESP / ASP) / 10`, not `ESP / ASP` (that is
   `fASP`). `ESP` counts each positive peak at most once per cohort (`flagging.out = TRUE`).
-- **The optimisers** (`ELEFAN_GA` with the GA package, `ELEFAN_SA` with GenSA) use R's random
-  numbers, so their results cannot match R's draw for draw. The deterministic part, the score of
-  given parameters (`lfqFitCurves`), can be compared at `CLOSE`; how to accept the optimiser
-  itself is to be decided in Phase 2.
+- **The optimisers: decided in #10 (2026-12-09), option C.** `ELEFAN_GA` is matched to R draw
+  for draw; `ELEFAN_SA` is accepted by its outcome. The GA is cheap to match exactly: R's
+  generator and both `sample()`s are ported (`rrandom`), a replay of `ga()` matches whole R runs,
+  and nothing in the GA's own path calls the maths library. GenSA is about 5,800 lines of C++
+  (most of it L-BFGS-B), calls `exp` and `log` at every step, and R's default run stops on CPU
+  time, so it cannot be matched draw for draw. The answers to #10's questions:
+  1. **A, B or C:** C. The deterministic part, the score of given parameters (`lfqFitCurves`),
+     is compared at `CLOSE` either way.
+  2. **A GA case that diverges from R** is a failure to investigate. If the cause is the maths
+     library inside `lfqFitCurves` (a growth curve within about 1e-14 of a bin edge), record it
+     under "Differences between Rust and R" and replace that case with another seed; don't
+     loosen the tier or add a statistical check for one case. `ELEFAN_GA`'s cases (#11):
+     `par` `EXACT`, `Rn_max` `CLOSE`.
+  3. **`ELEFAN_SA` (#13)** is accepted against R runs limited by `maxit` (`SA_time = NULL`), 20
+     seeds on `synLFQ5` and `alba`: Rust's median best `Rn` is at least R's median minus 0.01,
+     and Rust's best `Linf` and `K` of each run lie within the range of R's runs, widened by
+     10%. These tests are `#[ignore]`d (run locally with `--ignored`); CI runs one small seed.
+     #13 may refine the numbers from what the R runs show, recording them here.
+  4. **`ELEFAN_SA` keeps GenSA's algorithm** (visiting distribution, acceptance, temperature
+     schedule, and its local search with L-BFGS-B on finite differences), without exact draws.
+  5. **`seed = NULL`:** R seeds from the clock. The Rust API takes an optional seed; without one
+     it draws a seed from the operating system (`crypto.getRandomValues` in the browser) and
+     reports the seed it used in the result, so every run can be reproduced. Python and the web
+     app do the same.
+
+  The bootstrap (#30): `ELEFAN_GA_boot` matches R resample by resample (`set.seed(seed + x)`,
+  `lfqResample` through `sample_int_prob`, then `ELEFAN_GA` continuing the stream);
+  `ELEFAN_SA_boot` is compared statistically.
 - **VBGF per cohort**: `lfqFitCurves` calls `VBGF` once per cohort with the sampling times in
   its range (`t.ct`). Pass `length_at_age` exactly that vector: a single time takes C's `exp`
   and `sin` (VBGF, reproduced behaviour 7).

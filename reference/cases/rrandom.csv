@@ -1,0 +1,52 @@
+case,seed,call,n,size,replace,min,max,prob,fitness,lower,upper,popSize,maxiter,run,pmutation,covers
+rrandom_seed_1111_state,1111,set.seed,,,,,,,,,,,,,,"set.seed: the scrambling and FixupSeeds, the whole .Random.seed"
+rrandom_seed_1,1,runif,3,,,,,,,,,,,,,set.seed then runif: the first draws
+rrandom_seed_1111,1111,runif,3,,,,,,,,,,,,,set.seed then runif: the seed of the ELEFAN_GA example
+rrandom_seed_42,42,runif,3,,,,,,,,,,,,,set.seed then runif
+rrandom_seed_0,0,runif,3,,,,,,,,,,,,,set.seed(0)
+rrandom_seed_m1,-1,runif,3,,,,,,,,,,,,,"set.seed(-1): a negative seed, as unsigned"
+rrandom_seed_123456789,123456789,runif,3,,,,,,,,,,,,,set.seed then runif
+rrandom_seed_2147483647,2147483647,runif,3,,,,,,,,,,,,,set.seed: the largest integer
+rrandom_seed_m2147483647,-2147483647,runif,3,,,,,,,,,,,,,set.seed: the smallest integer
+rrandom_seed_na,-2147483648,set.seed,,,,,,,,,,,,,,"set.seed stops: -2^31 is NA_integer_"
+rrandom_runif_2000,1111,runif,2000,,,,,,,,,,,,,"a 2000-draw stream, across three regenerations of the 624-word state"
+rrandom_runif_35_105,5,runif,5,,,35,105,,,,,,,,,"runif(n, a, b) is a + (b - a) * u (ELEFAN_GA's Linf bounds)"
+rrandom_runif_equal,5,runif,3,,,2,2,,,,,,,,,"runif(n, a, a) is a and draws nothing"
+rrandom_runif_reversed,5,runif,2,,,1,0,,,,,,,,,"runif(n, a, b) with b < a is NaN, warns, and draws nothing"
+rrandom_rnorm_10,1111,rnorm,10,,,,,,,,,,,,,"rnorm(10), as ga() calls it: two draws per value (Inversion)"
+rrandom_sample_replace_1,1111,sample,1,3,TRUE,,,,,,,,,,,"sample.int(1, 3, TRUE): R_unif_index(1) still draws"
+rrandom_sample_replace_10,1111,sample,10,20,TRUE,,,,,,,,,,,sample.int with replacement (rejection sampling)
+rrandom_sample_replace_100,1111,sample,100,20,TRUE,,,,,,,,,,,sample.int with replacement
+rrandom_sample_replace_1e6,1111,sample,1000000,10,TRUE,,,,,,,,,,,"sample.int with replacement: 20 bits, two 16-bit chunks"
+rrandom_sample_replace_intmax,1111,sample,2147483647,5,TRUE,,,,,,,,,,,"sample.int with replacement: n = 2^31 - 1, the largest integer n"
+rrandom_sample_replace_3e9,1111,sample,3000000000,5,TRUE,,,,,,,,,,,"sample.int with replacement: n > 2^31 - 1, a double result"
+rrandom_sample_replace_2p49p1,1111,sample,562949953421313,5,TRUE,,,,,,,,,,,"sample.int(2^49 + 1): ceil(log2(n)) rounds to 49 bits, so n itself is never drawn"
+rrandom_sample_perm_100,1111,sample,100,100,FALSE,,,,,,,,,,,"sample(100): a permutation"
+rrandom_sample_perm_40,1111,sample,40,40,FALSE,,,,,,,,,,,"sample(1:40), as ga() draws its mating pairs at popSize 40"
+rrandom_sample_noreplace_50_7,1111,sample,50,7,FALSE,,,,,,,,,,,sample.int without replacement
+rrandom_sample_noreplace_1,1111,sample,50,1,FALSE,,,,,,,,,,,"sample.int(50, 1): one value without replacement takes the replacement branch"
+rrandom_sample_hash_2e7,1111,sample,20000000,5,FALSE,,,,,,,,,,,"sample.int(2e7, 5): n > 1e7 without replacement uses the hash (sample2)"
+rrandom_sample_hash_3e9,1111,sample,3000000000,5,FALSE,,,,,,,,,,,"sample.int(3e9, 5): the hash, with a double result"
+rrandom_sample_zero_size,1111,sample,0,0,FALSE,,,,,,,,,,,"sample.int(0, 0): an empty sample, no draw"
+rrandom_sample_too_large,1111,sample,5,10,FALSE,,,,,,,,,,,"sample.int stops: size > n without replacement"
+rrandom_sample_n0,1111,sample,0,1,TRUE,,,,,,,,,,,"sample.int stops: n = 0 with size > 0"
+rrandom_sample_n_too_large,1111,sample,4500000000000001,1,TRUE,,,,,,,,,,,"sample.int stops: n > 4.5e15"
+rrandom_prob_p5,1111,sample_prob,,60,TRUE,,,"c(3, 1, 4, 1, 5)",,,,,,,,"sample with prob: ProbSampleReplace (revsort, inversion)"
+rrandom_prob_p40,1111,sample_prob,,60,TRUE,,,(1:40 %% 7),,,,,,,,"sample with prob: zeros and ties"
+rrandom_prob_p100,1111,sample_prob,,60,TRUE,,,floor((1:100 * 37) %% 11) + 0.5,,,,,,,,"sample with prob: ties, which revsort leaves in heapsort's order"
+rrandom_prob_catch,1111,sample_prob,,60,TRUE,,,"c(0, 0, 1, 4, 9, 15, 20, 18, 11, 5, 2, 1, 0, 1, 0)",,,,,,,,"sample with prob: a catch vector with zeros, as lfqResample draws"
+rrandom_prob_p300,1111,sample_prob,,60,TRUE,,,"rep(c(1, 2, 3), 100)",,,,,,,,"sample with prob: Walker's alias method (more than 200 large probabilities)"
+rrandom_prob_na,1111,sample_prob,,1,TRUE,,,"c(1, NA)",,,,,,,,"sample with prob stops: NA in prob"
+rrandom_prob_negative,1111,sample_prob,,1,TRUE,,,"c(1, -1)",,,,,,,,"sample with prob stops: a negative probability"
+rrandom_prob_zero,1111,sample_prob,,1,TRUE,,,"c(0, 0)",,,,,,,,"sample with prob stops: no positive probability"
+rrandom_ga_population,99,ga_population,,,,,,,,"c(35, 0.01, 0, 0, 0)","c(105, 1, 1, 1, 1)",10,,,,"GA's gareal_Population_Rcpp: Rcpp's runif, column by column"
+rrandom_ga_crossover,99,ga_crossover,,,,,,,,"c(35, 0.01, 0, 0, 0)","c(105, 1, 1, 1, 1)",10,,,,"GA's gareal_laCrossover_Rcpp on parents 3 and 7"
+rrandom_ga_mutation,99,ga_mutation,,,,,,,,"c(35, 0.01, 0, 0, 0)","c(105, 1, 1, 1, 1)",10,,,,"GA's gareal_raMutation_Rcpp on each parent: Rcpp's sample() index (Rounding)"
+rrandom_ga_selection_f40,2024,ga_selection,,,,,,,"rep(c(-0.3, -0.1, -0.1, 0, -0.5), 8)",,,,,,,"GA's gareal_lsSelection_Rcpp: negative fitness and ties"
+rrandom_ga_selection_f100,2024,ga_selection,,,,,,,((1:100) %% 13) / 13 + 0.2,,,,,,,"GA's gareal_lsSelection_Rcpp: popSize 100, ties"
+rrandom_ga_selection_f40equal,2024,ga_selection,,,,,,,"rep(0.7, 40)",,,,,,,"GA's gareal_lsSelection_Rcpp: all fitness equal, so the scaling divides by 0"
+rrandom_ga_selection_f250,2024,ga_selection,,,,,,,((1:250) %% 17) + 1,,,,,,,"GA's gareal_lsSelection_Rcpp: popSize 250, Rcpp's Walker alias (one draw per value)"
+rrandom_ga_ex5,1111,ga,,,,,,,fit_tie5,"c(70, 0.25, 0, 0, 0)","c(90, 0.7, 1, 1, 1)",40,50,20,0.1,"ga() as ELEFAN_GA's example calls it (popSize 40, seed 1111), fitness with plateaus"
+rrandom_ga_def3,1,ga,,,,,,,fit_tie3,"c(35, 0.01, 0)","c(105, 1, 1)",100,200,50,0.1,"ga() with ELEFAN_GA's defaults (popSize 100), fitness with plateaus"
+rrandom_ga_smooth3,7,ga,,,,,,,fit_smooth3,"c(35, 0.01, 0)","c(105, 1, 1)",100,200,50,0.1,"ga() with ELEFAN_GA's defaults, a smooth fitness: 193 generations"
+rrandom_ga_boot3,31,ga,,,,,,,fit_tie3,"c(35, 0.01, 0)","c(105, 1, 1)",60,50,10,0.2,"ga() with ELEFAN_GA_boot's defaults (popSize 60, pmutation 0.2)"
