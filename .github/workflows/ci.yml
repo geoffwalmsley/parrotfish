@@ -65,13 +65,6 @@ jobs:
             { echo '```'; cat .parity-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The step above builds parrotfish-core with the parallel feature, which parrotfish-py
-      # enables (Cargo unifies features in a workspace). This runs its tests and parity cases
-      # again without it, on the sequential path wasm32 takes (#14). Its parity summary is the
-      # same; the one shown above is the parallel run's.
-      - name: Tests without the parallel feature (parrotfish-core)
-        run: cargo test -p parrotfish-core --locked
-
       # Broken intra-doc links and stray HTML in doc comments fail the build.
       - name: Docs
         run: cargo doc --no-deps -p parrotfish-core -p parrotfish-wasm --locked

@@ -2397,7 +2397,9 @@ thread. Cargo unifies features across a workspace, so `cargo test --workspace` b
 parallel path, and `cargo test -p parrotfish-core` builds it without; both give the same parity
 summary. Unit tests compare the two paths bit for bit: `ga_parallel_is_ga_bit_for_bit` and
 `ga_parallel_fails_at_ga_s_first_error` (`ga`), `parallel_evaluation_is_sequential_bit_for_bit`
-(`elefan::ga`) and `parallel_cells_are_sequential_bit_for_bit` (`elefan::rsa`).
+(`elefan::ga`) and `parallel_cells_are_sequential_bit_for_bit` (`elefan::rsa`). CI runs only
+the `parallel` build (#73): those unit tests cover the sequential path, and so do the Node tests,
+since wasm32 always takes it; `cargo test -p parrotfish-core` stays a local check.
 
 ### Benchmarks
 
@@ -3187,7 +3189,6 @@ as steps of this job, not as new jobs.
 | Format | `cargo fmt --all --check` |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked`, unit and R parity; the parity summary goes to the run's summary page |
-| Tests, sequential | `cargo test -p parrotfish-core --locked`: the same without the `parallel` feature, which `cargo test --workspace` turns on through `parrotfish-py` (see "Performance") |
 | Docs | `cargo doc --no-deps -p parrotfish-core -p parrotfish-wasm --locked` with `RUSTDOCFLAGS=-D warnings`: broken intra-doc links (to private items too) and stray HTML in doc comments fail |
 | WebAssembly | `cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked` |
 | uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |
