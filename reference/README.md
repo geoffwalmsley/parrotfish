@@ -58,6 +58,8 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `catchcurve` | [`cases/catchcurve.csv`](cases/catchcurve.csv) | `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` |
 | `gensa` | [`cases/gensa.csv`](cases/gensa.csv) | GenSA 1.1.15's `GenSA()`, on test functions | `parrotfish_core::gensa::gensa` |
 | `elefansa` | [`cases/elefansa.csv`](cases/elefansa.csv) | `ELEFAN_SA` (GenSA 1.1.15's `GenSA()`) | `parrotfish_core::elefan::elefan_sa`, on `parrotfish_core::gensa::gensa` |
+| `lfqresample` | [`cases/lfqresample.csv`](cases/lfqresample.csv) | `lfqResample` (after `set.seed`) | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` |
+| `elefan_ga_boot` | [`cases/elefan_ga_boot.csv`](cases/elefan_ga_boot.csv) | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -332,6 +334,42 @@ outside the bounds), `init_par = NULL`, the documented example (`synLFQ4`, seaso
 statistical acceptance of #10 (TECHNICAL.md, "ELEFAN_SA"). R takes about 15 minutes for the
 60 runs (emulated x86_64 on Apple Silicon).
 
+### lfqresample
+
+| Column | Meaning |
+| --- | --- |
+| `source` | The data, as for `restructure` (`data:`, `csv:` or `expr:`) |
+| `seed` | `set.seed(seed)` before the call; empty with `boot_seeds` |
+| `sampSize` | `sampSize`; empty for R's default, `NA` |
+| `boot_seeds` | An R expression of seeds, passed as `boot = list(seed = ...)`; empty for none |
+
+Cases cover the example of `lfqResample.R` (`alba`), `synLFQ4` (84819 fish), `sampSize`
+(also 2.5, which rounds to 2), fractional counts whose sums round half to even, a sample with
+more than 200 large probabilities (Walker's alias method), uneven length classes, two length
+classes (`hist()`'s fuzz from the range of the draws), samples out of order and of one date with
+a negative seed, `boot`'s seeds, bin limits that differ in the last bit, and every way
+`lfqResample` stops (a missing count with and without `sampSize`, a sample of zeros, one length
+class).
+
+### elefan_ga_boot
+
+Each case calls `ELEFAN_GA_boot(lfq, ...)` with the arguments given; an empty cell leaves the
+argument out, so R's default applies. Traces read `bootSummary`'s argument (the unrounded fits)
+and, with `parallel = FALSE`, each resample's data and its `ELEFAN_GA` run; they draw nothing.
+
+| Column | Meaning |
+| --- | --- |
+| `source`, `seasonalised`, `low_par`, `up_par`, `popSize`, `maxiter`, `run`, `pmutation`, `pcrossover`, `elitism`, `MA`, `addl_sqrt`, `agemax`, `flagging_out`, `seed` | As for `elefan_ga` (the bounds are evaluated with the data as `lfq`) |
+| `nresamp`, `bin_size` | The numeric arguments |
+| `parallel` | `TRUE` runs on a cluster of 2 workers (`no_cores = 2`) |
+
+Cases cover the documented example (`alba`, 20 resamples) and its parallel version,
+`ELEFAN_GA_boot`'s defaults on `alba` (6 resamples), seasonalised fits on `synLFQ4`, `bin_size`,
+`addl.sqrt` with a given `agemax`, `elitism` and `pcrossover`, `flagging.out = FALSE`, partial
+bounds and a negative seed, a fixed `t_anchor`, and the ways it stops: a seed above 2^31 - 1 at
+the second resample, `nresamp = 0`, and a sample of zeros. R takes about 15 s for all of them
+(emulated x86_64 on Apple Silicon).
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -491,6 +529,27 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `par.csv` | `init_par`, `low_par` and `up_par` as passed (`which,Linf,K,t_anchor,C,ts`; an empty cell is not in the list). A list not passed, or passed as `NULL`, has no row: the case's `init_par` column says which |
 | `runs.csv` | A row per run: the start's seed (empty for one run), the starting values `ELEFAN_SA` used, `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`; empty when not fitted), `phiL`, `Rn_max`, `ncohort`, `agemax` and the number of evaluations of the score |
 | `trace.csv` | For a case of one run: every evaluation of the score in order (`Linf,K,t_anchor,C,ts,fESP`), which is `ELEFAN_SA`'s `scoreTrace` |
+
+`output/lfqresample/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `lfqResample`, in the wide layout (`NA` kept). The Rust test reads it |
+| `options.csv` | `seed`, `sampSize` (`NA` for R's default) and the boot seeds (`boot_seed`, repeated), as `name,value` rows. The Rust test reads them |
+| `catch.csv` | The resampled data, in the wide layout; `catch_<I>.csv`, one per boot seed |
+| `state.csv` | `.Random.seed[-1]` after the call |
+
+`output/elefan_ga_boot/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `ELEFAN_GA_boot`, in the wide layout. The Rust test reads it |
+| `args.csv` | The arguments passed (`name,value`), as for `elefan_ga`, with `nresamp`, `bin_size` and `parallel`. The Rust test reads them |
+| `resamples.csv` | A row per resample, as `fitOne` returns it (unrounded): `x`, `Linf`, `K`, `t_anchor`, (`C`, `ts`,) `phiL`, `agemax`, `seed`, `Rn_max` |
+| `resample_<x>.csv` | Resample `x`'s data, `lfqResample`'s result, in the wide layout (`parallel = FALSE`) |
+| `fits.csv` | Per resample: `ga()`'s generations, the number of solutions, and `ELEFAN_GA`'s `ncohort` (`parallel = FALSE`) |
+| `state.csv` | Per resample: `.Random.seed[-1]` after its `ELEFAN_GA` (`x,state`; `parallel = FALSE`) |
+| `boot.csv` | The rest of `ELEFAN_GA_boot`'s result (`what,name,value`): the rounded `Rn_max`, `maxDen`, `median`, `CI` and `multiCI`, for the summary's port (#53) |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

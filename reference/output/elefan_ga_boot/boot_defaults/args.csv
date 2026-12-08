@@ -1,0 +1,4 @@
+name,value
+parallel,FALSE
+seed,1111
+nresamp,6

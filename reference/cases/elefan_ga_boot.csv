@@ -1,0 +1,11 @@
+case,source,seasonalised,low_par,up_par,popSize,maxiter,run,pmutation,pcrossover,elitism,MA,addl_sqrt,agemax,flagging_out,seed,nresamp,bin_size,parallel,covers
+boot_example,data:alba,FALSE,"list(Linf = 8, K = 0.1, t_anchor = 0)","list(Linf = 15, K = 5, t_anchor = 1)",30,20,10,0.2,,,7,,,,1,20,,FALSE,"ELEFAN_GA_boot's example: alba, MA 7, popSize 30, maxiter 20, 20 resamples, seed 1"
+boot_example_parallel,data:alba,FALSE,"list(Linf = 8, K = 0.1, t_anchor = 0)","list(Linf = 15, K = 5, t_anchor = 1)",30,20,10,0.2,,,7,,,,1,4,,TRUE,"the example's parallel version (parallel = TRUE, no_cores = 2): each resample sets its own seed, so the fits are the serial ones"
+boot_defaults,data:alba,,,,,,,,,,,,,,1111,6,,FALSE,"ELEFAN_GA_boot's defaults (popSize 60, maxiter 50, run 10, pmutation 0.2, ELEFAN_GA's default bounds) on alba, 6 resamples"
+boot_seasonalised,data:synLFQ4,TRUE,"list(Linf = 70, K = 0.25, t_anchor = 0, C = 0, ts = 0)","list(Linf = 90, K = 0.7, t_anchor = 1, C = 1, ts = 1)",20,10,5,,,,11,,,,42,3,,FALSE,"seasonalised, on ELEFAN_GA's example data (synLFQ4, 84819 fish per resample)"
+boot_bin_size,data:synLFQ5,FALSE,"list(Linf = 80, K = 0.3, t_anchor = 0)","list(Linf = 140, K = 0.9, t_anchor = 1)",20,10,5,,,,5,,,,7,3,4,FALSE,bin_size = 4: lfqModify re-bins each resample before the fit
+boot_options,data:synLFQ5,FALSE,"list(K = 0.2)","list(K = 1.2, t_anchor = 0.5)",24,8,4,0.3,0.6,3,7,TRUE,5,FALSE,-2,3,,FALSE,"addl.sqrt, a given agemax, flagging.out = FALSE, a given elitism and pcrossover, partial bounds; seed -2: resample seeds -1, 0 and 1"
+boot_fixed_t_anchor,data:alba,FALSE,"list(Linf = 8, K = 0.1, t_anchor = 0.3)","list(Linf = 15, K = 5, t_anchor = 0.3)",16,6,3,,,,7,,,,99,3,,FALSE,"low_par == up_par for t_anchor: runif(a, a) draws nothing, so every later draw shifts"
+boot_seed_overflow,data:alba,FALSE,,,10,3,3,,,,7,,,,2147483646,3,,FALSE,"seed + x above 2^31 - 1: the first resample runs, the second's set.seed() stops"
+boot_nresamp0,data:alba,FALSE,,,10,3,3,,,,7,,,,1,0,,FALSE,"nresamp = 0: no fits, and bootSummary stops"
+boot_zero_sample,"expr:structure(list(midLengths = c(1.5, 2.5, 3.5, 4.5), dates = as.Date(c('2020-01-15', '2020-02-15')), catch = cbind(c(1, 2, 2, 1), c(0, 0, 0, 0))), class = 'lfq')",FALSE,,,10,3,3,,,,3,,,,1,2,,FALSE,"a sample of zeros: lfqResample stops in sample()"

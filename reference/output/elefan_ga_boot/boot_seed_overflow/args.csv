@@ -1,0 +1,9 @@
+name,value
+seasonalised,FALSE
+parallel,FALSE
+popSize,10
+maxiter,3
+run,3
+MA,7
+seed,2147483646
+nresamp,3

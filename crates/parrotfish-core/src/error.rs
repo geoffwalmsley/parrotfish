@@ -565,6 +565,47 @@ pub enum Error {
         "a time limit needs a clock, and this platform has none; pass a clock or no time limit"
     )]
     ClockRequired,
+    /// `lfqResample` with one length class: its bins need the width of the classes. R: the
+    /// breaks are `NA` and `hist()` stops with "invalid number of 'breaks'" (or, for a
+    /// mid-length of 2 or more, `sample()` takes it as `1:midLength` and stops with "incorrect
+    /// number of probabilities").
+    #[error("resampling needs at least two length classes, to know their width")]
+    ResampleSingleLengthClass,
+
+    /// `lfqResample`'s number of fish to draw for a sample, `round(sampSize)` or the rounded
+    /// sum of its counts, is missing (a missing count), negative or above 2^31 - 1. R:
+    /// `sample()` stops with "invalid 'size' argument".
+    #[error("sample {}: cannot draw {size} fish (a whole number from 0 to 2^31 - 1 is needed)", .sample + 1)]
+    ResampleSize {
+        /// The sample (0-based).
+        sample: usize,
+        /// The number before rounding: `sampSize`, or the sum of the sample's counts.
+        size: f64,
+    },
+
+    /// `lfqResample`'s bin limits give more bins than length classes: the upper limit of a
+    /// class and the lower limit of the next, equal in exact arithmetic, differ in the last
+    /// bit, and `unique()` keeps both. R stops with "number of items to replace is not a
+    /// multiple of replacement length".
+    #[error(
+        "the bin limits of the {n_lengths} length classes make {n_bins} bins, so the resampled counts do not fit them"
+    )]
+    ResampleBins {
+        /// Number of bins `hist()` counts in.
+        n_bins: usize,
+        /// Number of length classes.
+        n_lengths: usize,
+    },
+
+    /// A bootstrap seed, `seed + x` for resample `x`, is above R's largest integer (2^31 - 1).
+    /// R: `set.seed` stops with "supplied seed is not a valid integer".
+    #[error("the seed {0} of a resample is above 2^31 - 1, R's largest integer")]
+    SeedOutOfRange(i64),
+
+    /// `ELEFAN_GA_boot` with `nresamp = 0`. R fits nothing and stops in `bootSummary` with
+    /// "undefined columns selected".
+    #[error("nresamp must be at least 1")]
+    NoResamples,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

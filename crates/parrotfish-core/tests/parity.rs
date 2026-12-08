@@ -22,6 +22,9 @@
 //!   and the estimates' `Linf`, `K`, `ncohort` and `agemax` `EXACT`; `t_anchor`, `ESP`, the
 //!   scores, `phiL`, `Rn_max` and `ASP` `CLOSE`. R's `optimize()` and `as.character()` /
 //!   `as.numeric()` of doubles, which it rests on, `EXACT`, bit for bit.
+//! - `lfqResample` and `ELEFAN_GA_boot` (`parity/boot.rs`): the resampled counts, the generator's
+//!   state, and each resample's seed, estimates, `agemax`, data, generations, `ncohort` and
+//!   generator state `EXACT`, bit for bit; each resample's `phiL` and `Rn_max` `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -52,6 +55,8 @@ use parrotfish_core::{
     CohortSeqError, Error, GaSettingError, LfqData, LookupTableError, date_to_year_decimal,
 };
 
+#[path = "parity/boot.rs"]
+mod boot;
 #[path = "parity/elefan.rs"]
 mod elefan;
 #[path = "parity/elefan_ga.rs"]
@@ -115,7 +120,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 16] = [
+const FAMILIES: [Family; 18] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -195,6 +200,16 @@ const FAMILIES: [Family; 16] = [
         name: "elefansa",
         r_function: "ELEFAN_SA",
         check: elefansa::check_elefansa,
+    },
+    Family {
+        name: "lfqresample",
+        r_function: "lfqResample",
+        check: boot::check_lfqresample,
+    },
+    Family {
+        name: "elefan_ga_boot",
+        r_function: "ELEFAN_GA_boot",
+        check: boot::check_elefan_ga_boot,
     },
 ];
 
@@ -408,6 +423,22 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             r_message.contains("Lower and upper bounds are not consistent")
         }
         Error::NonFiniteStart { .. } => r_message.contains("par contains NA, NAN or Inf"),
+        // lfqResample's sample() and hist(), and ELEFAN_GA_boot's set.seed() and bootSummary
+        Error::NonFiniteProbability { .. } => r_message.contains("NA in probability vector"),
+        Error::TooFewPositiveProbabilities => r_message.contains("too few positive probabilities"),
+        Error::ResampleSize { .. } => r_message.contains("invalid 'size' argument"),
+        Error::ResampleSingleLengthClass => {
+            r_message.contains("invalid number of 'breaks'")
+                || r_message.contains("incorrect number of probabilities")
+        }
+        Error::ResampleBins { .. } => {
+            r_message.contains("number of items to replace is not a multiple of replacement length")
+        }
+        Error::InvalidSeed(_) | Error::SeedOutOfRange(_) => {
+            r_message.contains("supplied seed is not a valid integer")
+        }
+        // Rust rejects nresamp = 0; R fits nothing and stops in bootSummary
+        Error::NoResamples => r_message.contains("undefined columns selected"),
         _ => false,
     }
 }
