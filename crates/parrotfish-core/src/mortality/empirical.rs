@@ -1,9 +1,9 @@
 //! Empirical estimators of natural mortality: TropFishR's `M_empirical` (`R/M_empirical.R` at
 //! the pinned commit), without its `boot` argument.
 //!
-//! Each estimate is rounded to 3 decimals with R's `round()` ([`rnum::round`]). TropFishR is
+//! Each estimate is rounded to 3 decimals with R's `round()` (`rnum::round`). TropFishR is
 //! byte-compiled, so the scalar `exp()` and `log()` are C's ([`f64::exp`], [`f64::ln`]); `log10()`
-//! is C's too (R's `logbase`), and `^` is R's ([`rnum::pow`]). The R behaviours reproduced on
+//! is C's too (R's `logbase`), and `^` is R's (`rnum::pow`). The R behaviours reproduced on
 //! purpose are listed in TECHNICAL.md, "M_empirical".
 
 use crate::error::{Error, Result};
