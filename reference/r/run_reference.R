@@ -140,6 +140,15 @@
 # tdist (R's pt, qt and pbeta, on every combination of the arguments' values):
 #   values.csv     x, a, b and the result (x is q for pt and p for qt; a is df for pt and qt,
 #                  shape1 for pbeta; b is shape2 for pbeta, NA for pt and qt)
+# bootsummary (TropFishR's internal bootSummary on given estimates; its kernel density from
+#              ks::Hpi(x, nstage = 1) and ks::kde, ks 1.15.3):
+#   input.csv      the estimates, a row per resample as bootSummary's res holds them: Linf, K,
+#                  t_anchor, (C, ts,) phiL, agemax, seed, Rn_max
+#   args.csv       CI and agemax, when given (name,value)
+#   boot.csv       bootSummary's result besides bootRaw and seed, as for elefan_ga_boot
+#   unwrapped.csv  the estimates the density is of (unwrapTimes: t_anchor and ts unwrapped)
+#   kde.csv        when bootKde succeeds: the bandwidth matrix (H, by column) and the density
+#                  at each resample (estimate), as what,index,value
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -1328,6 +1337,66 @@ run_tdist <- function(case) {
   cat(sprintf("%-26s %s, %d values\n", case$case, case$fun, length(res)))
 }
 
+# A bootSummary input from estimates: phiL and agemax derived as ELEFAN_GA does (agemax from
+# K alone: Linf cancels in lfqFitCurves's formula), seeds 1, 2, ..., and scores drawn after
+# the estimates.
+make_boot_raw <- function(par) {
+  par <- as.data.frame(par)
+  n <- nrow(par)
+  cbind(par, phiL = log10(par$K) + 2 * log10(par$Linf), agemax = ceiling(-log(0.05) / par$K),
+        seed = seq_len(n), Rn_max = round(runif(n, 0.2, 0.8), 6))
+}
+
+run_bootsummary <- function(case) {
+  dir <- case_dir("bootsummary", case$case)
+  if (case$source == "data:alba_boot") {
+    env <- new.env()
+    data(list = "alba_boot", package = "TropFishR", envir = env)
+    b <- env$alba_boot
+    raw <- cbind(b$bootRaw, seed = b$seed, Rn_max = b$Rn_max)
+  } else {
+    raw <- eval_r(sub("^expr:", "", case$source))
+  }
+  raw <- as.data.frame(raw)
+  writeLines(c(paste(names(raw), collapse = ","),
+               vapply(seq_len(nrow(raw)), function(i) paste(num(unlist(raw[i, ])), collapse = ","), "")),
+             file.path(dir, "input.csv"))
+  args <- list()
+  for (name in c("CI", "agemax")) {
+    if (nzchar(case[[name]])) args[[name]] <- as.numeric(case[[name]])
+  }
+  writeLines(c("name,value", if (length(args) > 0) paste(names(args), num(unlist(args)), sep = ",")),
+             file.path(dir, "args.csv"))
+  res <- lapply(seq_len(nrow(raw)), function(i) unlist(raw[i, ]))
+  time <- system.time(out <- call_r(dir, case$case, function()
+    do.call(TropFishR:::bootSummary, c(list(res = res), args))))[["elapsed"]]
+  if (is.null(out)) return(invisible())
+  vec_rows <- function(what, v) paste(what, names(v), num(unname(v)), sep = ",")
+  mat_rows <- function(what, m) unlist(lapply(rownames(m), function(r)
+    paste(paste0(what, "_", r), colnames(m), num(m[r, ]), sep = ",")))
+  writeLines(c("what,name,value",
+               paste("Rn_max", seq_along(out$Rn_max), num(out$Rn_max), sep = ","),
+               vec_rows("maxDen", out$maxDen), vec_rows("median", out$median),
+               mat_rows("CI", out$CI), mat_rows("multiCI", out$multiCI)),
+             file.path(dir, "boot.csv"))
+  # the estimates bootSummary takes the density of, and the density (bootKde again: it draws
+  # no random numbers)
+  x <- out$bootRaw[, !(names(out$bootRaw) %in% c("phiL", "agemax")), drop = FALSE]
+  x <- TropFishR:::unwrapTimes(x)
+  writeLines(c(paste(names(x), collapse = ","),
+               vapply(seq_len(nrow(x)), function(i) paste(num(unlist(x[i, ])), collapse = ","), "")),
+             file.path(dir, "unwrapped.csv"))
+  fhat <- tryCatch(TropFishR:::bootKde(x), error = function(e) NULL)
+  if (!is.null(fhat)) {
+    writeLines(c("what,index,value",
+                 paste("H", seq_along(fhat$H), num(as.vector(fhat$H)), sep = ","),
+                 paste("estimate", seq_along(fhat$estimate), num(fhat$estimate), sep = ",")),
+               file.path(dir, "kde.csv"))
+  }
+  cat(sprintf("%-26s %d resamples, %s, %.1f s\n", case$case, nrow(raw),
+              if (is.null(fhat)) "no density" else "density", time))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1348,7 +1417,8 @@ RUNNERS <- list(
   elefansa = run_elefansa,
   lfqresample = run_lfqresample,
   elefan_ga_boot = run_elefan_ga_boot,
-  tdist = run_tdist
+  tdist = run_tdist,
+  bootsummary = run_bootsummary
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

@@ -1,12 +1,16 @@
-//! R's one-dimensional optimiser, `optimize()` (alias `optimise()`), which ELEFAN calls to find
-//! `t_anchor` in each cell of its grid.
+//! R's optimisers: the one-dimensional `optimize()` (alias `optimise()`), which ELEFAN calls to
+//! find `t_anchor` in each cell of its grid, and `optim(method = "BFGS")` ([`optim_bfgs`]),
+//! which `ks::Hpi` calls for the bandwidth of the bootstrap summary's kernel density.
 //!
 //! Ports R 4.6.1's `optimize` (`src/library/stats/R/nlm.R`, lines 35-46) and the C it calls,
 //! `do_fmin`, `fcn1` and `Brent_fmin` (`src/library/stats/src/optimize.c`): Brent's (1973)
 //! golden-section search with parabolic interpolation, line for line, so it evaluates the
-//! function at the same points as R and returns the same point. It is not TropFishR code, so the
-//! source is R's, not the pinned commit's; it sits at the crate root because the other methods
-//! that need R's optimisers will share it.
+//! function at the same points as R and returns the same point. `optim_bfgs` ports `optim`
+//! (`src/library/stats/R/optim.R`) with `method = "BFGS"` and no gradient: `fminfn` and
+//! `fmingr` (`src/library/stats/src/optim.c`), the central differences, and `vmmin`
+//! (`src/appl/optim.c`), Nash's variable-metric method, line for line. It is not TropFishR
+//! code, so the source is R's, not the pinned commit's; it sits at the crate root because the
+//! other methods that need R's optimisers will share it.
 
 use crate::error::Error;
 
@@ -206,6 +210,283 @@ fn brent_fmin<E>(
     Ok(x)
 }
 
+/// The settings of [`optim_bfgs`]: R's `optim(control = )` for `method = "BFGS"`, with R's
+/// defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BfgsControl {
+    /// `maxit`: the most iterations. Default 100.
+    pub maxit: usize,
+    /// `reltol`: stop when an iteration lowers the value by less than `reltol * (|value| +
+    /// reltol)`. Default `sqrt(.Machine$double.eps)`, 2^-26.
+    pub reltol: f64,
+    /// `abstol`: stop when the value falls to `abstol`. Default `-Inf`.
+    pub abstol: f64,
+    /// `ndeps`: the steps of the central differences that estimate the gradient, one per
+    /// parameter (empty: R's default, 1e-3 for each).
+    pub ndeps: Vec<f64>,
+}
+
+impl Default for BfgsControl {
+    fn default() -> Self {
+        Self {
+            maxit: 100,
+            // sqrt(.Machine$double.eps): exactly 2^-26
+            reltol: 1.490_116_119_384_765_6e-8,
+            abstol: f64::NEG_INFINITY,
+            ndeps: Vec::new(),
+        }
+    }
+}
+
+/// What [`optim_bfgs`] returns: R's `optim()` list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BfgsResult {
+    /// `par`: the point found.
+    pub par: Vec<f64>,
+    /// `value`: the function there.
+    pub value: f64,
+    /// `counts["function"]`: the calls of the function, without those for the gradient.
+    pub fncount: usize,
+    /// `counts["gradient"]`: the gradients computed.
+    pub grcount: usize,
+    /// `convergence`: 0, or 1 when `maxit` was reached.
+    pub convergence: i32,
+}
+
+/// `stepredn`, `acctol` and `reltest` of `vmmin` (`src/appl/optim.c`).
+const STEPREDN: f64 = 0.2;
+const ACCTOL: f64 = 0.0001;
+const RELTEST: f64 = 10.0;
+
+/// R's `optim(par, fn, method = "BFGS", control = control)` without a gradient function, and
+/// with `fnscale = 1` and `parscale = 1` (R's defaults): Nash's variable-metric method
+/// (`vmmin`), the gradient from central differences (`fmingr`: `(f(p + e) - f(p - e)) / (2
+/// e)`, one parameter at a time, `e = ndeps`).
+///
+/// An error from `f` stops the search and is returned, as an R error in `fn` stops `optim`.
+///
+/// # Errors
+/// R's stops, as [`Error::OptimStopped`] with R's message: a value that is not finite at
+/// `par` ("initial value in 'vmmin' is not finite"), a point that is not finite ("non-finite
+/// value supplied by optim"), a central difference that is not finite ("non-finite
+/// finite-difference value \[i\]"), `ndeps` of the wrong length ("'ndeps' is of the wrong
+/// length").
+pub fn optim_bfgs<E>(
+    par: &[f64],
+    mut f: impl FnMut(&[f64]) -> std::result::Result<f64, E>,
+    control: &BfgsControl,
+) -> std::result::Result<BfgsResult, E>
+where
+    E: From<Error>,
+{
+    let n = par.len();
+    let ndeps = if control.ndeps.is_empty() {
+        vec![1e-3; n]
+    } else {
+        control.ndeps.clone()
+    };
+    if ndeps.len() != n {
+        return Err(Error::OptimStopped("'ndeps' is of the wrong length".into()).into());
+    }
+    // fminfn: the point must be finite; val = f(p * parscale) / fnscale
+    let mut fminfn = |p: &[f64]| -> std::result::Result<f64, E> {
+        if p.iter().any(|v| !v.is_finite()) {
+            return Err(Error::OptimStopped("non-finite value supplied by optim".into()).into());
+        }
+        f(p)
+    };
+    let mut b = par.to_vec();
+    let mut x = b.clone();
+
+    // vmmin (src/appl/optim.c), with mask all 1 (l[i] = i)
+    let maxit = control.maxit;
+    if maxit == 0 {
+        let value = fminfn(&b)?;
+        return Ok(BfgsResult {
+            par: b,
+            value,
+            fncount: 0,
+            grcount: 0,
+            convergence: 0,
+        });
+    }
+    let mut g = vec![0.0; n];
+    let mut t = vec![0.0; n];
+    let mut xx = vec![0.0; n];
+    let mut c = vec![0.0; n];
+    // B: the lower triangle of the inverse Hessian approximation
+    let mut bm = vec![vec![0.0; n]; n];
+    let mut f_val = fminfn(&b)?;
+    if !f_val.is_finite() {
+        return Err(Error::OptimStopped("initial value in 'vmmin' is not finite".into()).into());
+    }
+    let mut fmin = f_val;
+    let mut funcount = 1;
+    let mut gradcount = 1;
+    fmingr(&mut fminfn, &b, &mut x, &ndeps, &mut g)?;
+    let mut iter = 1;
+    let mut ilast = gradcount;
+    let mut count;
+
+    loop {
+        if ilast == gradcount {
+            for (i, row) in bm.iter_mut().enumerate() {
+                for v in row.iter_mut().take(i) {
+                    *v = 0.0;
+                }
+                row[i] = 1.0;
+            }
+        }
+        xx.copy_from_slice(&b);
+        c.copy_from_slice(&g);
+        let mut gradproj = 0.0;
+        for i in 0..n {
+            let mut s = 0.0;
+            for j in 0..=i {
+                s -= bm[i][j] * g[j];
+            }
+            for j in (i + 1)..n {
+                s -= bm[j][i] * g[j];
+            }
+            t[i] = s;
+            gradproj += s * g[i];
+        }
+
+        if gradproj < 0.0 {
+            // search direction is downhill
+            let mut steplength = 1.0;
+            let mut accpoint = false;
+            loop {
+                count = 0;
+                for i in 0..n {
+                    b[i] = xx[i] + steplength * t[i];
+                    #[allow(clippy::float_cmp)] // vmmin compares exactly
+                    if RELTEST + xx[i] == RELTEST + b[i] {
+                        // no change
+                        count += 1;
+                    }
+                }
+                if count < n {
+                    f_val = fminfn(&b)?;
+                    funcount += 1;
+                    accpoint = f_val.is_finite() && f_val <= fmin + gradproj * steplength * ACCTOL;
+                    if !accpoint {
+                        steplength *= STEPREDN;
+                    }
+                }
+                if count == n || accpoint {
+                    break;
+                }
+            }
+            let enough = f_val > control.abstol
+                && (f_val - fmin).abs() > control.reltol * (fmin.abs() + control.reltol);
+            // stop if value if small or if relative change is low
+            if !enough {
+                count = n;
+                fmin = f_val;
+            }
+            if count < n {
+                // making progress
+                fmin = f_val;
+                fmingr(&mut fminfn, &b, &mut x, &ndeps, &mut g)?;
+                gradcount += 1;
+                iter += 1;
+                let mut d1 = 0.0;
+                for i in 0..n {
+                    t[i] *= steplength;
+                    c[i] = g[i] - c[i];
+                    d1 += t[i] * c[i];
+                }
+                if d1 > 0.0 {
+                    let mut d2 = 0.0;
+                    for i in 0..n {
+                        let mut s = 0.0;
+                        for j in 0..=i {
+                            s += bm[i][j] * c[j];
+                        }
+                        for j in (i + 1)..n {
+                            s += bm[j][i] * c[j];
+                        }
+                        xx[i] = s;
+                        d2 += s * c[i];
+                    }
+                    d2 = 1.0 + d2 / d1;
+                    for i in 0..n {
+                        for j in 0..=i {
+                            bm[i][j] += (d2 * t[i] * t[j] - xx[i] * t[j] - t[i] * xx[j]) / d1;
+                        }
+                    }
+                } else {
+                    // D1 < 0
+                    ilast = gradcount;
+                }
+            } else if ilast < gradcount {
+                // no progress
+                count = 0;
+                ilast = gradcount;
+            }
+        } else {
+            // uphill search
+            count = 0;
+            if ilast == gradcount {
+                count = n;
+            } else {
+                ilast = gradcount;
+            }
+            // Resets unless has just been reset
+        }
+        if iter >= maxit {
+            break;
+        }
+        if gradcount - ilast > 2 * n {
+            ilast = gradcount; // periodic restart
+        }
+        if count == n && ilast == gradcount {
+            break;
+        }
+    }
+    Ok(BfgsResult {
+        par: b,
+        value: fmin,
+        fncount: funcount,
+        grcount: gradcount,
+        convergence: i32::from(iter >= maxit),
+    })
+}
+
+/// `fmingr` (`src/library/stats/src/optim.c`) without a gradient function: `df[i] = (f(p +
+/// e_i) - f(p - e_i)) / (2 e_i)`, changing one coordinate of a copy `x` of `p` at a time and
+/// restoring it.
+fn fmingr<E>(
+    f: &mut impl FnMut(&[f64]) -> std::result::Result<f64, E>,
+    p: &[f64],
+    x: &mut [f64],
+    ndeps: &[f64],
+    df: &mut [f64],
+) -> std::result::Result<(), E>
+where
+    E: From<Error>,
+{
+    x.copy_from_slice(p);
+    for i in 0..p.len() {
+        let eps = ndeps[i];
+        x[i] = p[i] + eps;
+        let val1 = f(x)?;
+        x[i] = p[i] - eps;
+        let val2 = f(x)?;
+        df[i] = (val1 - val2) / (2.0 * eps);
+        if !df[i].is_finite() {
+            return Err(Error::OptimStopped(format!(
+                "non-finite finite-difference value [{}]",
+                i + 1
+            ))
+            .into());
+        }
+        x[i] = p[i];
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::float_cmp, clippy::excessive_precision)] // R's values, written with %.17g
 mod tests {
@@ -370,5 +651,102 @@ mod tests {
         );
         assert_eq!(r, Err(Error::MissingLinf));
         assert_eq!(calls, 3);
+    }
+
+    /// Rosenbrock's function, `optim`'s example.
+    fn fr(x: &[f64]) -> Result<f64> {
+        Ok(100.0 * (x[1] - x[0] * x[0]).powi(2) + (1.0 - x[0]).powi(2))
+    }
+
+    fn bfgs(
+        par: &[f64],
+        f: impl FnMut(&[f64]) -> Result<f64>,
+        control: &BfgsControl,
+    ) -> (Vec<f64>, f64, usize, usize, i32) {
+        let o = optim_bfgs(par, f, control).unwrap();
+        (o.par, o.value, o.fncount, o.grcount, o.convergence)
+    }
+
+    #[test]
+    fn bfgs_matches_r_on_rosenbrock() {
+        // optim(c(-1.2, 1), fr, method = "BFGS")
+        assert_eq!(
+            bfgs(&[-1.2, 1.0], fr, &BfgsControl::default()),
+            (
+                vec![0.99980443323139745, 0.99960838062348123],
+                3.8273827561079511e-08,
+                118,
+                38,
+                0
+            )
+        );
+        // control = list(maxit = 10): stops early, convergence 1
+        let control = BfgsControl {
+            maxit: 10,
+            ..BfgsControl::default()
+        };
+        assert_eq!(
+            bfgs(&[-1.2, 1.0], fr, &control),
+            (
+                vec![-0.060631702892768591, -0.045831408426261225],
+                1.3700399720123855,
+                26,
+                10,
+                1
+            )
+        );
+    }
+
+    #[test]
+    fn bfgs_matches_r_on_a_quadratic() {
+        // optim(c(0, 0, 0), function(x) sum((x - c(1, 2, 3))^2 * c(1, 10, 100)),
+        //       method = "BFGS")
+        let q = |x: &[f64]| {
+            let t: Vec<f64> = [(x[0] - 1.0, 1.0), (x[1] - 2.0, 10.0), (x[2] - 3.0, 100.0)]
+                .iter()
+                .map(|&(d, w)| d * d * w)
+                .collect();
+            Ok(crate::rnum::sum(t))
+        };
+        assert_eq!(
+            bfgs(&[0.0, 0.0, 0.0], q, &BfgsControl::default()),
+            (
+                vec![0.99999999945252305, 1.9999999999724194, 2.9999999999949161],
+                3.0992574602676909e-19,
+                37,
+                14,
+                0
+            )
+        );
+    }
+
+    #[test]
+    fn bfgs_stops_where_r_stops() {
+        let control = BfgsControl::default();
+        assert_eq!(
+            optim_bfgs(&[0.0, 0.0], |_| Ok::<_, Error>(f64::INFINITY), &control),
+            Err(Error::OptimStopped(
+                "initial value in 'vmmin' is not finite".into()
+            ))
+        );
+        // NA away from the start: the central difference of the first parameter
+        assert_eq!(
+            optim_bfgs(
+                &[0.0, 0.0],
+                |x| Ok::<_, Error>(if x[0] > 0.0 { f64::NAN } else { 1.0 }),
+                &control
+            ),
+            Err(Error::OptimStopped(
+                "non-finite finite-difference value [1]".into()
+            ))
+        );
+        let control = BfgsControl {
+            ndeps: vec![1e-3],
+            ..BfgsControl::default()
+        };
+        assert_eq!(
+            optim_bfgs(&[0.0, 0.0], fr, &control),
+            Err(Error::OptimStopped("'ndeps' is of the wrong length".into()))
+        );
     }
 }

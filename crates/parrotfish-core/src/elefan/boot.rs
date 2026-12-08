@@ -8,7 +8,9 @@
 //! resamples can run in any order, or in parallel, and give the same fits.
 //!
 //! The summary `ELEFAN_GA_boot` returns besides the fits (`bootSummary`: the maximum density
-//! of `ks::kde`, the medians and the confidence intervals) is not ported yet.
+//! of `ks::kde`, the medians and the confidence intervals) is [`ElefanGaBoot::summary`]
+//! ([`crate::elefan::boot_summary()`]), computed separately so that a caller can summarise the
+//! fits of resamples it ran itself.
 
 use std::ops::ControlFlow;
 
@@ -65,8 +67,8 @@ pub struct BootFit {
     pub phi_l: f64,
     /// `agemax`: `ELEFAN_GA`'s, from `lfqFitCurves` at `par`.
     pub agemax: f64,
-    /// `Rn_max`: the fit's score, unrounded (`ELEFAN_GA_boot` returns it rounded to 3 decimals
-    /// in its summary, which is not ported).
+    /// `Rn_max`: the fit's score, unrounded (`ELEFAN_GA_boot` returns it rounded to 3 decimals,
+    /// [`crate::elefan::BootSummary::rn_max`]).
     pub rn_max: f64,
     /// `ncohort`: `ELEFAN_GA`'s, from `lfqFitCurves` at `par` (R does not return it).
     pub ncohort: usize,
@@ -77,7 +79,8 @@ pub struct BootFit {
     pub stop: GaStop,
 }
 
-/// What `ELEFAN_GA_boot` returns, without its summary: the fit of each resample.
+/// What `ELEFAN_GA_boot` returns, without its summary ([`ElefanGaBoot::summary`]): the fit of
+/// each resample.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElefanGaBoot {
     /// The seed given; resample `x` used `seed + x`.
@@ -148,7 +151,8 @@ impl BootMonitor for NoMonitor {
     }
 }
 
-/// TropFishR's `ELEFAN_GA_boot(lfq, ..., seed = seed)`, without its summary, `outfile`, and
+/// TropFishR's `ELEFAN_GA_boot(lfq, ..., seed = seed)`, without its summary
+/// ([`ElefanGaBoot::summary`]), `outfile`, and
 /// the cluster (`parallel`, `no_cores`, `clusterType`): R's parallel run gives the serial run's
 /// fits, as each resample sets its own seed, and [`elefan_ga_boot_resample`] runs one resample
 /// for a caller that runs them in parallel.

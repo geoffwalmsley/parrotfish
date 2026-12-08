@@ -646,6 +646,29 @@ pub enum Error {
     /// "undefined columns selected".
     #[error("nresamp must be at least 1")]
     NoResamples,
+
+    /// R's `optim()` stops, with R's message: a value or a central difference that is not
+    /// finite, a point that is not finite, or settings of the wrong length.
+    #[error("optim: {0}")]
+    OptimStopped(String),
+
+    /// `bootSummary`'s `CI` is not a percentage. R computes the quantiles at `(100 - CI) / 2 /
+    /// 100` and `(100 - CI) / 100`, and stops in `quantile()` ("'probs' outside \[0,1\]") for a
+    /// `CI` above 100, and, when the kernel density can be estimated, below 0.
+    #[error("CI must be between 0 and 100, got {0}")]
+    InvalidCi(f64),
+
+    /// `ks` bins the data for the kernel density of more than 1000 resamples of 2 to 4
+    /// parameters (`default.bflag`), which is not ported.
+    #[error(
+        "the kernel density of {nresamp} resamples of {d} parameters needs ks's binned estimator, which is not ported (at most 1000 resamples, or 5 parameters)"
+    )]
+    BinnedKdeNotPorted {
+        /// The number of resamples.
+        nresamp: usize,
+        /// The number of parameters.
+        d: usize,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

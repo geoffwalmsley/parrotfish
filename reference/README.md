@@ -59,8 +59,9 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `gensa` | [`cases/gensa.csv`](cases/gensa.csv) | GenSA 1.1.15's `GenSA()`, on test functions | `parrotfish_core::gensa::gensa` |
 | `elefansa` | [`cases/elefansa.csv`](cases/elefansa.csv) | `ELEFAN_SA` (GenSA 1.1.15's `GenSA()`) | `parrotfish_core::elefan::elefan_sa`, on `parrotfish_core::gensa::gensa` |
 | `lfqresample` | [`cases/lfqresample.csv`](cases/lfqresample.csv) | `lfqResample` (after `set.seed`) | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` |
-| `elefan_ga_boot` | [`cases/elefan_ga_boot.csv`](cases/elefan_ga_boot.csv) | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot` |
+| `elefan_ga_boot` | [`cases/elefan_ga_boot.csv`](cases/elefan_ga_boot.csv) | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`; its summary `ElefanGaBoot::summary` |
 | `tdist` | [`cases/tdist.csv`](cases/tdist.csv) | R's `pt`, `qt` and `pbeta` (stats), which `catchCurve` rests on | `parrotfish_core::rstats::pt`, `qt`, `pbeta` |
+| `bootsummary` | [`cases/bootsummary.csv`](cases/bootsummary.csv) | TropFishR's internal `bootSummary` (ks 1.15.3's `Hpi` and `kde`) on given estimates | `parrotfish_core::elefan::boot_summary` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -406,6 +407,27 @@ underflowing) in both tails, and the edges; and `pbeta` over a grid that reaches
 TOMS 708's `bratio` (tiny `a` and `b`, `fpser`, `apser`, `bpser`, `bup`, `bgrat`, `bfrac`,
 `basym`), on the log scale too, and its limits (point masses at 0, 1 and 1/2).
 
+### bootsummary
+
+Each case calls `TropFishR:::bootSummary(res, ...)` on estimates given as an R expression, so
+the summary is tested on more resamples than the `elefan_ga_boot` cases can afford to fit. It
+draws no random numbers.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | `data:alba_boot` (TropFishR's `alba_boot`: its `bootRaw`, `seed` and `Rn_max`), or `expr:` and an R expression of the rows of `res` (`Linf`, `K`, `t_anchor`, (`C`, `ts`,) `phiL`, `agemax`, `seed`, `Rn_max`); `make_boot_raw(par)` adds `phiL`, `agemax`, the seeds and random scores to a data frame of parameters |
+| `CI`, `agemax` | `bootSummary`'s arguments; an empty cell leaves R's default (95, `NULL`) |
+
+Cases cover `alba_boot` (200 resamples) with the defaults and with `CI = 90` and a given
+`agemax`, `t_anchor` around the turn of the year and spread over the year (`unwrapCircular`),
+seasonalised estimates with `ts` around the turn of the year, tied densities (repeated
+resamples), the fewest resamples with a density (4 of 3 parameters), and the fallbacks: a
+parameter with one value, no more resamples than parameters, a missing and an infinite
+estimate (`chol()` stops), and 1001 resamples of 5 parameters (`ks::kde` stops: no binned
+estimation for more than 4 dimensions). R takes about
+1 s for all but the last (emulated x86_64 on Apple Silicon); the last computes `Hpi` on 1001
+rows before `kde` stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -586,7 +608,17 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `resample_<x>.csv` | Resample `x`'s data, `lfqResample`'s result, in the wide layout (`parallel = FALSE`) |
 | `fits.csv` | Per resample: `ga()`'s generations, the number of solutions, and `ELEFAN_GA`'s `ncohort` (`parallel = FALSE`) |
 | `state.csv` | Per resample: `.Random.seed[-1]` after its `ELEFAN_GA` (`x,state`; `parallel = FALSE`) |
-| `boot.csv` | The rest of `ELEFAN_GA_boot`'s result (`what,name,value`): the rounded `Rn_max`, `maxDen`, `median`, `CI` and `multiCI`, for the summary's port (#53) |
+| `boot.csv` | The rest of `ELEFAN_GA_boot`'s result (`what,name,value`): the rounded `Rn_max`, `maxDen`, `median`, `CI` and `multiCI`, compared with `ElefanGaBoot::summary` |
+
+`output/bootsummary/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The rows of `res`: `Linf`, `K`, `t_anchor`, (`C`, `ts`,) `phiL`, `agemax`, `seed`, `Rn_max`. The Rust test reads them |
+| `args.csv` | `CI` and `agemax`, when given (`name,value`). The Rust test reads them |
+| `boot.csv` | `bootSummary`'s result besides `bootRaw` and `seed`, as for `elefan_ga_boot` |
+| `unwrapped.csv` | The estimates the density is of: `unwrapTimes()` of the parameters (`t_anchor` and `ts` unwrapped) |
+| `kde.csv` | When `bootKde` succeeds: the bandwidth matrix (`H`, by column) and the density at each resample (`estimate`), as `what,index,value` rows |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

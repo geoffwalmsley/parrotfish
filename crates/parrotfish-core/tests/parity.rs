@@ -27,6 +27,10 @@
 //!   generator state `EXACT`, bit for bit; each resample's `phiL` and `Rn_max` `CLOSE`.
 //! - R's `pt`, `qt` and `pbeta` (`tdist`, which `catchCurve` rests on): `CLOSE`; the summary
 //!   gives the largest difference in units in the last place.
+//! - `bootSummary` (`parity/boot_summary.rs`), for the `bootsummary` cases and the summaries of
+//!   the `ELEFAN_GA_boot` cases: the rounded `Rn_max`, `maxDen` and `multiCI` (but `phiL`) and
+//!   the unwrapped times `EXACT`; `median`, `CI` and `phiL` `CLOSE`; the bandwidth matrix and
+//!   the densities `KDE` (`|rust - r| <= 1e-9 |r|`).
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -60,6 +64,8 @@ use parrotfish_core::{
 
 #[path = "parity/boot.rs"]
 mod boot;
+#[path = "parity/boot_summary.rs"]
+mod boot_summary;
 #[path = "parity/elefan.rs"]
 mod elefan;
 #[path = "parity/elefan_ga.rs"]
@@ -123,7 +129,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 19] = [
+const FAMILIES: [Family; 20] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -218,6 +224,11 @@ const FAMILIES: [Family; 19] = [
         name: "tdist",
         r_function: "pt, qt and pbeta (R's stats)",
         check: check_tdist,
+    },
+    Family {
+        name: "bootsummary",
+        r_function: "bootSummary (ks::Hpi, ks::kde)",
+        check: boot_summary::check_bootsummary,
     },
 ];
 

@@ -1,0 +1,1 @@
+The bootstrap results cannot be summarised: the parameter(s) K have the same value in all resamples, so that their kernel density cannot be estimated. Check the search range (low_par and up_par). The fits of the resamples are returned (bootRaw, seed, Rn_max) with the medians and univariate confidence intervals (median, CI); maxDen and multiCI are NA.
