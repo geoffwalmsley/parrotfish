@@ -25,6 +25,8 @@
 //! - `lfqResample` and `ELEFAN_GA_boot` (`parity/boot.rs`): the resampled counts, the generator's
 //!   state, and each resample's seed, estimates, `agemax`, data, generations, `ncohort` and
 //!   generator state `EXACT`, bit for bit; each resample's `phiL` and `Rn_max` `CLOSE`.
+//! - R's `pt`, `qt` and `pbeta` (`tdist`, which `catchCurve` rests on): `CLOSE`; the summary
+//!   gives the largest difference in units in the last place.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -50,6 +52,7 @@ use parrotfish_core::mortality::{
     Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, EmpiricalInputs, EmpiricalM,
     EmpiricalMethod, RegressionPoints, catch_curve, m_empirical,
 };
+use parrotfish_core::rstats::{pbeta, pt, qt};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
 use parrotfish_core::{
     CohortSeqError, Error, GaSettingError, LfqData, LookupTableError, date_to_year_decimal,
@@ -120,7 +123,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 18] = [
+const FAMILIES: [Family; 19] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -210,6 +213,11 @@ const FAMILIES: [Family; 18] = [
         name: "elefan_ga_boot",
         r_function: "ELEFAN_GA_boot",
         check: boot::check_elefan_ga_boot,
+    },
+    Family {
+        name: "tdist",
+        r_function: "pt, qt and pbeta (R's stats)",
+        check: check_tdist,
     },
 ];
 
@@ -1521,6 +1529,43 @@ fn check_catchcurve(_case: &Case, dir: &Path) -> Result<Checked, String> {
     })?;
     let z: Vec<String> = rust.lines.iter().map(|l| format!("{:.6}", l.z)).collect();
     count.finish(&format!("Z {}:", z.join(" ")), &warnings, Vec::new())
+}
+
+// ---- pt, qt and pbeta ---------------------------------------------------------------------
+
+fn check_tdist(case: &Case, dir: &Path) -> Result<Checked, String> {
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return Err(format!(
+            "R stops ({r_error}); no case of this family should"
+        ));
+    }
+    let lower_tail = case.get("lower_tail") == "TRUE";
+    let log_p = case.get("log_p") == "TRUE";
+    let fun = case.get("fun");
+    let mut problems = Vec::new();
+    let mut count = CloseCount::default();
+    let mut max_ulps = 0;
+    for row in read_rows(&dir.join("values.csv"))? {
+        let [x, a, b, value] = row.as_slice() else {
+            return Err(format!("values.csv: row {row:?}"));
+        };
+        let (x, a, b, r) = (
+            parse_r_number(x)?,
+            parse_r_number(a)?,
+            parse_r_number(b)?,
+            parse_r_number(value)?,
+        );
+        let rust = match fun {
+            "pt" => pt(x, a, lower_tail, log_p),
+            "qt" => qt(x, a, lower_tail, log_p),
+            "pbeta" => pbeta(x, a, b, lower_tail, log_p),
+            _ => return Err(format!("unknown function {fun}")),
+        };
+        max_ulps = max_ulps.max(ulps(rust, r));
+        count.check(&format!("{fun}({x}, {a}, {b})"), rust, r, &mut problems);
+    }
+    count.finish(&format!("{fun}, max {max_ulps} ulp:"), &warnings, problems)
 }
 
 // ---- the tests ---------------------------------------------------------------------------

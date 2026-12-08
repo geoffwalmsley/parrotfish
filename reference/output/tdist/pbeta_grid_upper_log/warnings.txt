@@ -1,0 +1,6 @@
+pbeta(*, log.p=TRUE) -> bpser(a=100000, b=10, x=0.99,...) underflow to -Inf
+pbeta(*, log.p=TRUE) -> bpser(a=100000, b=15.5, x=0.99,...) underflow to -Inf
+pbeta(*, log.p=TRUE) -> bpser(a=100000, b=30, x=0.7,...) underflow to -Inf
+pbeta(*, log.p=TRUE) -> bpser(a=100000, b=10, x=0.99,...) underflow to -Inf
+pbeta(*, log.p=TRUE) -> bpser(a=100000, b=15.5, x=0.99,...) underflow to -Inf
+pbeta(*, log.p=TRUE) -> bpser(a=100000, b=30, x=0.7,...) underflow to -Inf
