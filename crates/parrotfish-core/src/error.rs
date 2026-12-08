@@ -84,7 +84,7 @@ pub enum Error {
     MissingLinf,
 
     /// A method of `M_empirical` lacks one of the inputs it needs. R: `M_empirical` stops with
-    /// "<method> requires <inputs>" (TECHNICAL.md, "Errors", has R's exact messages).
+    /// "`<method>` requires `<inputs>`" (TECHNICAL.md, "Errors", has R's exact messages).
     #[error("{method} requires {requires}")]
     MissingMortalityInput {
         /// The method, by its R name (`"Pauly_Linf"`).

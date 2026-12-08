@@ -65,5 +65,11 @@ jobs:
             { echo '```'; cat .parity-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Broken intra-doc links and stray HTML in doc comments fail the build.
+      - name: Docs
+        run: cargo doc --no-deps -p parrotfish-core --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
       - name: parrotfish-core compiles to wasm32
         run: cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked

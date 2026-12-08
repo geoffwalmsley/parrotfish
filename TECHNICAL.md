@@ -874,7 +874,8 @@ is followed), and the decisions taken for the ports still to come.
 - `parrotfish-core` has `#![forbid(unsafe_code)]` and compiles to wasm32. The binding crates may
   contain the unsafe code the PyO3 and wasm-bindgen macros generate, and no ELEFAN arithmetic.
 - Before committing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
-  warnings`, `cargo test --workspace`. CI runs the same checks (see below).
+  warnings`, `cargo test --workspace`, and for doc comments `RUSTDOCFLAGS="-D warnings" cargo doc
+  --no-deps -p parrotfish-core`. CI runs the same checks (see below).
 - Python wheel: `cd crates/parrotfish-py && uvx maturin build --release` (abi3, Python 3.10 and
   later). PyO3's `extension-module` feature is enabled by maturin only. `parrotfish-py` has no
   Rust test harness (`test = false`), since one would link libpython; clippy still checks it,
@@ -897,6 +898,7 @@ app) are added as steps of this job, not as new jobs.
 | Format | `cargo fmt --all --check` |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked`, unit and R parity; the parity summary goes to the run's summary page |
+| Docs | `cargo doc --no-deps -p parrotfish-core --locked` with `RUSTDOCFLAGS=-D warnings`: broken intra-doc links (to private items too) and stray HTML in doc comments fail |
 | WebAssembly | `cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked` |
 
 | When | Runs? |
