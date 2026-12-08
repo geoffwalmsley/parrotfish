@@ -26,6 +26,7 @@ pub mod elefan;
 mod error;
 pub mod growth;
 pub mod lfq;
+pub mod long;
 pub mod mortality;
 pub mod rnum;
 pub mod rrandom;

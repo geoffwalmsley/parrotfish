@@ -39,6 +39,7 @@ cd crates/parrotfish-py && uvx maturin build --release   # Python wheel
 wasm-pack build crates/parrotfish-wasm --target web      # WebAssembly package
 ./reference/run_r_reference.sh                           # rerun TropFishR in Docker
 ./reference/fetch_tropfishr.sh                           # the R source, to read while porting
+./reference/simulate_measurements.sh                      # simulate the lfqCreate test measurements
 ```
 
 ## Example

@@ -176,6 +176,91 @@ pub enum Error {
     /// Rcpp's `sample` with "Too few positive probabilities!".
     #[error("no probability is positive")]
     TooFewPositiveProbabilities,
+
+    /// The columns of the measurements have different lengths.
+    #[error(
+        "the measurements have {lengths} lengths, {dates} dates and {frequencies} frequencies; they must be as many"
+    )]
+    MeasurementsMismatch {
+        /// Number of lengths.
+        lengths: usize,
+        /// Number of dates.
+        dates: usize,
+        /// Number of frequencies (the number of lengths when there are none).
+        frequencies: usize,
+    },
+
+    /// `bin_size` is not finite and positive, or so large that the largest length plus
+    /// `bin_size` is infinite. R: `lfqCreate`'s `seq()` stops for 0 ("invalid '(to -
+    /// from)/by'") and for most negative sizes ("wrong sign in 'by' argument").
+    #[error("bin_size must be finite and positive, got {0}")]
+    InvalidBinSize(f64),
+
+    /// A frequency is negative or infinite.
+    #[error(
+        "the frequency of measurement {} is {value}; frequencies must be finite and non-negative, or missing",
+        .index + 1
+    )]
+    InvalidFrequency {
+        /// Index of the measurement (0-based).
+        index: usize,
+        /// The offending frequency.
+        value: f64,
+    },
+
+    /// `Lmin` is not finite. R: `lfqCreate`'s `seq()` stops with "'from' must be a finite
+    /// number".
+    #[error("Lmin must be a finite number, got {0}")]
+    InvalidLmin(f64),
+
+    /// No measurement is left once missing and zero lengths and missing dates are dropped. R:
+    /// `max()` of no lengths is -Inf (with a warning), and `lfqCreate`'s `seq()` stops with
+    /// "'to' must be a finite number".
+    #[error("no measurements left once missing and zero lengths and missing dates are dropped")]
+    NoMeasurements,
+
+    /// The largest length is infinite. R: `lfqCreate`'s `seq()` stops with "'to' must be a
+    /// finite number".
+    #[error("the largest length is {0}; lengths must be finite")]
+    InfiniteLength(f64),
+
+    /// `Lmin` is above the largest length plus `bin_size`. R: `lfqCreate`'s `seq()` stops with
+    /// "wrong sign in 'by' argument".
+    #[error("Lmin ({lmin}) is above the largest length plus bin_size ({to})")]
+    LminAboveLengths {
+        /// `Lmin`.
+        lmin: f64,
+        /// The largest length plus `bin_size`.
+        to: f64,
+    },
+
+    /// `bin_size` makes too many length classes. R: `lfqCreate`'s `seq()` stops with "'by'
+    /// argument is much too small" above 2147483647 classes; Rust allows at most
+    /// 1000000 (TECHNICAL.md, "Input validation").
+    #[error("bin_size {bin_size} makes {classes} length classes, more than the 1000000 allowed")]
+    TooManyLengthClasses {
+        /// `bin_size`.
+        bin_size: f64,
+        /// The number of classes it would make.
+        classes: f64,
+    },
+
+    /// A sample has a length below `Lmin`. R: `lfqCreate` puts it in no length class, and
+    /// `aggregate()` stops with "arguments must have same length".
+    #[error("the sample of {date} has a length of {length}, below Lmin ({lmin})")]
+    LengthBelowLmin {
+        /// Date of the sample.
+        date: NaiveDate,
+        /// The smallest length of the sample.
+        length: f64,
+        /// `Lmin`.
+        lmin: f64,
+    },
+
+    /// The plus group is not one of the mid-lengths (after R rounds it to 15 significant
+    /// digits). R: `lfqCreate` stops with "argument of length 0".
+    #[error("the plus group {0} is not one of the mid-lengths")]
+    PlusGroupNotMidLength(f64),
 }
 
 /// Why `lfqFitCurves` cannot lay out its cohorts ([`Error::InvalidCohortCount`]): the `seq()`

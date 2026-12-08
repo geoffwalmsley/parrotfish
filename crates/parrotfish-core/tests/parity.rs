@@ -8,7 +8,8 @@
 //!
 //! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`;
 //!   `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s
-//!   `agemax`, `ncohort`, curve times and cohorts, and the cells hit; R's errors.
+//!   `agemax`, `ncohort`, curve times and cohorts, and the cells hit; `lfqCreate`'s
+//!   mid-lengths, dates and catch; R's errors.
 //! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates, and
 //!   `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`:
 //!   `|rust - r| <= 1e-12 |r| + 1e-12`.
@@ -31,6 +32,7 @@ use parrotfish_core::elefan::{
     lfq_restructure,
 };
 use parrotfish_core::growth::{VbgfParams, length_at_age};
+use parrotfish_core::lfq::{CreateOptions, LengthUnit, Measurements, lfq_create};
 use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
 use parrotfish_core::{CohortSeqError, Error, LfqData, date_to_year_decimal};
@@ -92,7 +94,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 6] = [
+const FAMILIES: [Family; 7] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -122,6 +124,11 @@ const FAMILIES: [Family; 6] = [
         name: "fitcurves",
         r_function: "lfqFitCurves",
         check: check_fitcurves,
+    },
+    Family {
+        name: "lfqcreate",
+        r_function: "lfqCreate",
+        check: check_lfqcreate,
     },
 ];
 
@@ -220,6 +227,22 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::LengthBinsUnsorted => {
             r_message.contains("'vec' must be sorted non-decreasingly and not contain NAs")
         }
+        Error::InvalidLmin(_) => r_message.contains("'from' must be a finite number"),
+        Error::NoMeasurements | Error::InfiniteLength(_) => {
+            r_message.contains("'to' must be a finite number")
+        }
+        Error::LminAboveLengths { .. } => r_message.contains("wrong sign in 'by' argument"),
+        Error::TooManyLengthClasses { .. } => {
+            r_message.contains("'by' argument is much too small")
+                || r_message.contains("invalid '(to - from)/by'")
+        }
+        // Rust rejects every bin_size that is not finite and positive; R stops in seq()
+        Error::InvalidBinSize(_) => {
+            r_message.contains("invalid '(to - from)/by'")
+                || r_message.contains("wrong sign in 'by' argument")
+        }
+        Error::LengthBelowLmin { .. } => r_message.contains("arguments must have same length"),
+        Error::PlusGroupNotMidLength(_) => r_message.contains("argument of length 0"),
         _ => false,
     }
 }
@@ -758,6 +781,88 @@ fn check_fitcurves(case: &Case, dir: &Path) -> Result<Checked, String> {
             ),
             identical: scores.identical + curves.identical,
             values: scores.values + curves.values,
+        })
+    } else {
+        problems.truncate(10);
+        Err(problems.join("; "))
+    }
+}
+
+// ---- lfqCreate ---------------------------------------------------------------------------
+
+/// lfqCreate's arguments as R used them (`options.csv`, `name,value`).
+fn read_create_options(dir: &Path) -> Result<CreateOptions, String> {
+    let text = fs::read_to_string(dir.join("options.csv")).map_err(|e| e.to_string())?;
+    let mut options = CreateOptions::default();
+    for line in text.lines().skip(1) {
+        let (name, value) = line
+            .split_once(',')
+            .ok_or_else(|| format!("options.csv: '{line}'"))?;
+        match name {
+            "bin_size" => options.bin_size = parse_r_number(value)?,
+            "Lmin" => options.lmin = parse_r_number(value)?,
+            "length_unit" => {
+                options.length_unit = match value {
+                    "cm" => LengthUnit::Cm,
+                    "mm" => LengthUnit::Mm,
+                    "m" => LengthUnit::M,
+                    other => return Err(format!("options.csv: length_unit {other}")),
+                }
+            }
+            "aggregate_dates" => options.aggregate_dates = value == "TRUE",
+            "plus_group" if value == "FALSE" => options.plus_group = None,
+            "plus_group" => options.plus_group = Some(parse_r_number(value)?),
+            other => return Err(format!("options.csv: unknown argument {other}")),
+        }
+    }
+    Ok(options)
+}
+
+fn check_lfqcreate(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let file = fs::File::open(dir.join("measurements.csv")).map_err(|e| e.to_string())?;
+    let data = Measurements::from_csv_reader(file).map_err(|e| format!("measurements.csv: {e}"))?;
+    let result = lfq_create(&data, &read_create_options(dir)?);
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error).map(|mut c| {
+            c.line.push_str(&warnings);
+            c
+        });
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    let r = read_table(&dir.join("catch.csv"))?;
+    if rust.dates() != r.dates.as_slice() {
+        return Err(format!("dates {:?}, R {:?}", rust.dates(), r.dates));
+    }
+    if rust.catch().dim() != r.values.dim() {
+        return Err(format!(
+            "catch {:?}, R {:?}",
+            rust.catch().dim(),
+            r.values.dim()
+        ));
+    }
+    let mut problems = Vec::new();
+    for (i, (&a, &b)) in rust.mid_lengths().iter().zip(&r.mid_lengths).enumerate() {
+        if !identical(a, b) {
+            problems.push(format!("midLengths[{i}]: {a} vs R {b}"));
+        }
+    }
+    for ((idx, &a), &b) in rust.catch().indexed_iter().zip(&r.values) {
+        if !identical(a, b) {
+            problems.push(format!("catch{idx:?}: {a} vs R {b}"));
+        }
+    }
+    if problems.is_empty() {
+        let values = r.mid_lengths.len() + r.values.len();
+        Ok(Checked {
+            line: format!(
+                "{} x {}: midLengths, dates and catch identical ({values} values){warnings}",
+                r.mid_lengths.len(),
+                r.dates.len()
+            ),
+            identical: values,
+            values,
         })
     } else {
         problems.truncate(10);
