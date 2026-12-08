@@ -23,7 +23,7 @@ results or behaviour.
 
 The Python package exposes `LfqData` and `lfqRestructure` (`parrotfish.elefan.restructure`), and
 runs `lfqRestructure`'s 18 reference cases through Python (see "Python API"). The WebAssembly
-crate is a stub that only exposes the version.
+package does the same in JavaScript (`LfqData`, `lfqRestructure`; see "WebAssembly API").
 
 ## Repository layout
 
@@ -58,7 +58,14 @@ crates/
     python/parrotfish/        the package: __init__.py, elefan.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, and R parity of restructure
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
-  parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack
+  parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
+    src/lib.rs                the TypeScript types of the API, version()
+    src/lfq.rs                the LfqData class
+    src/elefan.rs             lfqRestructure
+    src/error.rs              errors as ParrotfishError, with their kind
+    src/convert.rs            JavaScript values to Rust and back
+    tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
+    package.json              npm scripts for those tests, and TypeScript (dev only)
 .github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
 reference/                    R reference setup and committed outputs (reference/README.md)
   cases/                      the reference cases, a file per TropFishR function
@@ -663,6 +670,70 @@ must change with it; CI checks it against the built module (mypy's `stubtest`).
 through numpy arrays and `from_pandas` give the data `from_csv` reads. The wheel was also tested
 on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch64 macOS).
 
+## WebAssembly API
+
+`parrotfish-wasm` makes the JavaScript API with wasm-bindgen; `wasm-pack` builds it into a
+package (`pkg/`) of the `.wasm` file, its JavaScript glue and the TypeScript types
+(`parrotfish_wasm.d.ts`). The crate converts between JavaScript values and Rust, and calls
+`parrotfish-core` for everything else. Names are TropFishR's, in camelCase.
+
+| JavaScript | Rust | R |
+| --- | --- | --- |
+| `LfqData.fromCsv(text)` | `LfqData::from_csv_str` | `lfq` from the wide CSV layout |
+| `LfqData.fromArrays({ midLengths, dates, catch })` | `LfqData::new` | `lfq` list |
+| `lfq.midLengths`, `lfq.dates`, `lfq.catch`, `lfq.nLengths`, `lfq.nSamples` | `LfqData`'s accessors | `lfq$midLengths`, `lfq$dates`, `lfq$catch` |
+| `lfq.yearDecimals()` | `LfqData::year_decimals` | `date2yeardec(lfq$dates)` |
+| `lfq.toArrays()` | | |
+| `lfqRestructure(lfq, { ma, addlSqrt })` | `elefan::lfq_restructure` | `lfqRestructure(lfq, MA, addl.sqrt)` |
+| `{ rcounts, peaksMat, asp, ma, addlSqrt }` | `Restructured` | `rcounts`, `peaks_mat`, `ASP`, `MA`, `addl.sqrt` |
+| `version()` | | |
+
+Conventions, which later functions keep:
+
+- **Arrays** are `Float64Array`s. A matrix is `{ data, shape }`: its values in row-major order
+  and `[rows, columns]` (`data[i * shape[1] + j]`), as `Matrix` in the types. `peaksMat` is a
+  matrix of doubles too, exact for its whole numbers. Inputs take a `Float64Array` or a plain
+  array of numbers; in counts, `NaN`, `null` and `undefined` are missing. Other typed arrays
+  are rejected.
+- **Dates** are strings `YYYY-MM-DD`, as in the CSV layout. JavaScript `Date`s are instants, and
+  which day one falls on depends on the time zone, so they are not taken.
+- **Options** are an object, with TropFishR's defaults for those left out. An unknown key (`MA`,
+  `addl_sqrt`) is an error rather than ignored, so a misspelt option cannot silently fall back
+  to its default.
+- **Results** are plain objects of numbers, booleans and `Float64Array`s: they can be posted to
+  and from a Web Worker (structured clone, and the arrays' buffers can be transferred), which
+  the fitting functions need (#18). `LfqData` is a class whose data lives in WebAssembly memory;
+  `toArrays()` gives plain arrays to post, and `fromArrays` takes them back. Call `free()` (or
+  `using`, `Symbol.dispose`) when done with an `LfqData`; otherwise the garbage collector's
+  finaliser frees it.
+- **Errors** are `Error`s with `name` `"ParrotfishError"`, the Rust message, and `kind`:
+  the name of the `parrotfish_core::Error` variant (`"EmptySample"`), or `"InvalidArgument"` for
+  a JavaScript argument of the wrong type or out of range (a string for `ma`, `ma: 2.5`, a
+  matrix whose `data` and `shape` disagree, a date that does not parse). The kind is taken
+  from the variant's name (its derived `Debug`), so a variant added to the core has a kind
+  without a change to the binding; `ParrotfishErrorKind` in the types lists the kinds the API
+  can throw, and grows with it. An object that is not an `LfqData` where one is expected fails
+  in wasm-bindgen's glue, with a plain `Error`. A structured clone of an `Error` keeps `name`
+  and `message` but not `kind`, so a worker posts `{ kind, message }` instead.
+
+The tests (`crates/parrotfish-wasm/tests/node/`, run with `node --test`) load a Node.js build
+(`wasm-pack build --dev --target nodejs --out-dir pkg-node`): `restructure.test.mjs` runs all
+18 `lfqRestructure` reference cases, `mock_ma3`, `alba_ma7` and `synLFQ5_ma11` among them, through
+the JavaScript API, reading the inputs and R's outputs from `reference/output/restructure/` and
+comparing at the tiers of the Rust tests; each case also goes through `toArrays` and `fromArrays`.
+`api.test.mjs` tests the conversions, the defaults and every error kind. `types.ts` is a
+compile-time test of the types: `tsc` checks that each use of the API type-checks, and that
+each misuse marked `@ts-expect-error` does not. The types use `Symbol.dispose`, so a TypeScript
+project needs TypeScript 5.2 or later with `esnext.disposable` (or `esnext`) in `lib`.
+
+Effect on results: on wasm32, all 18 cases match R, and every `rcounts` value (12444) and `ASP`
+is bit-identical to R (measured 2026-12-09, Node.js 24): `lfqRestructure` calls no maths
+library function but `sqrt`, which IEEE 754 rounds exactly everywhere.
+
+Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
+wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
+one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`gzip -9`).
+
 ## Parity testing
 
 ### Reference outputs
@@ -764,7 +835,7 @@ Effect, measured 2026-11-24 on the 26 VBGF cases (21221 lengths), all within `CL
 | --- | --- | --- |
 | x86_64 Linux, glibc 2.39 (as CI) | 21221/21221 | none |
 | aarch64 macOS | 21188/21221 | Relative 7.1e-15 (45 ulp), at lengths near 0 where `1 - exp(...)` cancels; at most 0.17% of `CLOSE`'s margin |
-| wasm32 (musl's libm) | not measured | |
+| wasm32 (musl's libm) | not measured (the VBGF is not bound to JavaScript yet) | |
 
 `M_empirical` (`exp`, `log`, `log10`, `pow`) rounds its estimates to 3 decimals, which hides
 such last-bit differences unless one falls on a rounding boundary: its 464 estimates are
@@ -838,7 +909,7 @@ nonsense from:
 | No length classes or no samples; shapes that disagree | Not checked | `EmptyData`, `ShapeMismatch` |
 | Mid-lengths not finite or not strictly increasing | Not checked; `lfqFitCurves` derives its length bins from them | `InvalidMidLength` |
 | Negative or infinite counts | Not checked; scored like any other count | `InvalidCount` |
-| `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`); Python raises `ParrotfishError` (negative) or `TypeError` |
+| `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`); Python raises `ParrotfishError` (negative) or `TypeError`; JavaScript throws `InvalidArgument` |
 | `K` or `Linf` left out of `VBGF`'s `param` | Stops ("Please provide a K parameter", "You have to provide either Linf or Winf.") | Not representable: `VbgfParams::new` takes both |
 | An unknown name in `M_empirical`'s `method` (a typo such as `"Then_max"`) | Adds an NA row, silently | Not representable: `EmpiricalMethod` lists the 12 methods, and `from_r_name` returns `None` for any other name |
 | `M_empirical`'s inputs other than `Bl` as vectors | Recycled, or an error when the matrix is filled ("number of items to replace ...") | Not representable: one `f64` each |
@@ -943,7 +1014,8 @@ is followed), and the decisions taken for the ports still to come.
   contain the unsafe code the PyO3 and wasm-bindgen macros generate, and no ELEFAN arithmetic.
 - Before committing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo test --workspace`, and for doc comments `RUSTDOCFLAGS="-D warnings" cargo doc
-  --no-deps -p parrotfish-core`. CI runs the same checks (see below).
+  --no-deps -p parrotfish-core -p parrotfish-wasm`; after a change to `parrotfish-wasm`, its
+  Node tests and type check (below). CI runs the same checks (see below).
 - Python, from `crates/parrotfish-py`, through uv only (nothing installed globally):
   `uv run maturin develop` builds the module (debug profile) into `.venv`; then `uv run pytest`,
   `uv run ruff check`, `uv run ruff format --check` and `uv run python -m mypy.stubtest
@@ -953,8 +1025,13 @@ is followed), and the decisions taken for the ports still to come.
   maturin build --release` (abi3, Python 3.10 and later; numpy 1.24 and later). PyO3's
   `extension-module` feature is enabled by maturin only. `parrotfish-py` has no Rust test
   harness (`test = false`), since one would link libpython; clippy still checks it.
-- WebAssembly: `wasm-pack build crates/parrotfish-wasm --target web` (writes `crates/parrotfish-wasm/pkg`,
-  git-ignored).
+- WebAssembly: wasm-pack 0.15.1, which fetches the wasm-bindgen of `Cargo.lock` and wasm-opt.
+  `wasm-pack build crates/parrotfish-wasm --target web` writes the package to
+  `crates/parrotfish-wasm/pkg` (git-ignored). Its tests need Node.js 20 or later, and npm only
+  for TypeScript (pinned in `crates/parrotfish-wasm/package-lock.json`, installed in the crate's
+  `node_modules`, never globally): in `crates/parrotfish-wasm`, `npm ci`, then `npm run
+  build:node` (a debug build for Node.js, in `pkg-node/`, git-ignored), `npm test` and `npm run
+  typecheck`.
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
 
 ### Continuous integration
@@ -971,13 +1048,15 @@ as steps of this job, not as new jobs.
 | Format | `cargo fmt --all --check` |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked`, unit and R parity; the parity summary goes to the run's summary page |
-| Docs | `cargo doc --no-deps -p parrotfish-core --locked` with `RUSTDOCFLAGS=-D warnings`: broken intra-doc links (to private items too) and stray HTML in doc comments fail |
+| Docs | `cargo doc --no-deps -p parrotfish-core -p parrotfish-wasm --locked` with `RUSTDOCFLAGS=-D warnings`: broken intra-doc links (to private items too) and stray HTML in doc comments fail |
 | WebAssembly | `cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked` |
 | uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |
 | Python lint | `uv run --locked ruff check`, `uv run --locked ruff format --check` |
 | Python build | `uv run --locked maturin develop --locked` (debug profile, into `crates/parrotfish-py/.venv`) |
 | Python tests | `uv run --locked pytest`: conversions, errors, and `lfqRestructure`'s 18 cases |
 | Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
+| wasm-pack | `taiki-e/install-action` installs the prebuilt wasm-pack 0.15.1 |
+| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests) and `npm run typecheck`; Node.js is the runner's |
 
 | When | Runs? |
 | --- | --- |

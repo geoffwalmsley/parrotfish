@@ -21,7 +21,7 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | Not started |
-| 3 | Python and WebAssembly APIs | Python: `LfqData` and `restructure`, matching R on the 18 `lfqRestructure` cases; WebAssembly: stub |
+| 3 | Python and WebAssembly APIs | `LfqData` and `lfqRestructure` in Python and in JavaScript, each matching R on the 18 `lfqRestructure` cases |
 | 4 | Web app (Vite, React, Plotly) | Not started |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
@@ -29,8 +29,8 @@ code and lists every difference from R.
 
 Needs Rust (rustup installs the pinned 1.97.1 toolchain and wasm32 target from
 `rust-toolchain.toml`). Python builds use [uv](https://docs.astral.sh/uv/); WebAssembly builds
-use [wasm-pack](https://rustwasm.github.io/wasm-pack/). Regenerating the R reference outputs
-needs Docker; running the tests does not.
+use [wasm-pack](https://github.com/wasm-bindgen/wasm-pack) 0.15.1, and their tests Node.js 20 or
+later. Regenerating the R reference outputs needs Docker; running the tests does not.
 
 ```sh
 cargo test --workspace                                   # unit and R parity tests
@@ -50,6 +50,16 @@ uv run maturin develop                       # build the module into .venv (agai
 uv run pytest                                # Python tests, R parity of restructure included
 uv run ruff check && uv run ruff format --check
 uv run python -m mypy.stubtest parrotfish    # the type stubs match the module
+```
+
+The WebAssembly API's tests, from `crates/parrotfish-wasm` (npm installs only TypeScript, into
+`node_modules` there; nothing is installed globally):
+
+```sh
+npm ci                # TypeScript, as package-lock.json pins it
+npm run build:node    # a debug build for Node.js into pkg-node/ (again after Rust changes)
+npm test              # Node tests, R parity of lfqRestructure included
+npm run typecheck     # tsc checks the TypeScript types
 ```
 
 ## Example

@@ -19,6 +19,7 @@ thiserror = "2.0.21"
 pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
 numpy = "0.30.0"
 wasm-bindgen = "0.2.130"
+js-sys = "0.3.107"
 
 # parrotfish-core also forbids unsafe code (in its lib.rs; the binding macros generate unsafe code).
 [workspace.lints.rust]
