@@ -13,5 +13,23 @@ csv.workspace = true
 ndarray.workspace = true
 thiserror.workspace = true
 
+# rayon only on native targets: wasm32 stays single-threaded even with the feature on.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = { workspace = true, optional = true }
+
+[features]
+# Evaluates a generation of ELEFAN_GA, and the cells of ELEFAN's grid, on rayon's thread pool
+# (native targets only). Off by default; the results are bit-identical to the sequential run
+# (TECHNICAL.md, "Performance").
+parallel = ["dep:rayon"]
+
+[dev-dependencies]
+divan.workspace = true
+
+# Local benchmarks, not run in CI: cargo bench -p parrotfish-core [--features parallel]
+[[bench]]
+name = "elefan"
+harness = false
+
 [lints]
 workspace = true

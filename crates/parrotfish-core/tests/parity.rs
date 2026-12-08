@@ -41,8 +41,8 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 use ndarray::Array2;
 use parrotfish_core::elefan::{
-    FitCurves, FitCurvesData, FitCurvesOptions, GrowthParams, RestructureOptions, Restructured,
-    lfq_restructure,
+    FitCurves, FitCurvesData, FitCurvesOptions, FitScore, GrowthParams, RestructureOptions,
+    Restructured, lfq_restructure,
 };
 use parrotfish_core::growth::{VbgfParams, age_at_length, length_at_age};
 use parrotfish_core::lfq::{
@@ -882,6 +882,36 @@ fn hit_string(fit: &FitCurves) -> String {
     cells.join(" ")
 }
 
+/// `FitCurvesData::score` against `FitCurvesData::fit`: the same doubles, bit for bit, or the
+/// same error.
+fn check_score_is_fit(
+    score: Result<FitScore, parrotfish_core::Error>,
+    fit: Result<&FitCurves, &parrotfish_core::Error>,
+) -> Result<(), String> {
+    match (score, fit) {
+        (Ok(score), Ok(fit)) => {
+            let bits = |s: &FitScore| {
+                (
+                    s.esp.to_bits(),
+                    s.fasp.to_bits(),
+                    s.fesp.to_bits(),
+                    s.agemax.to_bits(),
+                    s.ncohort,
+                )
+            };
+            let of_fit = FitScore::from(fit);
+            if bits(&score) == bits(&of_fit) {
+                Ok(())
+            } else {
+                Err(format!("score {score:?} differs from fit {of_fit:?}"))
+            }
+        }
+        // Debug, not ==: an error can hold a NaN
+        (Err(a), Err(b)) if format!("{a:?}") == format!("{b:?}") => Ok(()),
+        (score, fit) => Err(format!("score {score:?}, fit {fit:?}")),
+    }
+}
+
 fn check_fitcurves(case: &Case, dir: &Path) -> Result<Checked, String> {
     let input = fs::read_to_string(dir.join("input.csv")).map_err(|e| e.to_string())?;
     let lfq = LfqData::from_csv_str(&input).map_err(|e| format!("input.csv: {e}"))?;
@@ -904,6 +934,11 @@ fn check_fitcurves(case: &Case, dir: &Path) -> Result<Checked, String> {
     let rs = lfq_restructure(&lfq, restructure).map_err(|e| format!("lfq_restructure: {e}"))?;
     let data = FitCurvesData::new(&lfq, &rs).map_err(|e| format!("FitCurvesData: {e}"))?;
     let results: Vec<_> = pars.iter().map(|par| data.fit(par, options)).collect();
+    // FitCurvesData::score, the optimisers' fast path, gives fit's score bit for bit (#14)
+    for (set, (par, fit)) in pars.iter().zip(&results).enumerate() {
+        check_score_is_fit(data.score(par, options), fit.as_ref())
+            .map_err(|e| format!("set {}: {e}", set + 1))?;
+    }
 
     let (r_error, warnings) = r_conditions(dir);
     if let Some(r_error) = r_error {

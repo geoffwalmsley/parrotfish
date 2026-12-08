@@ -23,8 +23,8 @@ results or behaviour.
 | `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM` (not `boot` #50, age data #51, `identify()`, the plot) | 58/58 reference cases (4301 values); every value bit-identical to R on x86_64 Linux, 4288/4301 on aarch64 macOS (the rest within 24 ulp) |
 | `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R on x86_64 Linux, 19080/19175 on aarch64 macOS (the rest within 3 ulp, 24 for one `pt` of 6.8e-10) |
-| `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
-| `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
+| `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
+| `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`); `ga_parallel` evaluates each generation in parallel with the same results | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
 | `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with` | Ported, without plotting and the progress bar | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R on aarch64 macOS but 13 `K` values of the default grid (1 ulp, `exp`) and 2 `phiL` (1 ulp, `log10`) |
 | R's `optimize` (stats) | `parrotfish_core::roptim::optimize` | Ported (`Brent_fmin`) | 22/22 reference cases; every point evaluated and every result bit-identical to R |
@@ -55,6 +55,7 @@ crates/
     src/wide.rs               the wide CSV layout (read_wide_csv)
     src/long.rs               the long CSV layout of measurements (read_long_csv)
     src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
+    src/par.rs                the parallel feature: rayon's map, or a sequential one (see "Performance")
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/ga.rs                 ga: GA 3.2.5's genetic algorithm (ga.R and its C++ operators)
     src/roptim.rs             optimize: R's one-dimensional optimiser (Brent_fmin)
@@ -74,7 +75,7 @@ crates/
       age.rs                  age_at_length (VBGF.R, L = L)
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
-      fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R)
+      fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R); score, FitScore
       ga.rs                   elefan_ga (ELEFAN_GA.R)
       rsa.rs                  elefan: response surface analysis and K-scan (ELEFAN.R)
       sa.rs                   elefan_sa (ELEFAN_SA.R)
@@ -90,6 +91,7 @@ crates/
     tests/parity/elefansa.rs  the elefansa family's comparison, and the #[ignore]d statistical test
     tests/parity/boot.rs      the lfqresample and elefan_ga_boot families' comparisons
     examples/                 restructure_mock.rs: the README example
+    benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
     src/lib.rs                the module _core and ParrotfishError
     src/convert.rs            numpy and Python objects to and from parrotfish-core's types
@@ -121,6 +123,7 @@ reference/                    R reference setup and committed outputs (reference
   cases/                      the reference cases, a file per TropFishR function
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
+  bench/bench.R, bench_r.sh   R's timings of the benchmarked calls, in the reference image
 .claude/skills/               port-from-r, update-technical-docs, ticket
 ```
 
@@ -554,13 +557,16 @@ The loop, with the lines of `R/ga.R`:
    multiples of 2^-26 and made unique.
 
 Fitness evaluation is in one place (`evaluate`), between the draws: the fitness function draws
-nothing, so #14 can evaluate a generation in parallel without changing any draw. The fitness
-function is `Fn(&[f64]) -> Result<f64>`; its first error stops the run, as R stops at the first
-individual whose fitness function stops. A missing fitness (R's `NA`) is NaN.
+nothing, so `ga_parallel` (#14) evaluates a generation's missing fitness values in parallel and
+gives the same run as `ga` (see "Performance"). The fitness function is `Fn(&[f64]) ->
+Result<f64>`; its first error stops the run, as R stops at the first individual whose fitness
+function stops (with `ga_parallel`, the first in the population's order). A missing fitness
+(R's `NA`) is NaN.
 
 Not ported: the binary and permutation types, the other operators, `suggestions`, `optim`
 (local search), `keepBest`, `updatePop`, `postFitness`, a `pmutation` function
-(`GA::ga_pmutation`, used in one of the ELEFAN vignette's examples), `names`, and `parallel`.
+(`GA::ga_pmutation`, used in one of the ELEFAN vignette's examples), `names`, and `parallel`
+(R's runs differ with it; `ga_parallel` is not R's `parallel`).
 
 ### R behaviour reproduced on purpose
 
@@ -606,7 +612,9 @@ flagging_out })` port `lfqFitCurves(lfq, par, agemax, flagging.out)` (`R/lfqFitC
 115-219 at the pinned commit), without plotting (`draw`, `lty`, `lwd`, `col`, `tincr`; the web
 app draws the curves from `lt` and `anchors`). `lfq_fit_curves` does both in one call.
 `FitCurvesData` holds what depends on the data alone (sampling times, bin limits, scores,
-peaks), so a fit builds it once and scores each parameter set with `fit`.
+peaks), so a fit builds it once and scores each parameter set with `fit`. The optimisers call
+`FitCurvesData::score` instead, which gives `fit`'s `ESP`, `fASP`, `fESP`, `agemax` and
+`ncohort` bit for bit without building the curve points (see "Performance").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -739,7 +747,8 @@ The steps, with R's line numbers:
 3. **Fit** (253-291): `ga()` maximising `lfqFitCurves(lfq, par = list(Linf = par[1], K = par[2],
    t_anchor = par[3], C = par[4], ts = par[5]), agemax, flagging.out)$fESP` (`sofun`), or the
    same with `C = 0, ts = 0` (`fun`). `FitCurvesData` is built once; the fitness is
-   `FitCurvesData::fit(..).fesp`.
+   `FitCurvesData::score(..).fesp`, evaluated in parallel with the `parallel` feature (see
+   "Performance").
 4. **Result** (268-312): `par` is the first solution, `fit@solution[1,]`; `lfqFitCurves` at
    `par` gives `ncohort` and `agemax`; `phiL = log10(K) + 2 * log10(Linf)`; `Rn_max` is `ga()`'s
    best fitness.
@@ -1011,6 +1020,8 @@ The steps, with R's line numbers:
    - **optimise** (307-321): `optimise(sofun, lower = 0, upper = 1, tol = 0.001, maximum =
      TRUE)`: R's Brent search (below), then one more `sofun` at the point found for
      `objective`.
+   - `sofun` is `FitCurvesData::score(..).esp`. With the `parallel` feature, the cells run in
+     parallel in batches, and the observer sees them in R's order (see "Performance").
 5. **Scores** (333-336): `score_mat <- round((10^(ESP_list_L/ASP)) /10, digits = 3)` (`rnum::pow`,
    `rnum::round`), named by `as.character(Ks)` and `as.character(Linfs)`; the row names are then
    rounded to 2 decimals and named again.
@@ -1153,7 +1164,8 @@ The steps, with R's line numbers:
 3. **Fit** (243-320): `GenSA(par, fn, lower, upper, control = list(temperature = SA_temp,
    max.time = SA_time, maxit, nb.stop.improvement))`. It minimises `-fESP` of
    `lfqFitCurves(par = list(Linf, K, t_anchor, C, ts))` (`soSAfun`), or `C = 0, ts = 0`
-   (`SAfun`), recording each `fESP` in `scoreTrace`.
+   (`SAfun`), recording each `fESP` in `scoreTrace`. The cost is
+   `-FitCurvesData::score(..).fesp` (see "Performance").
 4. **Result** (342-361): `lfqFitCurves` at `par` gives `ncohort` and `agemax`;
    `phiL = log10(K) + 2 * log10(Linf)`; `Rn_max = abs(SAfit$value)`.
 
@@ -1437,6 +1449,8 @@ them as R does, without a warning (see "Warnings").
 `crates/parrotfish-py` builds the `parrotfish` package: a native module, `parrotfish._core`
 (PyO3, abi3 for Python 3.10 and later), and pure-Python modules that re-export its names by
 family. The binding converts and does no arithmetic: every number comes from `parrotfish-core`.
+It builds `parrotfish-core` with the `parallel` feature, so `fit_ga` evaluates each generation
+on all cores, with the same results (see "Performance").
 
 | TropFishR | Python | Rust |
 | --- | --- | --- |
@@ -1569,8 +1583,9 @@ checks that the progress callback saw every generation with the result's best an
 Ctrl-C (`_thread.interrupt_main` from a timer thread) and the GIL.
 
 The fits run in a debug build in CI. `elefan_ga_defaults_synLFQ5` (TropFishR's defaults: 90
-generations of 100 individuals on 1750 cells) takes 4 of the 7.5 seconds of every parity case
-(measured 2026-12-09, aarch64 macOS, debug build), so it is marked `slow` and left out by
+generations of 100 individuals on 1750 cells) took 4 of the 7.5 seconds of every parity case
+before #14, and 0.45 of 2.2 seconds after (measured 2026-12-09, aarch64 macOS, debug build). It
+is still marked `slow` and left out by
 default (`addopts` in `pyproject.toml`); `uv run pytest -m slow` runs it, `uv run pytest -m ""`
 everything. `elefan_ga_defaults_alba` covers TropFishR's defaults in the default run. The wheel was also tested
 on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch64 macOS).
@@ -1720,7 +1735,9 @@ posting the data and the result):
 | synLFQ5, seed 2024 (`elefan_ga_defaults_synLFQ5`, 88 generations) | 230 ms | 355 ms | 355 ms | 420 ms | 542 ms |
 | alba, seed 1 (`elefan_ga_defaults_alba`, 57 generations) | 12.9 ms | 18.4 ms | 18.9 ms | 25.2 ms | 28.6 ms |
 
-WebAssembly runs these 1.4 to 1.8 times slower than native code. In both browsers the
+WebAssembly runs these 1.4 to 1.8 times slower than native code. These times are from before
+#14, which made the native runs 2.4 to 2.8 times faster single-threaded (see "Performance");
+the browsers were not measured again. In both browsers the
 estimates were identical to R's, and to the main thread's in the worker; cancelling rejected
 at once, with no progress after it, and stopping early gave the result of `maxiter` set to the
 generation it stopped at; on a page that was not cross-origin isolated (Chrome), fits and
@@ -1975,6 +1992,108 @@ codes are returned to `pbeta_raw`, which ignores them as R does after warning.
 6. **C's loop conditions**: TOMS 708's `do ... while (fabs(t) > tol)` loops stop on NaN, and
    `bfrac` stops after 1000 terms; the Rust loops test the same conditions.
 
+## Performance
+
+#14 made the fits fast without changing a result: every value of the parity summary is the
+same, bit for bit, before and after, with and without the `parallel` feature, in debug and
+release builds. Two changes do most of it: the optimisers (`ELEFAN_GA`, `ELEFAN`,
+`ELEFAN_SA`) score with `FitCurvesData::score` instead of `fit`, and, with the `parallel`
+feature, `ELEFAN_GA` evaluates each generation and `ELEFAN` its grid of cells on all cores.
+`ELEFAN_SA` stays sequential: GenSA's steps depend on each evaluation.
+
+### The score (`FitCurvesData::score`)
+
+The optimisers read only `fESP` or `ESP` of each fit. `FitCurvesData::score(&par,
+options)` returns those (`FitScore`: `esp`, `fasp`, `fesp`, `agemax`, `ncohort`), bit-identical
+to `fit`'s and with the same errors, without building the curve points, the anchors or `hit`.
+`fit` stays the reference implementation, written in R's order, and gives the full result.
+
+| `fit`, as R | `score` | Why the bits are the same |
+| --- | --- | --- |
+| Each cohort scans every time for `rel.age > 0 & rel.age <= agemax` | `FitCurvesData::new` sorts the times once; a cohort's times are a run of them, found by binary search with the same two comparisons | `rel.age = t - tAs[ct]` never decreases with `t`; the number of times found still picks R's or C's `exp` and `sin` (lfqFitCurves, reproduced behaviour 8) |
+| `VBGF` per cohort: the sine of every time, for every cohort | The sines of the sampling times once per parameter set, R's and C's (`rnum::sin_r_and_c`); the cohort's constants once (`growth::vbgf::Vbgf`) | The same expressions in R's order; the sine depends on `t` and `ts` only |
+| The sines with `C = 0` | Skipped when `(C*K*D)/(2*pi)` is 0 and the sine's argument is finite | The seasonal terms are then ±0, which changes at most the sign of a zero exponent, and `exp(±0) = 1` |
+| `findInterval` | `find_bin`: a guess from the mean bin width, then steps to the bin | The same bin for sorted limits (unit test `find_bin_is_find_interval`); unsorted limits fall back to `fit` |
+| `hit`, a matrix of `tabulate` counts; flagging out rewrites it; `sum(Fs * hit, na.rm = TRUE)` over every cell | Counts in a buffer kept per thread, with a bitset of the cells hit; the sum over the cells hit, in column-major order; a flagged peak adds its highest score once, where its first cell hit is | `rnum::sum` (compensated, R's long double) gives the same result without the zero terms. A peak is a run of cells in one column, and after flagging its only nonzero term is at its highest cell, so the term keeps its place among the others |
+
+`score` falls back to `fit` for a NaN `Linf` and for limits out of order. `score_is_fit_bit_for_bit`
+(unit test) compares the two on 1200 random parameter sets of three data sets, with and without
+flagging out and `agemax`, and on edge cases (NaN, infinite and tiny parameters, `K = 0`,
+one length class); the parity test checks `score` against `fit` on every parameter set of every
+`lfqFitCurves` case.
+
+### The `parallel` feature
+
+`parrotfish-core`'s `parallel` feature, off by default, runs on rayon's thread pool (`par.rs`):
+
+- `ELEFAN_GA`: `ga::ga_parallel` evaluates the missing fitness values of each generation at
+  once. The fitness draws nothing and the draws happen between evaluations, so the run is the
+  same; the first error in the population's order stops it, as in R. The monitor is called
+  between generations, on the calling thread.
+- `ELEFAN`: the cells (each an `optimise` or a cross fit) in batches of four per thread; after
+  each batch, the observer sees its fits in R's order. The first error stops the fit, after the
+  observer has seen the cells before it.
+
+`parrotfish-py` enables the feature. `wasm32` never runs threads: rayon is not a dependency
+there, and the code takes the sequential path; the Web Worker is the way to fit off the main
+thread. Cargo unifies features across a workspace, so `cargo test --workspace` builds
+`parrotfish-core` with `parallel` (through `parrotfish-py`) and runs the parity cases on the
+parallel path, and `cargo test -p parrotfish-core` builds it without; both give the same parity
+summary. Unit tests compare the two paths bit for bit: `ga_parallel_is_ga_bit_for_bit` and
+`ga_parallel_fails_at_ga_s_first_error` (`ga`), `parallel_evaluation_is_sequential_bit_for_bit`
+(`elefan::ga`) and `parallel_cells_are_sequential_bit_for_bit` (`elefan::rsa`).
+
+### Benchmarks
+
+`cargo bench -p parrotfish-core` (add `--features parallel` for the thread pool) runs
+`benches/elefan.rs` (divan) on alba, synLFQ4 and synLFQ5, with the reference cases' data and
+settings:
+
+| Benchmark | What it times | alba | synLFQ4 | synLFQ5 |
+| --- | --- | --- | --- | --- |
+| `restructure` | `lfq_restructure` | `MA = 7` | `MA = 11` | `MA = 11` |
+| `fit_curves_data` | `FitCurvesData::new` | as above | as above | as above |
+| `fit_50`, `score_50` | `fit`, `score` on the 50 parameter sets of `fitcurves_*_bulk` | | | |
+| `elefan_ga_run` | `elefan_ga` | `elefan_ga_defaults_alba` | `elefan_ga_example` | `elefan_ga_defaults_synLFQ5` |
+| `elefan_rsa` | `elefan` | `elefan_example_optimise` (200 cells) | `elefan_seasonal` (9 cells) | `elefan_default_k` (100 cells) |
+
+`reference/bench_r.sh` times the same calls in TropFishR (`reference/bench/bench.R`, in the
+reference image; `PLATFORM=linux/arm64` to run natively on Apple Silicon). The benchmarks run
+locally only, never in CI.
+
+Measured 2026-12-09 on an Apple M2 Max (8 performance and 4 efficiency cores, 32 GB), macOS
+26.6.2, Rust 1.97.1 (release profile); R 4.6.1 and TropFishR 1.7.7 in the reference image,
+natively (linux/arm64, Docker 29.0.1). The fastest of 10 to 100 runs (R: of 3 or 20); other
+work was running on the machine, so the parallel times in particular vary from run to run.
+
+| Benchmark | Data | R | R, amd64 emulated | Rust before #14 | Rust | Rust, `parallel` | R / Rust (`parallel`) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `restructure` | alba | 0.62 ms | 1.24 ms | 2.75 µs | 2.75 µs | | 226 |
+| | synLFQ4 | 6.84 ms | 12.9 ms | 46.3 µs | 46.7 µs | | 147 |
+| | synLFQ5 | 6.79 ms | 12.3 ms | 45.9 µs | 47.7 µs | | 142 |
+| `fit_50` | alba | 17 ms | 36 ms | 115 µs | 118 µs | | 144 |
+| | synLFQ4 | 31 ms | 64 ms | 475 µs | 431 µs | | 72 |
+| | synLFQ5 | 31 ms | 61 ms | 466 µs | 422 µs | | 73 |
+| `score_50` | alba | (as `fit_50`) | | | 38.2 µs | | 445 |
+| | synLFQ4 | | | | 121 µs | | 256 |
+| | synLFQ5 | | | | 121 µs | | 257 |
+| `elefan_ga_run` | alba | 1.76 s | 3.76 s | 12.9 ms | 5.30 ms | 5.88 ms | 333 (300) |
+| | synLFQ4 | 1.58 s | 2.82 s | 19.2 ms | 5.67 ms | 3.31 ms | 278 (476) |
+| | synLFQ5 | 13.1 s | 23.5 s | 229 ms | 80.8 ms | 19.5 ms | 163 (674) |
+| `elefan_rsa` | alba | 1.21 s | 2.65 s | 9.49 ms | 3.25 ms | 0.86 ms | 372 (1409) |
+| | synLFQ4 | 141 ms | 240 ms | 1.78 ms | 0.56 ms | 0.25 ms | 251 (557) |
+| | synLFQ5 | 1.25 s | 2.12 s | 17.4 ms | 4.89 ms | 1.05 ms | 256 (1194) |
+
+"R" is the native arm64 image; "R, amd64 emulated" the default reference image (x86_64, run by
+Docker's emulation), for scale only. R's `system.time()` counts whole milliseconds, so
+`restructure` is timed over 100 calls.
+
+`fit_50`'s Rust after #14 is `fit`; `score_50` is the optimisers' path. `lfq_restructure` and
+`FitCurvesData::new` run once per fit and were left as they were (`FitCurvesData::new` is a
+little faster without its hash map). The parallel times depend on the work per generation or
+batch: alba's generations (100 fits of under a microsecond) are too small to share among
+threads, and its `ELEFAN_GA` is slower with `parallel`; synLFQ5's are four times faster.
+
 ## Parity testing
 
 ### Reference outputs
@@ -2225,6 +2344,14 @@ and 24 ulp for one `pt` of 6.8e-10 (`pt_summary_lm`). On wasm32 the functions co
 libm (not measured: not bound to JavaScript yet). catchCurve's confidence intervals follow:
 all bit-identical on x86_64 Linux.
 
+**Optimised builds and `10^x`.** LLVM rewrites `powf(10.0, y)` as `exp10(y)` when it optimises
+and the target's C library has `exp10` (glibc, Apple's libm). `exp10` is a different function
+and can round differently from `pow`: before #14, a release build (`cargo test --release`, the
+Python wheel) on aarch64 macOS matched R in 5319 of the 5324 `lfqFitCurves` values, two fewer
+than a debug build, through `fESP = 10^(ESP/ASP)/10`. `rnum::pow` now passes the base through
+`std::hint::black_box`, so the C library's `pow` is called whatever the base, and release and
+debug builds give the same parity summary.
+
 ### Linear algebra
 
 R's `lm()` does its QR decomposition with BLAS calls (`dnrm2`, `ddot`, `daxpy`, `dscal`) and
@@ -2372,7 +2499,7 @@ nonsense from:
 | `GA::ga()`'s `popSize = 0` (with `elitism = 0`), or no variables | Runs into undefined indexing | `InvalidGaSetting`: `EmptyPopulation`, `NoVariables` |
 | A generation whose fitness is all missing, as `ELEFAN_GA` on data without positive peaks (`ASP = 0`, so every `fESP` is NaN) | Goes on for one generation, then stops when `object@run` becomes NA (or, with `run = 1`, returns no solution) | `NoFitness` at the first such generation |
 | `GA::ga()`'s `pmutation` as a function (`ga_pmutation`) | Called each generation | Not representable: `f64` |
-| `ELEFAN_GA`'s `parallel = TRUE` | doParallel, and doRNG's streams if installed, so R's own results differ from `parallel = FALSE` | Not representable; #14 parallelises the fitness without changing the draws |
+| `ELEFAN_GA`'s `parallel = TRUE` | doParallel, and doRNG's streams if installed, so R's own results differ from `parallel = FALSE` | Not representable; the `parallel` feature (#14) evaluates the fitness in parallel without changing the draws (see "Performance") |
 | `rcounts` and `peaks_mat` of another shape than the catch matrix | Cannot happen: `lfqRestructure` adds them to the same `lfq` list | `FitCurvesData::new` takes them separately, and returns `ShapeMismatch` |
 | `lfqCreate`'s columns of different lengths | Not possible in a data frame | `MeasurementsMismatch` |
 | `bin_size` 0, negative, missing or infinite | `seq()` stops for 0, NA and most negative sizes; a negative size with `Lmin` above the largest length gives decreasing breaks | `InvalidBinSize` (both stop in `lfqcreate_bin_zero`, `lfqcreate_bin_negative`) |
@@ -2578,6 +2705,11 @@ is followed), and the decisions taken for the ports still to come.
   warnings`, `cargo test --workspace`, and for doc comments `RUSTDOCFLAGS="-D warnings" cargo doc
   --no-deps -p parrotfish-core -p parrotfish-wasm`; after a change to `parrotfish-wasm`, its
   Node tests and type check (below). CI runs the same checks (see below).
+- `parrotfish-core`'s `parallel` feature (off by default; `parrotfish-py` enables it) runs
+  `ELEFAN_GA` and `ELEFAN` on rayon's thread pool with the same results. `cargo test
+  --workspace` builds it with the feature; `cargo test -p parrotfish-core` without. `cargo bench
+  -p parrotfish-core` runs the benchmarks, and `reference/bench_r.sh` times R on the same calls
+  (see "Performance").
 - Python, from `crates/parrotfish-py`, through uv only (nothing installed globally):
   `uv run maturin develop` builds the module (debug profile) into `.venv`; then `uv run pytest`
   (`-m slow` for the slow parity case, `-m ""` for all),
@@ -2612,6 +2744,7 @@ as steps of this job, not as new jobs.
 | Format | `cargo fmt --all --check` |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked`, unit and R parity; the parity summary goes to the run's summary page |
+| Tests, sequential | `cargo test -p parrotfish-core --locked`: the same without the `parallel` feature, which `cargo test --workspace` turns on through `parrotfish-py` (see "Performance") |
 | Docs | `cargo doc --no-deps -p parrotfish-core -p parrotfish-wasm --locked` with `RUSTDOCFLAGS=-D warnings`: broken intra-doc links (to private items too) and stray HTML in doc comments fail |
 | WebAssembly | `cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked` |
 | uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |

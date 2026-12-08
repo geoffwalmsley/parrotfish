@@ -19,9 +19,10 @@
 //! | `garun` | `garun` |
 //!
 //! Not ported: the binary and permutation types, the other operators, `suggestions`,
-//! `optim`, `keepBest`, `updatePop`, `postFitness`, a `pmutation` function, and `parallel`.
-//! Fitness evaluation is in one place (`evaluate`), between the draws, so it can run in
-//! parallel (#14) without changing them.
+//! `optim`, `keepBest`, `updatePop`, `postFitness`, a `pmutation` function, and R's
+//! `parallel`. Fitness evaluation is in one place (`evaluate`), between the draws, so
+//! [`ga_parallel`] evaluates each generation on rayon's thread pool (with the crate's
+//! `parallel` feature, on native targets) with the same draws and results as [`ga`].
 //!
 //! The fitness is maximised. A missing value (R's `NA`) is NaN: an individual whose fitness is
 //! NaN is evaluated (again) at the next generation, as in R.
@@ -422,6 +423,21 @@ where
     Ok(())
 }
 
+/// [`evaluate`] on rayon's thread pool ([`crate::par::map`]): every missing fitness is
+/// evaluated, then stored in order, and the first error in the population's order is returned,
+/// the one [`evaluate`] would stop at. The fitness values are the same doubles.
+fn evaluate_parallel<F>(fitness: &F, pop: &[Vec<f64>], fit: &mut [f64]) -> Result<()>
+where
+    F: Fn(&[f64]) -> Result<f64> + Sync,
+{
+    let missing: Vec<usize> = (0..fit.len()).filter(|&i| fit[i].is_nan()).collect();
+    let values = crate::par::map(&missing, |&i| fitness(&pop[i]));
+    for (i, value) in missing.into_iter().zip(values) {
+        fit[i] = value?;
+    }
+    Ok(())
+}
+
 fn to_array(rows: &[Vec<f64>], ncol: usize) -> Array2<f64> {
     Array2::from_shape_fn((rows.len(), ncol), |(i, j)| rows[i][j])
 }
@@ -461,6 +477,61 @@ where
     F: Fn(&[f64]) -> Result<f64>,
     M: GaMonitor + ?Sized,
 {
+    ga_with(
+        |pop, fit| evaluate(&fitness, pop, fit),
+        lower,
+        upper,
+        options,
+        rng,
+        monitor,
+    )
+}
+
+/// [`ga`], with each generation's fitness evaluated on rayon's thread pool: with the crate's
+/// `parallel` feature on a native target. Otherwise (on wasm32, or without the feature) it is
+/// [`ga`].
+///
+/// The draws happen between the evaluations and the fitness function draws nothing, so the
+/// result is [`ga`]'s bit for bit; the first error, in the population's order, is the one
+/// [`ga`] returns. The monitor is called on the calling thread.
+///
+/// # Errors
+/// As [`ga`].
+pub fn ga_parallel<F, M>(
+    fitness: F,
+    lower: &[f64],
+    upper: &[f64],
+    options: &GaOptions,
+    rng: &mut RRng,
+    monitor: &mut M,
+) -> Result<Ga>
+where
+    F: Fn(&[f64]) -> Result<f64> + Sync,
+    M: GaMonitor + ?Sized,
+{
+    ga_with(
+        |pop, fit| evaluate_parallel(&fitness, pop, fit),
+        lower,
+        upper,
+        options,
+        rng,
+        monitor,
+    )
+}
+
+/// [`ga`]'s loop, with `evaluate(pop, fit)` filling in the missing fitness of a generation.
+fn ga_with<E, M>(
+    mut evaluate: E,
+    lower: &[f64],
+    upper: &[f64],
+    options: &GaOptions,
+    rng: &mut RRng,
+    monitor: &mut M,
+) -> Result<Ga>
+where
+    E: FnMut(&[Vec<f64>], &mut [f64]) -> Result<()>,
+    M: GaMonitor + ?Sized,
+{
     options.check(lower, upper)?;
     let (pop_size, nvars) = (options.pop_size, lower.len());
     let elitism = options.elitism();
@@ -477,7 +548,7 @@ where
 
     loop {
         iter += 1;
-        evaluate(&fitness, &pop, &mut fit)?;
+        evaluate(&pop, &mut fit)?;
 
         // fitnessSummary[iter,] <- gaSummary(object@fitness): over na.exclude(fitness)
         let present: Vec<f64> = fit.iter().copied().filter(|f| !f.is_nan()).collect();
@@ -930,5 +1001,91 @@ mod tests {
                 .all(|(p, c)| p[0] == c[0] && p[1] == 0.5)
         );
         assert_eq!(fixed.state(), one.state());
+    }
+
+    /// The generations a monitor sees, as text (Debug prints every double exactly).
+    fn watch(generations: &mut Vec<String>) -> impl FnMut(&GaGeneration<'_>) -> ControlFlow<()> {
+        move |g| {
+            generations.push(format!(
+                "{:?} {:?} {:?}",
+                g.summary, g.population, g.fitness
+            ));
+            ControlFlow::Continue(())
+        }
+    }
+
+    #[test]
+    fn ga_parallel_is_ga_bit_for_bit() {
+        // with the parallel feature, ga_parallel evaluates on rayon's pool; without, as ga
+        let options = GaOptions {
+            pop_size: 60,
+            maxiter: 40,
+            run: 40,
+            ..GaOptions::default()
+        };
+        let (lower, upper) = ([0.0, -1.0, 0.25], [1.0, 2.0, 0.25]);
+        let (mut seen_a, mut seen_b) = (Vec::new(), Vec::new());
+        let mut rng_a = RRng::set_seed(1414).unwrap();
+        let a = ga(
+            sphere,
+            &lower,
+            &upper,
+            &options,
+            &mut rng_a,
+            &mut watch(&mut seen_a),
+        )
+        .unwrap();
+        let mut rng_b = RRng::set_seed(1414).unwrap();
+        let b = ga_parallel(
+            sphere,
+            &lower,
+            &upper,
+            &options,
+            &mut rng_b,
+            &mut watch(&mut seen_b),
+        )
+        .unwrap();
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert_eq!(seen_a, seen_b);
+        assert_eq!(rng_a.state(), rng_b.state());
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn ga_parallel_fails_at_ga_s_first_error() {
+        // individuals with x > 0.8 fail, each with its own error: both stop at the first in
+        // the population's order, in the same generation
+        let fitness = |x: &[f64]| {
+            if x[0] > 0.8 {
+                Err(Error::InvalidMovingAverage((x[0] * 1e6) as usize))
+            } else {
+                sphere(x)
+            }
+        };
+        let options = GaOptions {
+            pop_size: 30,
+            ..GaOptions::default()
+        };
+        let mut rng_a = RRng::set_seed(3).unwrap();
+        let a = ga(
+            fitness,
+            &[0.0],
+            &[1.0],
+            &options,
+            &mut rng_a,
+            &mut NoMonitor,
+        );
+        let mut rng_b = RRng::set_seed(3).unwrap();
+        let b = ga_parallel(
+            fitness,
+            &[0.0],
+            &[1.0],
+            &options,
+            &mut rng_b,
+            &mut NoMonitor,
+        );
+        assert!(matches!(a, Err(Error::InvalidMovingAverage(_))), "{a:?}");
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert_eq!(rng_a.state(), rng_b.state());
     }
 }

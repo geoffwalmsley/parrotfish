@@ -16,7 +16,9 @@ test = false
 doctest = false
 
 [dependencies]
-parrotfish-core.workspace = true
+# parallel: ELEFAN_GA's generations and ELEFAN's cells on rayon's thread pool (native only;
+# the results are the sequential ones, bit for bit).
+parrotfish-core = { workspace = true, features = ["parallel"] }
 chrono.workspace = true
 ndarray.workspace = true
 numpy.workspace = true

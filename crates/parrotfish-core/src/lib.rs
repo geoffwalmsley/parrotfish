@@ -32,6 +32,7 @@ pub mod growth;
 pub mod lfq;
 pub mod long;
 pub mod mortality;
+mod par;
 pub mod rformat;
 pub mod rnum;
 pub mod roptim;
