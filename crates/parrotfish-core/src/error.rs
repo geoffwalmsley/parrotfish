@@ -309,9 +309,9 @@ pub enum Error {
     #[error("no cell of the ELEFAN grid has a score (the data has no positive peak, ASP = 0)")]
     NoElefanScore,
 
-    /// `lfqModify`'s `bin_size` is narrower than the first length class. R: `lfqModify` stops
-    /// with "The specified bin_size is smaller than the bin size in your data. This is not
-    /// possible!".
+    /// `lfqModify`'s `bin_size` (or `catchCurve`'s `binSize`) is narrower than the first length
+    /// class. R: "The specified bin_size is smaller than the bin size in your data. This is not
+    /// possible!" (`catchCurve`: "The specified binSize ...").
     #[error("bin_size {bin_size} is smaller than the width of the length classes ({width})")]
     BinSizeBelowClassWidth {
         /// `bin_size`.
@@ -320,17 +320,27 @@ pub enum Error {
         width: f64,
     },
 
-    /// `lfqModify` cannot re-bin a single length class, as it takes the width of the classes
-    /// from the first two. R: `midLengths[2]` is NA, and `lfqModify` stops with "missing value
-    /// where TRUE/FALSE needed".
+    /// `lfqModify` (or `catchCurve`'s `binSize`) cannot re-bin a single length class, as it
+    /// takes the width of the classes from the first two. R: `midLengths[2]` is NA, and R
+    /// stops with "missing value where TRUE/FALSE needed".
     #[error("re-binning needs at least two length classes, to know their width")]
     SingleLengthClass,
 
-    /// A mid-length is negative, so `lfqModify`'s new length classes, which start at 0, cannot
-    /// hold it. R: `seq()` stops with "wrong sign in 'by' argument", or `aggregate()` with
-    /// "arguments must have same length".
+    /// A mid-length is negative, so the new length classes of `lfqModify` or `catchCurve`'s
+    /// `binSize`, which start at 0, cannot hold it. R: `seq()` stops with "wrong sign in 'by'
+    /// argument"; or `lfqModify`'s `aggregate()` with "arguments must have same length", and
+    /// `catchCurve`'s `rebinCatch` with "number of items to replace is not a multiple of
+    /// replacement length" (unless every mid-length is negative: see TECHNICAL.md,
+    /// "catchCurve").
     #[error("cannot re-bin the negative mid-length {0}; the new length classes start at 0")]
     NegativeMidLength(f64),
+
+    /// A mid-length is missing (NaN) or infinite, so the length classes cannot be re-binned.
+    /// R (`catchCurve`'s `rebinCatch`): `if(binSize < midLengths[2] - midLengths[1])` stops with
+    /// "missing value where TRUE/FALSE needed" when one of the first two is missing, and
+    /// `seq(0, max(midLengths) + binSize, ...)` with "'to' must be a finite number" otherwise.
+    #[error("cannot re-bin the mid-length {0}; mid-lengths must be finite")]
+    NonFiniteMidLength(f64),
 
     /// Two samples have the same date, which `lfqModify` cannot re-bin. R: `aggregate()` stops
     /// with "arguments must have same length".

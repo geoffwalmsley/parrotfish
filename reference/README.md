@@ -289,6 +289,7 @@ at length: no lengths, a missing first length, a missing `Linf`, an unsorted loo
 | `catch_columns`, `reg_int` | R expressions of the arguments, such as `1:2` and `list(c(16, 21), c(9, 15))`; empty for R's defaults (`NA`, `NULL`) |
 | `cumulative`, `calc_ogive`, `auto` | `TRUE` or `FALSE` |
 | `reg_num` | `reg_num`; empty for R's default, 1 |
+| `binSize` | An R expression of `binSize`, such as `4` or `NA_real_`; empty for R's default, `NA` (and then left out of `options.csv`). With it, R also writes `rebinned.csv`: the result's re-binned `midLengths` and `catch` |
 
 `plot` is always `FALSE`; `auto = TRUE` stands in for `identify()` in the examples that call it.
 Cases cover the examples of `catchCurve.R` (`synLFQ3` with the selection ogive, `goatfish`,
@@ -298,7 +299,12 @@ cumulative), TropFishR's tests (the length-converted and cumulative catch curves
 missing catches, two regression lines with the selection ogive (including `grep()`'s match of 3
 in 13), the ogive from the first point, `M` in the data, `auto` with ties, downwards and with no
 residual degrees of freedom, mid-lengths R rounds to 15 digits or writes as `1e+05` (which it reads back as NA), and every way `catchCurve` stops
-for length data, in `lm()` and `seq()` included.
+for length data, in `lm()` and `seq()` included. The `catchcurve_binsize_*` cases cover
+`binSize`: TropFishR's test (synLFQ7 at 4 cm), a vector and a matrix at 2 and 4 cm (cumulative,
+one column, summed columns with the ogive), fractional catches (`rowsum()`'s double sums),
+`seq()`'s fuzz at 0.3, a missing catch, mid-lengths out of order, `binSize = NA`, and each way
+the re-binning stops.
+
 ### gensa
 
 | Column | Meaning |

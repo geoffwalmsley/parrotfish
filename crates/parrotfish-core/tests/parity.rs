@@ -328,8 +328,14 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             r_message.contains("argument of length 0")
                 || r_message.contains(" is not an element of midLengths")
         }
+        // lfqModify's bin_size, catchCurve's binSize
         Error::BinSizeBelowClassWidth { .. } => {
             r_message.contains("The specified bin_size is smaller than the bin size")
+                || r_message.contains("The specified binSize is smaller than the bin size")
+        }
+        Error::NonFiniteMidLength(_) => {
+            r_message.contains("missing value where TRUE/FALSE needed")
+                || r_message.contains("'to' must be a finite number")
         }
         Error::SingleLengthClass | Error::AggregatedCountsMissing => {
             r_message.contains("missing value where TRUE/FALSE needed")
@@ -337,6 +343,8 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::NegativeMidLength(_) => {
             r_message.contains("arguments must have same length")
                 || r_message.contains("wrong sign in 'by' argument")
+                || r_message
+                    .contains("number of items to replace is not a multiple of replacement length")
         }
         Error::DuplicateSampleDate(_) => r_message.contains("arguments must have same length"),
         Error::CatchIsVector { .. } => {
@@ -405,8 +413,10 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::CatchMatrixWithoutColumns => r_message.contains(
             "The catch curve with constant time interval is not applicable to length-frequency data",
         ),
+        // catchCurve, or rowsum() when re-binning
         Error::CatchLengthMismatch { .. } => {
             r_message.contains("Age/length classes and catch vector do not have the same length!")
+                || r_message.contains("incorrect length for 'group'")
         }
         Error::MissingGrowthParameters => {
             r_message.contains("You need to assign values to Linf and K")
@@ -1295,6 +1305,7 @@ fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
             }
             "reg_num" => reg_num = r_index(&value)? + 1,
             "auto" => auto = value == "TRUE",
+            "binSize" => options.bin_size = Some(parse_r_number(&value)?),
             other => return Err(format!("options.csv: unknown argument {other}")),
         }
     }
@@ -1340,6 +1351,46 @@ fn compare_catchcurve(rust: &CatchCurve, dir: &Path) -> Result<CloseCount, Vec<S
             Vec::new()
         })
     };
+
+    // rebinned.csv, with binSize: the re-binned mid-lengths and catch
+    let rebinned = dir.join("rebinned.csv");
+    match (&rust.rebinned, rebinned.is_file()) {
+        (Some(rb), true) => {
+            let r_rows = rows("rebinned.csv", &mut problems);
+            if r_rows.len() == rb.mid_lengths.len()
+                && r_rows.iter().all(|r| r.len() == rb.catch.ncols() + 1)
+            {
+                for (i, r) in r_rows.iter().enumerate() {
+                    let ml = num(&r[0], &mut problems);
+                    count.check(
+                        &format!("midLengths[{i}]"),
+                        rb.mid_lengths[i],
+                        ml,
+                        &mut problems,
+                    );
+                    for (j, v) in r[1..].iter().enumerate() {
+                        let v = num(v, &mut problems);
+                        count.check(
+                            &format!("catch[{i}, {j}]"),
+                            rb.catch[[i, j]],
+                            v,
+                            &mut problems,
+                        );
+                    }
+                }
+            } else {
+                problems.push(format!(
+                    "{} re-binned classes of {} columns, R {} rows",
+                    rb.mid_lengths.len(),
+                    rb.catch.ncols(),
+                    r_rows.len()
+                ));
+            }
+        }
+        (None, false) => {}
+        (Some(_), false) => problems.push("Rust re-bins, R does not".into()),
+        (None, true) => problems.push("R re-bins, Rust does not".into()),
+    }
 
     let points = rows("points.csv", &mut problems);
     if points.len() == rust.x.len() {

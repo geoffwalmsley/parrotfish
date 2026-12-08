@@ -89,7 +89,8 @@
 #   catch.csv      the catch: a column catch for a vector, catch1, catch2, ... for a matrix
 #   param.csv      the growth parameters catchCurve takes from the data (Linf, K, t0, C, ts;
 #                  NA when missing) and M, if the data has one
-#   options.csv    the other arguments (name,value; catch_columns and reg_int as R gives them)
+#   options.csv    the other arguments (name,value; catch_columns and reg_int as R gives them;
+#                  binSize only when the case gives one)
 #   points.csv     the points of the catch curve (x, y: t_midL and lnC_dt, or ln_Linf_L and lnC)
 #   lines.csv      per regression line: its first and last point, the intercept, slope and
 #                  slope's standard error (summary.lm's coefficients[1], [2] and [4]), r.squared,
@@ -98,6 +99,8 @@
 #                  and the name R's result gives the value: lines 672-674 rename some)
 #   sobs.csv       with calc_ogive: Sobs and ln_1_S_1
 #   sest.csv       with calc_ogive: Sest
+#   rebinned.csv   with binSize: the result's re-binned midLengths and catch (length, then
+#                  catch for a vector or catch1, catch2, ... for a matrix)
 # gensa (GenSA 1.1.15, which ELEFAN_SA calls, on test functions of + - * / and floor):
 #   input.csv      the arguments (name,value; par, lower and upper repeat their name)
 #   trace.csv      every evaluation of fn: the parameters passed (x1, x2, ...) and the value
@@ -898,6 +901,8 @@ run_catchcurve <- function(case) {
   cumulative <- as.logical(case$cumulative)
   calc_ogive <- as.logical(case$calc_ogive)
   auto <- as.logical(case$auto)
+  # binSize: R's default NA when the case leaves it empty (and then not in options.csv)
+  binSize <- if (nzchar(case$binSize)) eval_r(case$binSize) else NA
   ri <- if (is.null(reg_int)) "" else if (is.list(reg_int))
     paste(vapply(reg_int, function(x) paste(num(x), collapse = " "), ""), collapse = ";") else
     paste(num(reg_int), collapse = " ")
@@ -907,14 +912,24 @@ run_catchcurve <- function(case) {
                paste0("calc_ogive,", toupper(calc_ogive)),
                paste0("reg_int,", ri),
                paste0("reg_num,", num(reg_num)),
-               paste0("auto,", toupper(auto))),
+               paste0("auto,", toupper(auto)),
+               if (nzchar(case$binSize)) paste0("binSize,", num(binSize))),
              file.path(dir, "options.csv"))
 
   res <- call_r(dir, case$case, function()
     catchCurve(param, catch_columns = catch_columns, cumulative = cumulative,
                calc_ogive = calc_ogive, reg_int = reg_int, reg_num = reg_num, auto = auto,
-               plot = FALSE))
+               binSize = binSize, plot = FALSE))
   if (is.null(res)) return(invisible())
+
+  if (!is.na(binSize)) {
+    rb <- if (is.matrix(res$catch)) res$catch else matrix(res$catch, ncol = 1)
+    head <- if (is.matrix(res$catch)) paste0("catch", seq_len(ncol(rb))) else "catch"
+    writeLines(c(paste(c("length", head), collapse = ","),
+                 vapply(seq_len(nrow(rb)), function(i)
+                   paste(num(c(res$midLengths[i], rb[i, ])), collapse = ","), "")),
+               file.path(dir, "rebinned.csv"))
+  }
 
   xname <- if (cumulative) "ln_Linf_L" else "t_midL"
   yname <- if (cumulative) "lnC" else "lnC_dt"
