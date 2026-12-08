@@ -44,6 +44,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `date2yeardec` | [`cases/date2yeardec.csv`](cases/date2yeardec.csv) | `date2yeardec` | `parrotfish_core::date_to_year_decimal` |
 | `mempirical` | [`cases/mempirical.csv`](cases/mempirical.csv) | `M_empirical` | `parrotfish_core::mortality::m_empirical` |
 | `rrandom` | [`cases/rrandom.csv`](cases/rrandom.csv) | R's `set.seed`, `runif`, `rnorm`, `sample`; GA 3.2.5's operators and `ga()` | `parrotfish_core::rrandom::RRng`; the test-only replay of `ga()` |
+| `fitcurves` | [`cases/fitcurves.csv`](cases/fitcurves.csv) | `lfqFitCurves` (after `lfqRestructure`) | `parrotfish_core::elefan::FitCurvesData::fit` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -53,7 +54,7 @@ no comparison.
 
 | Column | Meaning |
 | --- | --- |
-| `source` | `data:<name>`: a TropFishR data set; `csv:<file>`: a file in `input/`, in the wide CSV layout |
+| `source` | `data:<name>`: a TropFishR data set; `csv:<file>`: a file in `input/`, in the wide CSV layout; `expr:<R>`: an R expression giving an `lfq` list (TropFishR attached), such as `lfqModify(synLFQ5, Lmin = 23.5)` |
 | `MA`, `addl_sqrt` | The arguments (`addl_sqrt` is `TRUE` or `FALSE`) |
 
 Cases cover every `MA` the TropFishR examples, vignettes and tests use (5, 7, 9, 11, 15), the
@@ -122,6 +123,24 @@ alias method), the ways `sample` stops (bar a size above 2^31 - 1), GA's four C+
 fitness, Rcpp's Walker alias method at popSize 250), and four whole `ga()` runs: the `ELEFAN_GA`
 example's settings, its defaults (on plateaus, and smooth), and `ELEFAN_GA_boot`'s defaults.
 
+### fitcurves
+
+Each case restructures the data, then scores one or more parameter sets with `lfqFitCurves`.
+
+| Column | Meaning |
+| --- | --- |
+| `source`, `MA`, `addl_sqrt` | The data and the `lfqRestructure` arguments, as for `restructure` |
+| `par` | An R expression giving `lfqFitCurves`'s `par` list, or a list of such lists, evaluated with the data as `lfq`. `random_par(lfq, n, seed)` draws `n` sets as TropFishR's tests do (`Linf` 0.8 to 1.4 times the largest mid-length, `K` 0.2 to 1.5, `t_anchor`, `C` and `ts` uniform on 0 to 1) |
+| `agemax` | `agemax`; empty for R's default (`NULL`) |
+| `flagging_out` | `flagging.out`: `TRUE` or `FALSE` |
+
+Cases cover the documented example and TropFishR's tests (the true and a wrong curve of
+`synLFQ5`; random parameter sets on `alba`, `synLFQ4`, `synLFQ5`, `synLFQ7`, `synLFQ8` and the
+truncated `synLFQ5`, with and without `flagging.out`; 642 random sets in all), `addl.sqrt`, the
+hand-worked mock data, a given and a fractional `agemax`, anchors on sampling times and outside
+0 to 1, no cohort at all, negative lengths, unordered and repeated dates, uneven length classes,
+a length on a bin limit, no positive peak (`ASP = 0`), and the five ways it stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -178,6 +197,15 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `parents.csv` | `ga_crossover`, `ga_mutation`: the population they start from, a row per individual. The Rust test reads it |
 | `population.csv`, `children.csv`, `mutants.csv` | The GA operators' results, a row per individual |
 | `result.csv`, `summary_max.csv`, `fitness.csv`, `solution.csv`, `population.csv` | A `ga()` run: `iter` and `fitnessValue`, the best fitness of each generation, the final fitness, the solutions and the final population |
+
+`output/fitcurves/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `lfqRestructure`, in the wide layout. The Rust test reads it and restructures it itself |
+| `par.csv` | The parameter sets, one per row (`Linf,K,t_anchor,C,ts`; an empty cell was left out of `par`). The Rust test reads them |
+| `scores.csv` | Per set: `agemax`, `ncohort`, the number of curve points, `ESP`, `fASP`, `fESP`, and the cells hit (`hit`, `lfqFitCurves`'s internal vector after flagging out, read by a trace on exit: `cell:count`, 1-based, column-major) |
+| `Lt.csv` | For a case with one set: the curve points, `lfq$Lt` (`t,Lt,ct,rel_age`) |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

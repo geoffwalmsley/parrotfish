@@ -31,5 +31,5 @@ pub mod rnum;
 pub mod rrandom;
 pub mod wide;
 
-pub use error::{Error, Result};
+pub use error::{CohortSeqError, Error, Result};
 pub use lfq::{LfqData, date_to_year_decimal};
