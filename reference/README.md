@@ -55,7 +55,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `elefan` | [`cases/elefan.csv`](cases/elefan.csv) | `ELEFAN` | `parrotfish_core::elefan::elefan_with` |
 | `lfqmodify` | [`cases/lfqmodify.csv`](cases/lfqmodify.csv) | `lfqModify` | `parrotfish_core::lfq::lfq_modify` |
 | `ageatlength` | [`cases/ageatlength.csv`](cases/ageatlength.csv) | `VBGF` (age at length, `L = `) | `parrotfish_core::growth::age_at_length` |
-| `catchcurve` | [`cases/catchcurve.csv`](cases/catchcurve.csv) | `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` |
+| `catchcurve` | [`cases/catchcurve.csv`](cases/catchcurve.csv) | `catchCurve` (length-frequency and age data) | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` |
 | `gensa` | [`cases/gensa.csv`](cases/gensa.csv) | GenSA 1.1.15's `GenSA()`, on test functions | `parrotfish_core::gensa::gensa` |
 | `elefansa` | [`cases/elefansa.csv`](cases/elefansa.csv) | `ELEFAN_SA` (GenSA 1.1.15's `GenSA()`) | `parrotfish_core::elefan::elefan_sa`, on `parrotfish_core::gensa::gensa` |
 | `lfqresample` | [`cases/lfqresample.csv`](cases/lfqresample.csv) | `lfqResample` (after `set.seed`) | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` |
@@ -288,7 +288,7 @@ at length: no lengths, a missing first length, a missing `Linf`, an unsorted loo
 
 | Column | Meaning |
 | --- | --- |
-| `source` | An R expression giving the data (a list with `midLengths`, `catch` and the growth parameters, or `par`), evaluated with TropFishR attached; `make_length_catch()`, `cc_lfq7()` and `cc_vignette()` in `r/run_reference.R` build the data of TropFishR's tests and vignette |
+| `source` | An R expression giving the data (a list with `midLengths`, `catch` and the growth parameters, or `par`; or with `age` and `catch`, as `whiting` and `synCAA2`), evaluated with TropFishR attached; `make_length_catch()`, `cc_lfq7()` and `cc_vignette()` in `r/run_reference.R` build the data of TropFishR's tests and vignette |
 | `catch_columns`, `reg_int` | R expressions of the arguments, such as `1:2` and `list(c(16, 21), c(9, 15))`; empty for R's defaults (`NA`, `NULL`) |
 | `cumulative`, `calc_ogive`, `auto` | `TRUE` or `FALSE` |
 | `reg_num` | `reg_num`; empty for R's default, 1 |
@@ -306,7 +306,11 @@ for length data, in `lm()` and `seq()` included. The `catchcurve_binsize_*` case
 `binSize`: TropFishR's test (synLFQ7 at 4 cm), a vector and a matrix at 2 and 4 cm (cumulative,
 one column, summed columns with the ogive), fractional catches (`rowsum()`'s double sums),
 `seq()`'s fuzz at 0.3, a missing catch, mid-lengths out of order, `binSize = NA`, and each way
-the re-binning stops.
+the re-binning stops. The `catchcurve_age_*` cases cover age data: the examples (`whiting` with
+`catch_columns = 1` and without, `synCAA2` cumulative), `reg_int`, summed columns, the cumulative
+constant parameter system of a data frame and of a matrix, age labels (`"5+"`, `"+6"`), a cohort
+shorter than the ages, a class without catch, and each way it stops (the selection ogive
+included).
 
 ### gensa
 
@@ -535,10 +539,11 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | File | Content |
 | --- | --- |
 | `midlengths.csv` | The mid-lengths (column `length`). The Rust test reads them |
-| `catch.csv` | The catch: a column `catch` for a vector, `catch1`, `catch2`, ... for a matrix. The Rust test reads it |
-| `param.csv` | The growth parameters `catchCurve` takes from the data (`Linf`, `K`, `t0`, `C`, `ts`; `NA` when missing), and `M` if the data has a single one, as `name,value` rows. The Rust test reads them |
+| `ages.csv` | Instead of `midlengths.csv`, for age data: column `age` for numeric ages (at full precision), or `label` for ages as text, as given (`7+`). The Rust test reads them |
+| `catch.csv` | The catch: a column `catch` for a vector, `catch1`, `catch2`, ... for a matrix, `frame1`, `frame2`, ... for a data frame. The Rust test reads it |
+| `param.csv` | The growth parameters `catchCurve` takes from length data (`Linf`, `K`, `t0`, `C`, `ts`; `NA` when missing; none for age data), and `M` if the data has a single one, as `name,value` rows. The Rust test reads them |
 | `options.csv` | The other arguments, as `name,value` rows (`catch_columns` and a `reg_int` pair space-separated, lines separated by `;`). The Rust test reads them |
-| `points.csv` | The points of the catch curve (`x,y`: `t_midL` and `lnC_dt`, or `ln_Linf_L` and `lnC`) |
+| `points.csv` | The points of the catch curve (`x,y`: `t_midL` and `lnC_dt`, or `ln_Linf_L` and `lnC`; for ages `tplusdt_2` or `classes.num`, and `lnC_dt` or `lnC`) |
 | `lines.csv` | Per regression line: its first and last point, `summary.lm`'s `coefficients[1]`, `[2]` and `[4]`, `r.squared`, the residual degrees of freedom, `Z`, `se`, the confidence interval and `FM` |
 | `ogive.csv` | With `calc_ogive`: `intercept`, `T1`, `T2`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` (`name,value,r_name`; read by position, with the name R's result gives each, since lines 672-674 rename some) |
 | `sobs.csv`, `sest.csv` | With `calc_ogive`: `Sobs` and `ln_1_S_1`; `Sest` |

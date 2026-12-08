@@ -1,6 +1,6 @@
-//! Total mortality Z from the length-converted catch curve: TropFishR's `catchCurve`
-//! (`R/catchCurve.R` at the pinned commit) for length-frequency data, with its selection
-//! ogive (`calc_ogive`).
+//! Total mortality Z from the catch curve: TropFishR's `catchCurve` (`R/catchCurve.R` at the
+//! pinned commit) for length-frequency data ([`catch_curve`]), with its selection ogive
+//! (`calc_ogive`), and for age composition data ([`catch_curve_age`]).
 //!
 //! The catch of each length class is set against the relative age of the class: the age at its
 //! mid-length (`t_midL`), with `ln(C/dt)`, `dt` the time the fish take to grow through the
@@ -14,9 +14,14 @@
 //! With `binSize` ([`CatchCurveOptions::bin_size`]) the length classes are first re-binned as
 //! TropFishR's internal `rebinCatch` does it.
 //!
-//! Not ported: the age-based catch curves (`param$age`), choosing the points on a plot
-//! (`identify()`), `boot` and the plot. The R behaviours reproduced on purpose are
-//! listed in TECHNICAL.md, "catchCurve".
+//! For age composition data (`param$age`), the catch of each age is set against the age:
+//! `ln(C/dt)` against `t + dt/2`, `dt` the step to the next age; for the cumulative catch curve,
+//! `ln` of the catch of that age and every older one against `t`; and, for a catch matrix
+//! without `catch_columns` (the catch curve with constant parameter system), `ln C` of the
+//! cohort on the matrix's diagonal against `t`.
+//!
+//! Not ported: choosing the points on a plot (`identify()`), `boot` and the plot. The R
+//! behaviours reproduced on purpose are listed in TECHNICAL.md, "catchCurve".
 
 use ndarray::{Array2, ArrayView2, Axis};
 
@@ -25,14 +30,32 @@ use crate::growth::{VbgfParams, age_at_length};
 use crate::rstats::{LineFit, lm_line, qt};
 use crate::{rformat, rnum};
 
-/// The catch of the length-frequency data: R's `param$catch`.
+/// The catch: R's `param$catch`.
 #[derive(Debug, Clone, Copy)]
 pub enum Catch<'a> {
-    /// A catch vector: one catch per length class.
+    /// A catch vector: one catch per length or age class.
     Vector(&'a [f64]),
-    /// A catch matrix: a row per length class, a column per sample. `catchCurve` takes the
-    /// columns in [`CatchCurveOptions::catch_columns`], and stops without them.
+    /// A catch matrix: a row per length or age class, a column per sample (or year).
+    /// `catchCurve` takes the columns in [`CatchCurveOptions::catch_columns`]; without them,
+    /// it stops for length data, and takes the catch curve with constant parameter system for
+    /// age data.
     Matrix(ArrayView2<'a, f64>),
+    /// A catch data frame (R's `data.frame`, as `whiting`'s catch): as [`Catch::Matrix`],
+    /// except in the cumulative catch curve with constant parameter system of age data, where
+    /// R's `rev()` reverses a data frame's columns and a matrix's values
+    /// ([`catch_curve_age`]).
+    Frame(ArrayView2<'a, f64>),
+}
+
+/// The age classes of age composition data: R's `param$age`, which `catchCurve` reads as
+/// text (`as.character`), up to a `+` (a plus group, such as `7+`).
+#[derive(Debug, Clone, Copy)]
+pub enum AgeClasses<'a> {
+    /// Numeric ages, which R writes to 15 significant digits first (so `1e5`, written
+    /// `1e+05`, is cut to `1e` and missing).
+    Numeric(&'a [f64]),
+    /// Ages as text, such as `whiting`'s `"0"`, ..., `"7+"`.
+    Labels(&'a [&'a str]),
 }
 
 /// The growth parameters `catchCurve` takes from the data (`R/catchCurve.R`, lines 345-357):
@@ -205,14 +228,18 @@ pub struct SelectionOgive {
     pub l95: f64,
 }
 
-/// The result of [`catch_curve`].
+/// The result of [`catch_curve`] and [`catch_curve_age`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatchCurve {
     /// The points' x: the relative age at each mid-length (`t_midL`), or for the cumulative
-    /// catch curve `ln(Linf - L)` of each lower length (`ln_Linf_L`).
+    /// catch curve `ln(Linf - L)` of each lower length (`ln_Linf_L`). For age data `t + dt/2`
+    /// (`tplusdt_2`), or for the cumulative catch curve and the constant parameter system the
+    /// age `t` (`tplusdt_2` or `classes.num`).
     pub x: Vec<f64>,
     /// The points' y: `ln(C/dt)` (`lnC_dt`, NaN where not finite), or for the cumulative catch
-    /// curve `ln C(L, Linf)` (`lnC`).
+    /// curve `ln C(L, Linf)` (`lnC`). For age data `ln(C/dt)` (`lnC_dt`, infinite values
+    /// kept), or for the cumulative catch curve and the constant parameter system `ln C(t,
+    /// inf)` (`lnC`).
     pub y: Vec<f64>,
     /// The regression lines, in the order given.
     pub lines: Vec<RegressionLine>,
@@ -241,14 +268,10 @@ pub fn catch_curve(
     growth: &CatchCurveGrowth,
     options: &CatchCurveOptions,
 ) -> Result<CatchCurve> {
-    let n_samples = match catch {
-        Catch::Vector(_) => 1,
-        Catch::Matrix(m) => m.ncols(),
-    };
     if mid_lengths.is_empty() {
         return Err(Error::EmptyData {
             n_lengths: 0,
-            n_samples,
+            n_samples: n_samples(catch),
         });
     }
     // Lines 262-269: if(!is.na(binSize)) { rb <- rebinCatch(res$midLengths, res$catch,
@@ -296,39 +319,20 @@ fn catch_curve_classes(
         })
         .collect();
 
-    // catch_columns requires a catch matrix (catch_columns[1] of an empty vector is NA)
-    let columns = options
-        .catch_columns
-        .as_deref()
-        .filter(|columns| !columns.is_empty());
-    if let Some(columns) = columns {
-        let Catch::Matrix(matrix) = catch else {
-            return Err(Error::CatchColumnsWithVector);
-        };
-        if let Some(&column) = columns.iter().find(|&&c| c >= matrix.ncols()) {
-            return Err(Error::InvalidCatchColumn {
-                column,
-                ncol: matrix.ncols(),
-            });
-        }
-    }
+    let columns = checked_catch_columns(catch, options)?;
 
-    // The catch vector: the column, or the sum of the columns (rowSums(na.rm = TRUE), in the
-    // order given), and for the cumulative catch curve rev(cumsum(rev(.))). A matrix without
-    // catch_columns is R's constant parameter system, which stops for length data.
+    // The catch vector: the column, or the sum of the columns, and for the cumulative catch
+    // curve rev(cumsum(rev(.))). A matrix without catch_columns is R's constant parameter
+    // system, which stops for length data.
     let catch: Vec<f64> = match (catch, columns) {
         (Catch::Vector(v), _) => v.to_vec(),
-        (Catch::Matrix(_), None) => return Err(Error::CatchMatrixWithoutColumns),
-        (Catch::Matrix(m), Some([column])) => m.column(*column).to_vec(),
-        (Catch::Matrix(m), Some(columns)) => (0..m.nrows())
-            .map(|i| rnum::sum(columns.iter().map(|&j| m[[i, j]]).filter(|v| !v.is_nan())))
-            .collect(),
+        (Catch::Matrix(_) | Catch::Frame(_), None) => {
+            return Err(Error::CatchMatrixWithoutColumns);
+        }
+        (Catch::Matrix(m) | Catch::Frame(m), Some(columns)) => column_catch(m, columns),
     };
     let catch = if options.cumulative {
-        let reversed: Vec<f64> = catch.iter().rev().copied().collect();
-        let mut cum = rnum::cumsum(&reversed);
-        cum.reverse();
-        cum
+        rev_cumsum(&catch)
     } else {
         catch
     };
@@ -342,7 +346,7 @@ fn catch_curve_classes(
     }
 
     // if(is.null(Linf) || is.null(K) || any(is.na(c(Linf, K)))) stop(...)
-    let CatchCurveGrowth { linf, k, t0, .. } = *growth;
+    let CatchCurveGrowth { linf, k, .. } = *growth;
     if linf.is_nan() || k.is_nan() {
         return Err(Error::MissingGrowthParameters);
     }
@@ -387,6 +391,95 @@ fn catch_curve_classes(
         (t_mid_l, ln_c_dt)
     };
 
+    // Z and its standard error times K for the cumulative catch curve of length data
+    let z_factor = options.cumulative.then_some(k);
+    let (cutters, lines) = regression_lines(&xvar, &yvar, options, z_factor)?;
+
+    if options.calc_ogive && options.cumulative {
+        return Err(Error::OgiveWithCumulative);
+    }
+    let ogive = if options.calc_ogive {
+        Some(selection_ogive(
+            &cutters,
+            &lines,
+            &xvar,
+            &dt,
+            &catch,
+            Some(growth),
+        )?)
+    } else {
+        None
+    };
+    Ok(CatchCurve {
+        x: xvar,
+        y: yvar,
+        lines,
+        ogive,
+        rebinned: None,
+    })
+}
+
+/// The number of samples (columns) of the catch.
+fn n_samples(catch: Catch<'_>) -> usize {
+    match catch {
+        Catch::Vector(_) => 1,
+        Catch::Matrix(m) | Catch::Frame(m) => m.ncols(),
+    }
+}
+
+/// `catch_columns` (lines 277-286), checked: `None` for R's `NA` (or an empty vector, whose
+/// `catch_columns[1]` is NA). They require a catch matrix, and columns in it.
+fn checked_catch_columns<'o>(
+    catch: Catch<'_>,
+    options: &'o CatchCurveOptions,
+) -> Result<Option<&'o [usize]>> {
+    let columns = options
+        .catch_columns
+        .as_deref()
+        .filter(|columns| !columns.is_empty());
+    if let Some(columns) = columns {
+        let (Catch::Matrix(matrix) | Catch::Frame(matrix)) = catch else {
+            return Err(Error::CatchColumnsWithVector);
+        };
+        if let Some(&column) = columns.iter().find(|&&c| c >= matrix.ncols()) {
+            return Err(Error::InvalidCatchColumn {
+                column,
+                ncol: matrix.ncols(),
+            });
+        }
+    }
+    Ok(columns)
+}
+
+/// `res$catch[, catch_columns]`: the column as it is, or the sum of the columns
+/// (`rowSums(na.rm = TRUE)`, in the order given).
+fn column_catch(m: ArrayView2<'_, f64>, columns: &[usize]) -> Vec<f64> {
+    match columns {
+        [column] => m.column(*column).to_vec(),
+        _ => (0..m.nrows())
+            .map(|i| rnum::sum(columns.iter().map(|&j| m[[i, j]]).filter(|v| !v.is_nan())))
+            .collect(),
+    }
+}
+
+/// `rev(cumsum(rev(x)))`: the catch of each class and every larger (or older) one.
+fn rev_cumsum(x: &[f64]) -> Vec<f64> {
+    let reversed: Vec<f64> = x.iter().rev().copied().collect();
+    let mut cum = rnum::cumsum(&reversed);
+    cum.reverse();
+    cum
+}
+
+/// The regression lines (lines 471-581): the points of each line (`cutterList`), and the fit
+/// and mortality of each. `z_factor` is `K` for the cumulative catch curve of length data,
+/// which multiplies Z and its standard error (not the confidence interval).
+fn regression_lines(
+    xvar: &[f64],
+    yvar: &[f64],
+    options: &CatchCurveOptions,
+    z_factor: Option<f64>,
+) -> Result<(Vec<Vec<usize>>, Vec<RegressionLine>)> {
+    let n = xvar.len();
     // The points of each line (cutterList), and the rows each regression takes.
     let cutters: Vec<Vec<usize>> = match &options.points {
         RegressionPoints::Lines(lines) => {
@@ -409,7 +502,7 @@ fn catch_curve_classes(
                 })
                 .collect::<Result<_>>()?
         }
-        RegressionPoints::Auto => vec![auto_points(&xvar, &yvar)],
+        RegressionPoints::Auto => vec![auto_points(xvar, yvar)],
     };
 
     let mut lines = Vec::with_capacity(cutters.len());
@@ -426,8 +519,8 @@ fn catch_curve_classes(
             (b..=a).rev().collect()
         };
         let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
-        let x: Vec<f64> = rows.iter().map(|&i| at(&xvar, i)).collect();
-        let y: Vec<f64> = rows.iter().map(|&i| at(&yvar, i)).collect();
+        let x: Vec<f64> = rows.iter().map(|&i| at(xvar, i)).collect();
+        let y: Vec<f64> = rows.iter().map(|&i| at(yvar, i)).collect();
         let fit = lm_line(&x, &y)?;
         let intercept = fit.summary_coefficient(1);
         let slope = fit.summary_coefficient(2);
@@ -439,7 +532,8 @@ fn catch_curve_classes(
         let df = fit.df_residual as f64;
         let confi = se_slope.abs() * qt(0.975, df, true, false);
         let conf_int = [z + -confi, z + confi];
-        if options.cumulative {
+        // if(cumulative & "midLengths" %in% names(res)) { Z_lm1 <- Z_lm1 * K; SE_Z_lm1 <- ... }
+        if let Some(k) = z_factor {
             z *= k;
             se *= k;
         }
@@ -455,22 +549,186 @@ fn catch_curve_classes(
             fm: options.m.map(|m| z - m),
         });
     }
+    Ok((cutters, lines))
+}
+
+/// The catch curve of age composition data: TropFishR's `catchCurve(param, catch_columns,
+/// cumulative, calc_ogive, reg_int, reg_num, auto)` (`R/catchCurve.R`) for `param$age`, without
+/// the plot.
+///
+/// Three catch curves, as R chooses them:
+/// - a catch vector, or the columns `catch_columns` of a catch matrix: `ln(C/dt)` against `t +
+///   dt/2` (lines 415-453), `dt` the step to the next age (missing for the last);
+/// - with `cumulative`: `ln` of the catch of each age and every older one against `t`;
+/// - a catch matrix without `catch_columns`, the catch curve with constant parameter system
+///   (lines 288-337): the cohort on the matrix's diagonal (row `i`, column `i`), missing for
+///   the ages beyond it, `ln C` against `t`, and `dt` the first step for every age. With
+///   `cumulative`, R takes the cohort of `rev(cumsum(rev(catch)))`: for a
+///   [`Catch::Frame`], `rev()` reverses the columns, so each column is summed from the
+///   youngest age down; for a [`Catch::Matrix`], `rev()` flattens it, so the cohort is the sum
+///   of the whole matrix, followed by missing values.
+///
+/// Unlike the length-converted catch curve, an infinite `ln(C/dt)` (no catch) stays infinite,
+/// and the regression stops at it; Z is not multiplied by anything for the cumulative catch
+/// curve. [`CatchCurveOptions::m`] gives the fishing mortality as for length data.
+///
+/// Fails as R stops, in R's order: a [`CatchCurveOptions::bin_size`] (R: "binSize requires
+/// length-frequency data"), `catch_columns` for a catch vector or beyond the matrix, a catch
+/// vector of another length than the ages, a cohort longer than the ages, points of a
+/// regression line beyond the catch curve or equal, no point for `auto`, a regression `lm()`
+/// cannot fit, a selection ogive for the cumulative catch curve, and any other selection
+/// ogive once its regression is fitted ([`Error::OgiveWithoutLinf`]: R has no `Linf` for age
+/// data). Rust also rejects empty ages, an empty age label and an empty list of lines.
+pub fn catch_curve_age(
+    ages: AgeClasses<'_>,
+    catch: Catch<'_>,
+    options: &CatchCurveOptions,
+) -> Result<CatchCurve> {
+    // if(!is.na(binSize)) { if(!("midLengths" %in% names(res))) stop(...) }
+    if options.bin_size.is_some_and(|b| !b.is_nan()) {
+        return Err(Error::BinSizeWithAges);
+    }
+    // classes <- as.character(res$age); classes.num <- as.numeric(do.call(rbind,
+    // strsplit(classes, split = "\\+"))[, 1]): the text up to the first +, so "7+" is 7 and
+    // "+7" is NA ("" and "7"). strsplit("", ...) is character(0), which rbind drops, so the
+    // ages no longer line up with the catch: Rust rejects an empty label.
+    let first_number = |class: &str| {
+        let first = class.split('+').next().unwrap_or_default();
+        rformat::as_numeric(first).unwrap_or(f64::NAN)
+    };
+    let classes_num: Vec<f64> = match ages {
+        AgeClasses::Numeric(ages) => ages
+            .iter()
+            .map(|&a| first_number(&rformat::as_character(a)))
+            .collect(),
+        AgeClasses::Labels(labels) => {
+            if let Some(index) = labels.iter().position(|l| l.is_empty()) {
+                return Err(Error::EmptyAgeLabel { index });
+            }
+            labels.iter().map(|l| first_number(l)).collect()
+        }
+    };
+    let n = classes_num.len();
+    if n == 0 {
+        return Err(Error::EmptyData {
+            n_lengths: 0,
+            n_samples: n_samples(catch),
+        });
+    }
+
+    let columns = checked_catch_columns(catch, options)?;
+    // constant_dt: a catch matrix (or data frame) without catch_columns
+    let constant_dt = columns.is_none() && !matches!(catch, Catch::Vector(_));
+
+    let catch: Vec<f64> = match (catch, columns) {
+        (Catch::Matrix(m) | Catch::Frame(m), Some(columns)) => {
+            // catchmat <- res$catch[, catch_columns]; a column, or rowSums(na.rm = TRUE)
+            let catch = column_catch(m, columns);
+            if options.cumulative {
+                rev_cumsum(&catch)
+            } else {
+                catch
+            }
+        }
+        (Catch::Vector(v), _) => {
+            if options.cumulative {
+                rev_cumsum(v)
+            } else {
+                v.to_vec()
+            }
+        }
+        (Catch::Matrix(m) | Catch::Frame(m), None) => {
+            // the constant parameter system: real.cohort <- diag(as.matrix(catch)), of
+            // catch <- res$catch, or with cumulative of catch <- rev(cumsum(rev(res$catch)))
+            let cohort: Vec<f64> = match (options.cumulative, catch) {
+                (false, _) => m.diag().to_vec(),
+                // rev() of a data frame reverses its columns, cumsum() runs down each one
+                // (Math.data.frame), and rev() puts the columns back
+                (true, Catch::Frame(_)) => {
+                    let cums: Vec<Vec<f64>> = m
+                        .columns()
+                        .into_iter()
+                        .map(|c| rnum::cumsum(&c.to_vec()))
+                        .collect();
+                    (0..m.nrows().min(m.ncols())).map(|i| cums[i][i]).collect()
+                }
+                // rev() of a matrix is the vector of its values (column by column) reversed,
+                // so catch is a vector, as.matrix() makes it one column, and diag() takes its
+                // first value: the sum of every value, from the last
+                (true, _) => {
+                    let flat: Vec<f64> = m.t().iter().copied().collect();
+                    rev_cumsum(&flat).into_iter().take(1).collect()
+                }
+            };
+            // catch <- c(real.cohort, rep(NA, length(classes.num) - length(real.cohort))):
+            // rep() stops for a negative count
+            if cohort.len() > n {
+                return Err(Error::CohortLongerThanAges {
+                    cohort: cohort.len(),
+                    ages: n,
+                });
+            }
+            let mut catch = cohort;
+            catch.resize(n, f64::NAN);
+            catch
+        }
+    };
+    // if(length(classes) != length(catch)) stop("Age/length classes and catch vector do not
+    // have the same length!")
+    if catch.len() != n {
+        return Err(Error::CatchLengthMismatch {
+            classes: n,
+            catch: catch.len(),
+        });
+    }
+
+    // dt: the step to the next age, the last NA; for the constant parameter system
+    // rep(classes.num[2] - classes.num[1], length(classes.num))
+    let step = |i: usize| {
+        if i + 1 < n {
+            classes_num[i + 1] - classes_num[i]
+        } else {
+            f64::NAN
+        }
+    };
+    let dt: Vec<f64> = if constant_dt {
+        vec![step(0); n]
+    } else {
+        (0..n).map(step).collect()
+    };
+    // x: tplusdt_2 <- classes.num + (dt / 2), or classes.num for the cumulative catch curve
+    // and the constant parameter system
+    let xvar: Vec<f64> = if options.cumulative || constant_dt {
+        classes_num.clone()
+    } else {
+        classes_num
+            .iter()
+            .zip(&dt)
+            .map(|(t, d)| t + (d / 2.0))
+            .collect()
+    };
+    // y: lnC <- log(catch), or lnC_dt <- log(catch / dt), infinite values kept
+    let yvar: Vec<f64> = if options.cumulative || constant_dt {
+        catch.iter().map(|c| c.ln()).collect()
+    } else {
+        catch.iter().zip(&dt).map(|(c, d)| (c / d).ln()).collect()
+    };
+
+    let (cutters, lines) = regression_lines(&xvar, &yvar, options, None)?;
 
     if options.calc_ogive && options.cumulative {
         return Err(Error::OgiveWithCumulative);
     }
-    let ogive = if options.calc_ogive {
-        Some(selection_ogive(
-            &cutters, &lines, &xvar, &dt, &catch, linf, k, t0,
-        )?)
-    } else {
-        None
-    };
+    if options.calc_ogive {
+        // R's catch.cohort branch takes catch[1:(cutter[1]-1)] as the other branch does: the
+        // cohort, for the constant parameter system. The ogive stops at Linf.
+        selection_ogive(&cutters, &lines, &xvar, &dt, &catch, None)?;
+    }
     Ok(CatchCurve {
         x: xvar,
         y: yvar,
         lines,
-        ogive,
+        ogive: None,
         rebinned: None,
     })
 }
@@ -503,7 +761,7 @@ fn rebin_catch(mid_lengths: &[f64], catch: Catch<'_>, bin_size: f64) -> Result<R
             Array2::from_shape_vec((v.len(), 1), v.to_vec()).expect("n x 1 holds n values"),
             true,
         ),
-        Catch::Matrix(m) => (m.to_owned(), false),
+        Catch::Matrix(m) | Catch::Frame(m) => (m.to_owned(), false),
     };
     // agg <- rowsum(catchM, bin): stops with "incorrect length for 'group'" unless there is a
     // catch per mid-length
@@ -584,17 +842,16 @@ fn auto_points(xvar: &[f64], yvar: &[f64]) -> Vec<usize> {
     cutter
 }
 
-/// The selection ogive (lines 612-681).
-#[allow(clippy::too_many_arguments, clippy::float_cmp)] // R's variables; R compares exactly
+/// The selection ogive (lines 612-681). `growth` is `None` for age data, for which R has no
+/// `Linf`: it fits the ogive's regression, then stops at `!is.null(Linf)`.
+#[allow(clippy::float_cmp)] // R compares exactly
 fn selection_ogive(
     cutters: &[Vec<usize>],
     lines: &[RegressionLine],
     xvar: &[f64],
     dt: &[f64],
     catch: &[f64],
-    linf: f64,
-    k: f64,
-    t0: f64,
+    growth: Option<&CatchCurveGrowth>,
 ) -> Result<SelectionOgive> {
     // mini <- min(unlist(cutterList)); ind: the lines whose points' decimals contain mini's
     // (grep(mini, x), on R's point numbers, counted from 1)
@@ -662,6 +919,11 @@ fn selection_ogive(
         });
     }
     let fit = lm_line(&t_ogive, &ln_1_s_1)?;
+    // if(!is.null(Linf) & !is.null(K)): for age data, Linf is not defined, and R stops ("object
+    // 'Linf' not found"), after T1, T2, Sest and t50 to t95, which cannot fail
+    let Some(&CatchCurveGrowth { linf, k, t0, .. }) = growth else {
+        return Err(Error::OgiveWithoutLinf);
+    };
     let t1 = fit.summary_coefficient(1);
     let t2 = fit.summary_coefficient(2).abs();
     // Sest <- 1/(1+exp(T1 - T2*xvar))
@@ -1098,5 +1360,226 @@ mod tests {
             })
         );
         assert_eq!(CatchCurveOptions::default().points, RegressionPoints::Auto);
+    }
+
+    /// `whiting`'s ages and its catch of 1974 and 1975 (the first two columns).
+    const WHITING_AGES: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7+"];
+    fn whiting_catch() -> Array2<f64> {
+        array![
+            [599.0, 239.0],
+            [678.0, 860.0],
+            [1097.0, 390.0],
+            [275.0, 298.0],
+            [40.0, 54.0],
+            [6.0, 9.0],
+            [1.0, 8.0],
+            [6.0, 0.0]
+        ]
+    }
+
+    #[test]
+    fn age_catch_curve_takes_t_plus_dt_over_2() {
+        // catchCurve(whiting, catch_columns = 1): dt = 1 but the last (NA), the plus group 7+
+        // is 7, x = t + dt/2, y = ln(C/dt)
+        let m = whiting_catch();
+        let opts = CatchCurveOptions {
+            catch_columns: Some(vec![0]),
+            m: Some(0.2),
+            ..lines(&[(2, 6)])
+        };
+        let ages = AgeClasses::Labels(&WHITING_AGES);
+        let res = catch_curve_age(ages, Catch::Frame(m.view()), &opts).unwrap();
+        assert_eq!(res.x[..7], [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5]);
+        assert!(res.x[7].is_nan() && res.y[7].is_nan());
+        assert_eq!(res.y[0], 599.0_f64.ln());
+        let line = &res.lines[0];
+        assert_eq!(line.fm, Some(line.z - 0.2));
+        assert!(res.ogive.is_none());
+        // numeric ages give the same
+        let numeric = AgeClasses::Numeric(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        let same = catch_curve_age(numeric, Catch::Matrix(m.view()), &opts).unwrap();
+        assert_eq!(same.lines, res.lines);
+        // the cumulative catch curve: ln of the catch of each age and every older one against
+        // t, Z as the slope (not times K)
+        let cumulative = CatchCurveOptions {
+            cumulative: true,
+            ..opts.clone()
+        };
+        let res = catch_curve_age(ages, Catch::Frame(m.view()), &cumulative).unwrap();
+        assert_eq!(res.x[..3], [0.0, 1.0, 2.0]);
+        assert_eq!(res.y[7], 6.0_f64.ln());
+        assert_eq!(res.y[6], 7.0_f64.ln());
+        assert_eq!(res.lines[0].z, res.lines[0].slope.abs());
+    }
+
+    #[test]
+    fn constant_parameter_system_takes_the_diagonal() {
+        // a catch matrix without catch_columns: the cohort m[i, i], NA beyond; dt the first
+        // step for every age; x the ages, y ln C
+        let m = whiting_catch();
+        let ages = AgeClasses::Numeric(&[0.0, 2.0, 3.0, 4.0]);
+        let catch = m.select(Axis(0), &[0, 1, 2, 3]);
+        let res = catch_curve_age(ages, Catch::Matrix(catch.view()), &lines(&[(0, 1)])).unwrap();
+        assert_eq!(res.x, [0.0, 2.0, 3.0, 4.0]);
+        assert_eq!(res.y[..2], [599.0_f64.ln(), 860.0_f64.ln()]);
+        assert!(res.y[2].is_nan() && res.y[3].is_nan());
+        // a cohort longer than the ages: rep() stops
+        let ages = AgeClasses::Numeric(&[0.0]);
+        assert_eq!(
+            catch_curve_age(ages, Catch::Matrix(m.view()), &lines(&[(0, 1)])),
+            Err(Error::CohortLongerThanAges { cohort: 2, ages: 1 })
+        );
+    }
+
+    #[test]
+    fn cumulative_constant_parameter_system_tells_frames_from_matrices() {
+        let m = array![[1.0, 10.0, 100.0], [2.0, 20.0, 200.0], [3.0, 30.0, 300.0]];
+        let ages = AgeClasses::Numeric(&[1.0, 2.0, 3.0]);
+        let opts = CatchCurveOptions {
+            cumulative: true,
+            ..lines(&[(0, 2)])
+        };
+        // a data frame: rev() reverses the columns, so each column is summed downwards, and the
+        // diagonal of that is 1, 10 + 20, 100 + 200 + 300
+        let res = catch_curve_age(ages, Catch::Frame(m.view()), &opts).unwrap();
+        assert_eq!(res.y, [1.0_f64.ln(), 30.0_f64.ln(), 600.0_f64.ln()]);
+        // a matrix: rev() flattens it, so the cohort is the sum of everything, then NA
+        let res = catch_curve_age(ages, Catch::Matrix(m.view()), &opts).unwrap();
+        assert_eq!(res.y[0], 666.0_f64.ln());
+        assert!(res.y[1].is_nan() && res.y[2].is_nan());
+        assert!(res.lines[0].z.is_nan());
+    }
+
+    #[test]
+    fn age_labels_are_read_up_to_a_plus() {
+        // " 1" is 1 (as.numeric skips blanks), "5+" is 5, "+6" splits into "" and "6": NA
+        let labels = [" 1", "2", "3", "4", "5+", "+6"];
+        let catch = [100.0, 300.0, 200.0, 100.0, 50.0, 20.0];
+        let res = catch_curve_age(
+            AgeClasses::Labels(&labels),
+            Catch::Vector(&catch),
+            &lines(&[(1, 4)]),
+        )
+        .unwrap();
+        assert_eq!(res.x[..4], [1.5, 2.5, 3.5, 4.5]);
+        // dt of 5+ is NA - 5, of +6 NA
+        assert!(res.x[4].is_nan() && res.x[5].is_nan());
+        // an empty label: R's rbind() would drop it; Rust rejects it
+        assert_eq!(
+            catch_curve_age(
+                AgeClasses::Labels(&["1", "", "3"]),
+                Catch::Vector(&[1.0, 2.0, 3.0]),
+                &lines(&[(0, 2)])
+            ),
+            Err(Error::EmptyAgeLabel { index: 1 })
+        );
+        // as.character(1e5) is "1e+05": NA, as for mid-lengths
+        let res = catch_curve_age(
+            AgeClasses::Numeric(&[99_999.0, 1e5, 100_001.0]),
+            Catch::Vector(&[3.0, 2.0, 1.0]),
+            &CatchCurveOptions {
+                cumulative: true,
+                ..lines(&[(0, 2)])
+            },
+        )
+        .unwrap();
+        assert_eq!(res.x[0], 99_999.0);
+        assert!(res.x[1].is_nan());
+    }
+
+    #[test]
+    fn age_catch_curve_keeps_infinite_points() {
+        // no catch at age 2: ln(0) = -Inf stays (the length path makes it NA), and lm stops
+        let ages = AgeClasses::Numeric(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let catch = [100.0, 0.0, 50.0, 20.0, 10.0, 5.0];
+        let res = catch_curve_age(ages, Catch::Vector(&catch), &lines(&[(0, 4)]));
+        assert_eq!(res, Err(Error::RegressionNotFinite { variable: "y" }));
+        let res = catch_curve_age(ages, Catch::Vector(&catch), &lines(&[(2, 4)])).unwrap();
+        assert_eq!(res.y[1], f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn age_catch_curve_stops_where_r_stops() {
+        let m = whiting_catch();
+        let ages = AgeClasses::Labels(&WHITING_AGES);
+        let column = |o: CatchCurveOptions| CatchCurveOptions {
+            catch_columns: Some(vec![0]),
+            ..o
+        };
+        let cc = |o: &CatchCurveOptions| catch_curve_age(ages, Catch::Frame(m.view()), o);
+        let binned = column(CatchCurveOptions {
+            bin_size: Some(2.0),
+            ..lines(&[(1, 5)])
+        });
+        assert_eq!(cc(&binned), Err(Error::BinSizeWithAges));
+        let nan_bin = column(CatchCurveOptions {
+            bin_size: Some(f64::NAN),
+            ..lines(&[(1, 5)])
+        });
+        assert!(cc(&nan_bin).is_ok());
+        assert_eq!(
+            catch_curve_age(ages, Catch::Vector(&[1.0; 7]), &lines(&[(1, 5)])),
+            Err(Error::CatchLengthMismatch {
+                classes: 8,
+                catch: 7
+            })
+        );
+        assert_eq!(
+            cc(&CatchCurveOptions {
+                catch_columns: Some(vec![2]),
+                ..lines(&[(1, 5)])
+            }),
+            Err(Error::InvalidCatchColumn { column: 2, ncol: 2 })
+        );
+        // the selection ogive: its regression is fitted, then R finds no Linf
+        let ogive = column(CatchCurveOptions {
+            calc_ogive: true,
+            ..lines(&[(2, 5)])
+        });
+        assert_eq!(cc(&ogive), Err(Error::OgiveWithoutLinf));
+        // the constant parameter system (R's catch.cohort branch) alike
+        let cohort = Array2::from_diag(&ndarray::arr1(&[1000.0, 800.0, 400.0, 150.0, 50.0]));
+        let constant = catch_curve_age(
+            AgeClasses::Numeric(&[0.0, 1.0, 2.0, 3.0, 4.0]),
+            Catch::Matrix(cohort.view()),
+            &CatchCurveOptions {
+                calc_ogive: true,
+                ..lines(&[(2, 4)])
+            },
+        );
+        assert_eq!(constant, Err(Error::OgiveWithoutLinf));
+        // ... unless the regression stops first: every Sobs above 1
+        let res = catch_curve_age(
+            AgeClasses::Numeric(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            Catch::Vector(&[5000.0, 4000.0, 300.0, 150.0, 70.0, 30.0, 12.0]),
+            &CatchCurveOptions {
+                calc_ogive: true,
+                ..lines(&[(2, 6)])
+            },
+        );
+        assert_eq!(res, Err(Error::RegressionNoCases));
+        let cumulative = column(CatchCurveOptions {
+            cumulative: true,
+            calc_ogive: true,
+            ..lines(&[(1, 5)])
+        });
+        assert_eq!(cc(&cumulative), Err(Error::OgiveWithCumulative));
+        // a single age: dt is NA, so auto finds no point
+        assert_eq!(
+            catch_curve_age(
+                AgeClasses::Numeric(&[3.0]),
+                Catch::Vector(&[10.0]),
+                &CatchCurveOptions::default()
+            ),
+            Err(Error::AutoRegressionFailed)
+        );
+        assert!(matches!(
+            catch_curve_age(
+                AgeClasses::Numeric(&[]),
+                Catch::Vector(&[]),
+                &lines(&[(0, 1)])
+            ),
+            Err(Error::EmptyData { .. })
+        ));
     }
 }
