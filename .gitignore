@@ -19,6 +19,7 @@ dist/
 
 # WebAssembly bindings (wasm-pack)
 /crates/parrotfish-wasm/pkg/
+/crates/parrotfish-wasm/pkg-node/
 
 # Web front end (Phase 4)
 node_modules/

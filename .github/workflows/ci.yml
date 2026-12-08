@@ -67,7 +67,7 @@ jobs:
 
       # Broken intra-doc links and stray HTML in doc comments fail the build.
       - name: Docs
-        run: cargo doc --no-deps -p parrotfish-core --locked
+        run: cargo doc --no-deps -p parrotfish-core -p parrotfish-wasm --locked
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -102,3 +102,20 @@ jobs:
       - name: Python type stubs match the module (stubtest)
         working-directory: crates/parrotfish-py
         run: uv run --locked python -m mypy.stubtest parrotfish
+
+      # The WebAssembly API through JavaScript (#16): wasm-pack (prebuilt; it fetches the
+      # wasm-bindgen of Cargo.lock), a debug build for Node.js (on the runner), the Node tests
+      # with R's lfqRestructure outputs, and tsc on the TypeScript types.
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347  # v2.90.17
+        with:
+          tool: wasm-pack@0.15.1
+
+      - name: WebAssembly API (Node.js tests, TypeScript types)
+        working-directory: crates/parrotfish-wasm
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npm run build:node
+          npm test
+          npm run typecheck

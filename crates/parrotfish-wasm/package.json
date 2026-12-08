@@ -1,0 +1,15 @@
+{
+  "name": "parrotfish-wasm-dev",
+  "private": true,
+  "description": "Development scripts of parrotfish-wasm: the Node.js tests and the type check of the TypeScript types. The package itself is wasm-pack's pkg/.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build:node": "wasm-pack build --dev --target nodejs --out-dir pkg-node",
+    "test": "node --test tests/node/api.test.mjs tests/node/restructure.test.mjs",
+    "typecheck": "tsc -p tests/node"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

@@ -12,6 +12,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 parrotfish-core.workspace = true
+chrono.workspace = true
+js-sys.workspace = true
+ndarray.workspace = true
 wasm-bindgen.workspace = true
 
 [lints]
