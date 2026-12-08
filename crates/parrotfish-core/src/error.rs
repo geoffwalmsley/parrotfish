@@ -93,6 +93,26 @@ pub enum Error {
         requires: &'static str,
     },
 
+    /// `lfqFitCurves` cannot lay out the anchor times of the cohorts: R's
+    /// `seq(floor(tmax - ncohort), floor(tmax), by = 1)` stops, for `ncohort = agemax +
+    /// ceiling(diff(range(yeardec)))` (an infinite or NaN `agemax`, as from `K = 0`; a negative
+    /// `agemax`; a tiny `K`).
+    #[error("cannot lay out the anchor times of {ncohort} cohorts: {reason}")]
+    InvalidCohortCount {
+        /// `ncohort`: `agemax` plus the whole years the samples span.
+        ncohort: f64,
+        /// Which of `seq()`'s checks fails.
+        reason: CohortSeqError,
+    },
+
+    /// The length-bin limits `lfqFitCurves` derives from the mid-lengths are missing or not
+    /// sorted, as with a single length class. R: `findInterval` stops with "'vec' must be sorted
+    /// non-decreasingly and not contain NAs".
+    #[error(
+        "the length-bin limits derived from the mid-lengths are missing or not sorted; lfqFitCurves needs at least two length classes"
+    )]
+    LengthBinsUnsorted,
+
     /// A CSV file could not be read.
     #[error("CSV line {line}: {message}")]
     Csv {
@@ -156,6 +176,21 @@ pub enum Error {
     /// Rcpp's `sample` with "Too few positive probabilities!".
     #[error("no probability is positive")]
     TooFewPositiveProbabilities,
+}
+
+/// Why `lfqFitCurves` cannot lay out its cohorts ([`Error::InvalidCohortCount`]): the `seq()`
+/// check that fails (`seq.default`, R 4.6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CohortSeqError {
+    /// The number of cohorts is infinite or NaN. R: "'from' must be a finite number".
+    #[error("the number is not finite")]
+    NotFinite,
+    /// There are fewer than 0 cohorts. R: "wrong sign in 'by' argument".
+    #[error("the number is negative")]
+    WrongSign,
+    /// There are more than 2^31 - 1 cohorts. R: "'by' argument is much too small".
+    #[error("the number is above 2^31 - 1")]
+    TooMany,
 }
 
 /// `Result` with [`Error`].

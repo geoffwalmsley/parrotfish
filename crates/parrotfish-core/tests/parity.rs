@@ -7,8 +7,10 @@
 //! comparison of each.
 //!
 //! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`;
-//!   R's errors.
-//! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths and `M_empirical`'s estimates,
+//!   `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s
+//!   `agemax`, `ncohort`, curve times and cohorts, and the cells hit; R's errors.
+//! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates, and
+//!   `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`:
 //!   `|rust - r| <= 1e-12 |r| + 1e-12`.
 //! - `EXACT`, bit for bit: every value of the `rrandom` family (`parity/rrandom.rs`), with the
 //!   test-only replay of `GA::ga()` in `parity/ga_replay.rs`.
@@ -24,11 +26,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
-use parrotfish_core::elefan::{RestructureOptions, Restructured, lfq_restructure};
+use parrotfish_core::elefan::{
+    FitCurves, FitCurvesData, FitCurvesOptions, GrowthParams, RestructureOptions, Restructured,
+    lfq_restructure,
+};
 use parrotfish_core::growth::{VbgfParams, length_at_age};
 use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
-use parrotfish_core::{Error, LfqData, date_to_year_decimal};
+use parrotfish_core::{CohortSeqError, Error, LfqData, date_to_year_decimal};
 
 #[path = "parity/ga_replay.rs"]
 mod ga_replay;
@@ -87,7 +92,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 5] = [
+const FAMILIES: [Family; 6] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -112,6 +117,11 @@ const FAMILIES: [Family; 5] = [
         name: "rrandom",
         r_function: "set.seed, runif, sample and GA::ga()",
         check: rrandom::check_rrandom,
+    },
+    Family {
+        name: "fitcurves",
+        r_function: "lfqFitCurves",
+        check: check_fitcurves,
     },
 ];
 
@@ -201,6 +211,14 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
                     "Then_tmax" => "Then_max requires tmax".to_owned(),
                     _ => rust.to_string(),
                 }
+        }
+        Error::InvalidCohortCount { reason, .. } => r_message.contains(match reason {
+            CohortSeqError::NotFinite => "'from' must be a finite number",
+            CohortSeqError::WrongSign => "wrong sign in 'by' argument",
+            CohortSeqError::TooMany => "'by' argument is much too small",
+        }),
+        Error::LengthBinsUnsorted => {
+            r_message.contains("'vec' must be sorted non-decreasingly and not contain NAs")
         }
         _ => false,
     }
@@ -532,6 +550,214 @@ fn check_mempirical(_case: &Case, dir: &Path) -> Result<Checked, String> {
             line: format!("M {identical_n}/{values} identical{warnings}"),
             identical: identical_n,
             values,
+        })
+    } else {
+        problems.truncate(10);
+        Err(problems.join("; "))
+    }
+}
+
+// ---- lfqFitCurves ------------------------------------------------------------------------
+
+/// The parameter sets R scored (`par.csv`, one per row); an empty cell is a parameter R left
+/// out, which `C` and `ts` default to 0 in R's `VBGF`.
+fn read_fitcurves_params(dir: &Path) -> Result<Vec<GrowthParams>, String> {
+    let text = fs::read_to_string(dir.join("par.csv")).map_err(|e| e.to_string())?;
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().ok_or("par.csv: empty")?.split(',').collect();
+    if header != ["Linf", "K", "t_anchor", "C", "ts"] {
+        return Err(format!("par.csv: header {header:?}"));
+    }
+    lines
+        .map(|line| {
+            let cells: Vec<&str> = line.split(',').collect();
+            let value = |i: usize, default: Option<f64>| match (cells.get(i), default) {
+                (Some(&""), Some(d)) => Ok(d),
+                (Some(v), _) if !v.is_empty() => parse_r_number(v),
+                _ => Err(format!("par.csv: '{line}' needs column {}", header[i])),
+            };
+            Ok(GrowthParams {
+                linf: value(0, None)?,
+                k: value(1, None)?,
+                t_anchor: value(2, None)?,
+                c: value(3, Some(0.0))?,
+                ts: value(4, Some(0.0))?,
+            })
+        })
+        .collect()
+}
+
+/// Values compared at `CLOSE`, with the count of bit-identical ones.
+#[derive(Default)]
+struct CloseCount {
+    identical: usize,
+    values: usize,
+    max_abs: f64,
+}
+
+impl CloseCount {
+    fn check(&mut self, what: &str, rust: f64, r: f64, problems: &mut Vec<String>) {
+        self.values += 1;
+        if identical(rust, r) {
+            self.identical += 1;
+        } else if rust.is_finite() && r.is_finite() && close(rust, r) {
+            self.max_abs = self.max_abs.max((rust - r).abs());
+        } else {
+            problems.push(format!("{what}: {rust} vs R {r}"));
+        }
+    }
+}
+
+/// The cells hit, as R writes them: `cell:count`, 1-based and column-major, space-separated.
+fn hit_string(fit: &FitCurves) -> String {
+    let (rows, cols) = fit.hit.dim();
+    let mut cells = Vec::new();
+    for j in 0..cols {
+        for i in 0..rows {
+            let h = fit.hit[[i, j]];
+            if h != 0 {
+                cells.push(format!("{}:{h}", 1 + i + j * rows));
+            }
+        }
+    }
+    cells.join(" ")
+}
+
+fn check_fitcurves(case: &Case, dir: &Path) -> Result<Checked, String> {
+    let input = fs::read_to_string(dir.join("input.csv")).map_err(|e| e.to_string())?;
+    let lfq = LfqData::from_csv_str(&input).map_err(|e| format!("input.csv: {e}"))?;
+    let restructure = RestructureOptions {
+        ma: case.get("MA").parse().map_err(|e| format!("MA: {e}"))?,
+        addl_sqrt: case.get("addl_sqrt") == "TRUE",
+    };
+    let options = FitCurvesOptions {
+        agemax: match case.get("agemax") {
+            "" => None,
+            v => Some(parse_r_number(v)?),
+        },
+        flagging_out: match case.get("flagging_out") {
+            "TRUE" => true,
+            "FALSE" => false,
+            other => return Err(format!("flagging_out must be TRUE or FALSE, got {other}")),
+        },
+    };
+    let pars = read_fitcurves_params(dir)?;
+    let rs = lfq_restructure(&lfq, restructure).map_err(|e| format!("lfq_restructure: {e}"))?;
+    let data = FitCurvesData::new(&lfq, &rs).map_err(|e| format!("FitCurvesData: {e}"))?;
+    let results: Vec<_> = pars.iter().map(|par| data.fit(par, options)).collect();
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        let [result] = <[_; 1]>::try_from(results)
+            .map_err(|_| "a case where R stops has one parameter set".to_owned())?;
+        return compare_error(result, &r_error);
+    }
+    let fits = results
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    let rows = read_column(&dir.join("scores.csv"))?;
+    if rows.len() != fits.len() {
+        return Err(format!("{} parameter sets, R {}", fits.len(), rows.len()));
+    }
+
+    let mut problems = Vec::new();
+    let mut scores = CloseCount::default();
+    let mut curves = CloseCount::default();
+    for (set, (fit, row)) in fits.iter().zip(&rows).enumerate() {
+        // agemax,ncohort,n_points,ESP,fASP,fESP,hit
+        let cells: Vec<&str> = row.splitn(7, ',').collect();
+        let [agemax, ncohort, n_points, esp, fasp, fesp, hit] = cells[..] else {
+            return Err(format!("scores.csv: '{row}'"));
+        };
+        let exact = [
+            (
+                "agemax",
+                fit.agemax.to_string(),
+                parse_r_number(agemax)?.to_string(),
+            ),
+            ("ncohort", fit.ncohort().to_string(), ncohort.to_owned()),
+            ("points", fit.lt.len().to_string(), n_points.to_owned()),
+            ("hit", hit_string(fit), hit.to_owned()),
+        ];
+        for (what, rust, r) in exact {
+            if rust != r {
+                problems.push(format!("set {}: {what} {rust} vs R {r}", set + 1));
+            }
+        }
+        let set = set + 1;
+        scores.check(
+            &format!("set {set}: ESP"),
+            fit.esp,
+            parse_r_number(esp)?,
+            &mut problems,
+        );
+        scores.check(
+            &format!("set {set}: fASP"),
+            fit.fasp,
+            parse_r_number(fasp)?,
+            &mut problems,
+        );
+        scores.check(
+            &format!("set {set}: fESP"),
+            fit.fesp,
+            parse_r_number(fesp)?,
+            &mut problems,
+        );
+    }
+
+    // The curve points, for a case with one parameter set: t,Lt,ct,rel_age
+    if let [fit] = &fits[..] {
+        let rows = read_column(&dir.join("Lt.csv"))?;
+        if rows.len() != fit.lt.len() {
+            return Err(format!("{} curve points, R {}", fit.lt.len(), rows.len()));
+        }
+        for (k, (p, row)) in fit.lt.iter().zip(&rows).enumerate() {
+            let cells: Vec<&str> = row.split(',').collect();
+            let [t, lt, ct, rel_age] = cells[..] else {
+                return Err(format!("Lt.csv: '{row}'"));
+            };
+            if p.t != parse_r_number(t)? || (p.cohort + 1).to_string() != ct {
+                problems.push(format!(
+                    "Lt[{k}]: t {} ct {} vs R {t} {ct}",
+                    p.t,
+                    p.cohort + 1
+                ));
+            }
+            curves.check(
+                &format!("Lt[{k}]"),
+                p.lt,
+                parse_r_number(lt)?,
+                &mut problems,
+            );
+            curves.check(
+                &format!("rel.age[{k}]"),
+                p.rel_age,
+                parse_r_number(rel_age)?,
+                &mut problems,
+            );
+        }
+    }
+
+    if problems.is_empty() {
+        let points = if fits.len() == 1 {
+            format!(
+                ", Lt and rel.age {}/{} identical (max |diff| {:.1e})",
+                curves.identical, curves.values, curves.max_abs
+            )
+        } else {
+            String::new()
+        };
+        Ok(Checked {
+            line: format!(
+                "{} set(s): cells hit identical, ESP/fASP/fESP {}/{} identical (max |diff| {:.1e}){points}{warnings}",
+                fits.len(),
+                scores.identical,
+                scores.values,
+                scores.max_abs
+            ),
+            identical: scores.identical + curves.identical,
+            values: scores.values + curves.values,
         })
     } else {
         problems.truncate(10);

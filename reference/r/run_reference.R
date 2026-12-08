@@ -37,6 +37,13 @@
 #   parents.csv    the population the GA operators start from (a row per individual)
 #   population.csv, children.csv, mutants.csv   the GA operators' results (a row each)
 #   result.csv, summary_max.csv, fitness.csv, solution.csv, population.csv   a ga() run
+# fitcurves (lfqRestructure, then lfqFitCurves, once per parameter set):
+#   input.csv      the length-frequency data passed to lfqRestructure (wide format, NA kept)
+#   par.csv        the parameter sets passed to lfqFitCurves, one per row (empty: not given)
+#   scores.csv     per set: agemax, ncohort, the curve points kept, ESP, fASP, fESP, and the cells
+#                  hit (lfqFitCurves's internal hit, after flagging out: cell:count, 1-based,
+#                  column-major)
+#   Lt.csv         the curve points (lfq$Lt: t, Lt, ct, rel.age), for a case with one set
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -80,6 +87,11 @@ load_lfq <- function(source) {
     return(lfq)
   }
   if (kind == "csv") return(read_wide(file.path(REF, "input", name)))
+  if (kind == "expr") {
+    lfq <- eval_r(name)
+    stopifnot(inherits(lfq$dates, "Date"), is.matrix(lfq$catch))
+    return(lfq)
+  }
   stop("unknown source: ", source)
 }
 
@@ -335,13 +347,79 @@ run_rrandom <- function(case) {
   cat(sprintf("%-26s %s, generator at %d\n", case$case, case$call, res$state[1]))
 }
 
+# lfqFitCurves's par, as TropFishR's tests draw it ("lfqFitCurves score equals a
+# straightforward implementation", test-lfq.R): n sets for the data set lfq, from the seed.
+random_par <- function(lfq, n, seed) {
+  set.seed(seed)
+  Lmax <- max(lfq$midLengths)
+  lapply(seq_len(n), function(i)
+    list(Linf = runif(1, 0.8, 1.4) * Lmax, K = runif(1, 0.2, 1.5),
+         t_anchor = runif(1), C = runif(1), ts = runif(1)))
+}
+
+FITCURVES_PARAMS <- c("Linf", "K", "t_anchor", "C", "ts")
+
+# The hit vector lfqFitCurves scores with (after flagging out), read from inside the function
+# by a trace on exit. The traced call must give the same scores as the plain one.
+fit_hit <- function(rs, par, agemax, flagging.out, plain) {
+  capture.output(suppressMessages(trace("lfqFitCurves", print = FALSE,
+        exit = quote(assign(".parrotfish_hit", hit, envir = globalenv())))))
+  on.exit(suppressMessages(untrace("lfqFitCurves")))
+  traced <- suppressMessages(lfqFitCurves(rs, par = par, agemax = agemax, flagging.out = flagging.out))
+  stopifnot(identical(traced[c("Lt", "ESP", "fESP")], plain[c("Lt", "ESP", "fESP")]))
+  get(".parrotfish_hit", envir = globalenv())
+}
+
+run_fitcurves <- function(case) {
+  dir <- case_dir("fitcurves", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  # par: an R expression, evaluated with the data as lfq, giving one list or a list of lists
+  pars <- eval(str2lang(case$par), list(lfq = lfq), globalenv())
+  if (!is.null(names(pars))) pars <- list(pars)
+  stopifnot(all(unlist(lapply(pars, names)) %in% FITCURVES_PARAMS))
+  cell <- function(p, name) if (is.null(p[[name]])) "" else num(p[[name]])
+  writeLines(c(paste(FITCURVES_PARAMS, collapse = ","),
+               vapply(pars, function(p) paste(vapply(FITCURVES_PARAMS, function(n) cell(p, n), ""),
+                                              collapse = ","), "")),
+             file.path(dir, "par.csv"))
+  agemax <- if (nzchar(case$agemax)) as.numeric(case$agemax) else NULL
+  flagging.out <- as.logical(case$flagging_out)
+
+  rs <- lfqRestructure(lfq, MA = as.numeric(case$MA), addl.sqrt = as.logical(case$addl_sqrt))
+  fits <- lapply(pars, function(p) call_r(dir, case$case, function()
+    lfqFitCurves(rs, par = p, agemax = agemax, flagging.out = flagging.out)))
+  if (any(vapply(fits, is.null, TRUE))) {
+    stopifnot(length(pars) == 1) # a case that stops has one parameter set
+    return(invisible())
+  }
+  rows <- vapply(seq_along(pars), function(i) {
+    fit <- fits[[i]]
+    hit <- fit_hit(rs, pars[[i]], agemax, flagging.out, fit)
+    cells <- which(hit != 0)
+    paste(num(fit$agemax), fit$ncohort, nrow(fit$Lt), num(fit$ESP), num(fit$fASP), num(fit$fESP),
+          if (length(cells) == 0) "" else paste(paste0(cells, ":", num(hit[cells])), collapse = " "),
+          sep = ",")
+  }, "")
+  writeLines(c("agemax,ncohort,n_points,ESP,fASP,fESP,hit", rows), file.path(dir, "scores.csv"))
+  if (length(pars) == 1) {
+    Lt <- fits[[1]]$Lt
+    lines <- if (nrow(Lt) == 0) character(0) else
+      paste(num(Lt$t), num(Lt$Lt), Lt$ct, num(Lt$rel.age), sep = ",")
+    writeLines(c("t,Lt,ct,rel_age", lines), file.path(dir, "Lt.csv"))
+  }
+  cat(sprintf("%-26s %d parameter set(s), ESP %.6f\n", case$case, length(pars), fits[[1]]$ESP))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
   vbgf = run_vbgf,
   date2yeardec = run_date2yeardec,
   mempirical = run_mempirical,
-  rrandom = run_rrandom
+  rrandom = run_rrandom,
+  fitcurves = run_fitcurves
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

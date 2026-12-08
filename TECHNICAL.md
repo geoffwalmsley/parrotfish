@@ -18,7 +18,7 @@ results or behaviour.
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (replayed in the tests); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | none | Not ported: input is a ready catch matrix in the wide CSV layout | |
-| `lfqFitCurves` | none | Phase 2 | |
+| `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `ELEFAN_GA`, `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
 
 The binding crates are stubs that only expose the version; Phase 3 adds their APIs.
@@ -39,6 +39,7 @@ crates/
       vbgf.rs                 length_at_age (VBGF.R)
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
+      fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
     tests/parity.rs           R parity tests over reference/cases/
@@ -388,6 +389,111 @@ functions use `+ - * /` and `floor` only (`fit_tie3`, `fit_tie5`, `fit_smooth3` 
 alone. The selection's mean is Rcpp's `mean()`, two passes in long double like R's, which is why
 `rnum::mean` is public.
 
+## lfqFitCurves
+
+`FitCurvesData::new(lfq, restructured)` then `.fit(&GrowthParams, FitCurvesOptions { agemax,
+flagging_out })` port `lfqFitCurves(lfq, par, agemax, flagging.out)` (`R/lfqFitCurves.R`, lines
+115-219 at the pinned commit), without plotting (`draw`, `lty`, `lwd`, `col`, `tincr`; the web
+app draws the curves from `lt` and `anchors`). `lfq_fit_curves` does both in one call.
+`FitCurvesData` holds what depends on the data alone (sampling times, bin limits, scores,
+peaks), so a fit builds it once and scores each parameter set with `fit`.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `par$Linf`, `K`, `t_anchor`, `C`, `ts` | `GrowthParams::linf`, `k`, `t_anchor`, `c`, `ts` | The growth parameters scored. `GrowthParams::new` leaves out `C` and `ts` (0, `VBGF`'s defaults); `Default` is R's default `par` |
+| `agemax` | `FitCurvesOptions::agemax` | Oldest relative age drawn; `None` for R's default |
+| `flagging.out` | `FitCurvesOptions::flagging_out` | Count each positive peak at most once; default `TRUE` |
+| `lfq$Lt` | `FitCurves::lt` (`CurvePoint`: `t`, `lt`, `cohort`, `rel_age`) | Curve points; `cohort` is 0-based, R's `ct` 1-based |
+| `tAs` | `FitCurves::anchors` | Anchor times of the cohorts (not returned by R) |
+| `hit` | `FitCurves::hit` | Cells scored and how often (internal in R) |
+| `agemax`, `ncohort` | `FitCurves::agemax`, `ncohort()` | |
+| `ESP`, `fASP`, `fESP` (`Rn_max`) | `FitCurves::esp`, `fasp`, `fesp` (`rn_max()`) | `ESP = sum(rcounts * hit)`, `fASP = ESP/ASP`, `fESP = 10^(ESP/ASP)/10` |
+
+The steps, with R's line numbers:
+
+1. **agemax** (123): `ceiling((1/-K) * log(1 - (Linf*0.95)/Linf))` unless given.
+2. **Anchors** (130-134): `ncohort <- agemax + ceiling(diff(range(yeardec)))`; anchors at
+   `seq(floor(tmax - ncohort), floor(tmax), by = 1) + (t_anchor + 1e6) %% 1`, kept where
+   below the last sampling time `tmax`; `ncohort` becomes the number kept.
+3. **Curves** (138-157): for each anchor, the times `t = c(yeardec, tmax + 0.2)` whose relative
+   age is in `(0, agemax]`, passed to `VBGF` with `t_anchor` set to the anchor.
+4. **Trim** (164): points with a negative (or NaN) length are dropped.
+5. **Bins** (171-174): limits halfway between neighbouring mid-lengths; the first and last bins
+   reach as far out as their inner neighbour's half-width.
+6. **Hits** (180-187): per sample, the points at its time are binned with `findInterval` and
+   counted with `tabulate`; without `flagging.out`, every count above 0 becomes 1.
+7. **Flagging out** (192-203): a positive peak hit more than once counts once, at its highest
+   score.
+8. **Score** (206-208): `ESP <- sum(Fs * hit, na.rm = TRUE)` (`rnum::sum`), `fASP`, `fESP`
+   (`rnum::pow` for R's `^`).
+
+### R behaviour reproduced on purpose
+
+1. **The score is `fESP = 10^(ESP/ASP) / 10`** (line 208), what ELEFAN maximises, not `ESP/ASP`
+   as in the project brief; that is `fASP`.
+2. **`t_anchor` keeps only its fraction, less about 20 bits** (line 132): `(t_anchor + 1e6) %% 1`
+   rounds `t_anchor` to a multiple of 2^-33 (about 1.2e-10 years), so `t_anchor = 0.1` anchors
+   at 0.09999999997671694, and -0.3 and 1.7 anchor where 0.7 does (`fitcurves_anchor_negative`,
+   `fitcurves_anchor_above_1`). R's `%%` for doubles (R 4.6.1, `arithmetic.c`, `myfmod`)
+   computes `x - floor(x)` in long double and rounds it once; `x - x.floor()` in double rounds
+   once to the same value for every `x = t_anchor + 1e6`. Anchoring at `t_anchor` itself fails 3
+   of the reference cases.
+3. **The default `agemax` divides `Linf * 0.95` by `Linf`** (line 123), which is not always 0.95
+   in floating point; it can only matter where `ceiling` is at a whole number. A given `agemax` is
+   used as it is, fractions too (`fitcurves_agemax_fraction`).
+4. **The anchors come from R's `seq()`** (`seq.default`): it stops when the number of cohorts is
+   infinite or NaN (`K = 0` gives `agemax = Inf`), negative enough to reverse the sequence (a
+   negative `agemax`), or above 2^31 - 1 (`K = 1e-12`). `seq_by_one` in `fit_curves.rs` follows
+   `seq.default`'s checks in its order.
+5. **With no anchor before the last sample, `seq(ncohort)` is `c(1, 0)`** (line 140), but
+   neither iteration selects a time (`tAs[1]` is NA, `tAs[0]` empty), so there are no curves and
+   `ESP = 0`, `fESP = 0.1` (`fitcurves_anchor_na`, with `t_anchor = NA`; `fitcurves_no_cohort`).
+6. **A relative age of 0 is not a curve point** (line 143, `rel.age > 0`): with `t_anchor = 0`,
+   synLFQ5's samples on 1 January are not on the curve anchored there
+   (`fitcurves_anchor_on_sample`).
+7. **The extra time `tmax + 0.2`** (line 138) gives curve points (in `lt`, for plotting) that no
+   sample can hit.
+8. **`VBGF` is called once per cohort, with exactly the times selected** (line 147): a cohort
+   with one time takes C's `exp` and `sin` (VBGF, reproduced behaviour 7). `length_at_age` gets
+   the same vector.
+9. **Negative lengths are dropped, and so are NaN ones** (line 164, `which(Lt$Lt >= 0)`): with
+   `C > 1` the curve shrinks at times and goes below 0 (`fitcurves_negative_lengths`).
+10. **Bins are closed on the left, and points outside the limits are dropped** (lines 182-183):
+    `findInterval` puts a length on a limit in the upper bin, so a length of exactly 0 (a curve
+    3e-12 years after its anchor) is in a first bin that starts at 0 (`fitcurves_length_zero`).
+    Uneven bins follow `diff(midLengths)` (`fitcurves_uneven_bins`).
+11. **Points are matched to samples by exact equality of times** (line 182, `Lt$t ==
+    yeardec[j]`): the curve times are copies of the sampling times, never recomputed, so a
+    repeated date gets the same points as its twin (`fitcurves_unordered_dates`).
+12. **`hit` counts curves, and flagging out only touches positive peaks** (lines 192-203): a
+    cell outside the peaks (a trough, or a zero score) crossed by two curves counts twice even
+    with `flagging.out`. A positive peak hit more than once is reset to a single 1 at its
+    highest score (`which.max`: the first maximum), which need not be a cell any curve hit; a
+    peak hit exactly once counts the cell hit, which need not be its highest. Without
+    `flagging.out` every cell hit counts once, so a peak crossed in two cells counts twice.
+13. **`ASP = 0` gives `fASP = fESP = NaN`** (0/0, `fitcurves_no_peaks`).
+14. **One length class stops R** (line 182): `bin.width` is empty, the limits are NA, and
+    `findInterval` refuses them (`fitcurves_one_length_class`). The check runs after the curves
+    are drawn, as in R, so a NaN `Linf` stops in `VBGF` first.
+
+### The mock data, scored by hand
+
+`fitcurves_mock` scores the mock data of "lfqRestructure" (`MA = 3`) with `Linf = 20`, `K = 1`,
+`t_anchor = 0.5`. The bins run from 10 to 17; the samples are at 2024 + 14/366, 45/366 and
+74/366. `agemax = ceiling(-log(0.05)) = 3`, and the samples span 0.16 years, so `ncohort = 3 +
+1 = 4`: anchors 2020.5 to 2023.5 (2024.5 is after the last sample).
+
+| Cohort | Lengths at the three samples | Cells hit |
+| --- | --- | --- |
+| 2020.5 | none: every relative age is above 3 | |
+| 2021.5 | 18.42, 18.55, 18.66 | none: above 17 |
+| 2022.5 | 15.70, 16.05, 16.35 | 15.5 on 15 January, 16.5 on 15 February and 15 March |
+| 2023.5 | 8.32, 9.27, 10.09 | 10.5 on 15 March |
+
+`ESP = 17/52 + 0 + 12/221 + 257/442 = 851/884` (the second sample scores 0 everywhere), and
+`fASP = 851/1735` (`ASP = 1735/884`). No peak is hit twice, so `flagging.out` changes nothing
+(`fitcurves_mock_noflag`). R's output and the unit test agree.
+
 ## Parity testing
 
 ### Reference outputs
@@ -395,7 +501,7 @@ alone. The selection's mean is Rcpp's `mean()`, two passes in long double like R
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`, and `rrandom` for R's random numbers and `GA::ga()`'s draws): a cases
+`mempirical`, `fitcurves`, and `rrandom` for R's random numbers and `GA::ga()`'s draws): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
 R writes the inputs it used next to its results (the data, the `param` list, the ages), and
@@ -409,8 +515,8 @@ case.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); whether R stops, and why | identical (`rrandom`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); whether R stops, and why | identical (`rrandom`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
@@ -422,13 +528,18 @@ while a real change of the algorithm shows up at 1e-2 or more. Moving step F's s
 clearing of the -1 scores (`lfqRestructure`, reproduced behaviour 4) fails 15 of the 18 cases;
 leaving out the VBGF's `S(t0)` term fails 13 of the 26, and ignoring `t_anchor` 12. Storing
 Gunderson and Dygert's estimate fails 5 of the 33 `M_empirical` cases, and scaling Pauly's
-estimates for `schooling` before rounding fails 1. In `rrandom`, leaving out `ga()`'s hidden
-`rnorm(10)` fails all four `ga()` cases, a stable sort instead of `revsort` fails 10 cases,
+estimates for `schooling` before rounding fails 1. In `lfqFitCurves`, the cells hit are `EXACT`
+because a single bin that differs changes `ESP` by a whole score: anchoring at `t_anchor`
+without R's `+ 1e6` fails 3 of the 38 cases, right-closed bins 1, counting a relative age of 0
+as a curve point 1, and flagging out at the last cell of a peak instead of its highest 17. In
+`rrandom`, leaving out `ga()`'s hidden `rnorm(10)` fails all four `ga()` cases, a stable sort instead of `revsort` fails 10 cases,
 counting bits instead of R's `ceil(log2(n))` fails `rrandom_sample_replace_2p49p1`, and drawing
 for `runif(a, a)` fails `rrandom_runif_equal`.
 
-Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate and `rrandom` value is bit-identical to R. The VBGF's lengths are all
-bit-identical on x86_64 Linux, and 21188 of 21221 on aarch64 macOS (see "Maths library"). The
+Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate and `rrandom` value is
+bit-identical to R, and so is every cell `lfqFitCurves` hits. The VBGF's lengths, and
+`lfqFitCurves`'s lengths, relative ages and scores, are all bit-identical on x86_64 Linux; on aarch64 macOS 21188 of 21221 VBGF
+lengths and 5321 of 5324 `lfqFitCurves` values are (see "Maths library"). The
 summary reports the identical values per case and per family, the platform Rust ran on and, for
 the VBGF, the largest difference in units in the last place and as a share of `CLOSE`'s
 margin. A fall in an
@@ -481,6 +592,15 @@ Effect, measured 2026-11-24 on the 26 VBGF cases (21221 lengths), all within `CL
 such last-bit differences unless one falls on a rounding boundary: its 464 estimates are
 bit-identical to R on x86_64 Linux and on aarch64 macOS (measured 2026-12-09).
 
+`lfqFitCurves` adds C's `log` (the default `agemax`) and `pow` (`fESP = 10^(ESP/ASP)/10`) to
+the VBGF's. Effect, measured 2026-12-09 on its 38 cases (5324 lengths, relative ages and
+scores), all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36, in Docker;
+CI's glibc 2.39 is in the CI run's summary); on aarch64 macOS 5321/5324, two lengths (VBGF, at
+most 1.4e-14) and one `fESP` (1 ulp, from `pow`). The cells hit are identical on both: no
+length falls within a maths-library rounding of a bin limit in these cases. One that did would
+move a whole score in or out of `ESP`; `log` could likewise move the default `agemax` only where
+`ceiling` meets a whole number.
+
 `rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
 behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
 integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
@@ -512,6 +632,9 @@ nonsense from:
 | `M_empirical`'s `schooling` as NA | Stops (`if (NA)`) | Not representable: `bool` |
 | Rcpp's `sample()` of an empty vector, `size > 0` | Indexes past the end (undefined) | `RRng::rcpp_sample_index`: `InvalidPopulationSize` |
 | A seed, `n` or `size` that is not a whole number, negative or NA | `set.seed` and `sample` truncate or stop | Not representable (`i32`, `u64`, `usize`) |
+| `Linf`, `K` or `t_anchor` left out of `lfqFitCurves`'s `par` | Stops ("Linf, K and t_anchor have to provided in par.") | Not representable: `GrowthParams` has all five |
+| Other entries of `lfqFitCurves`'s `par` (`D`, `t0`) | Passed on to `VBGF` (`D` changes the curves; `t0` is replaced by the anchor) | Not representable: `D` is always 1, as ELEFAN sets it |
+| `rcounts` and `peaks_mat` of another shape than the catch matrix | Cannot happen: `lfqRestructure` adds them to the same `lfq` list | `FitCurvesData::new` takes them separately, and returns `ShapeMismatch` |
 
 No reference case covers these, since R has no defined result for them, or Rust cannot express
 them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -535,20 +658,26 @@ The ported functions fail where R stops, with reworded messages:
 | `sample` with `prob` | "NA in probability vector", "negative probability", "too few positive probabilities" | `NonFiniteProbability`, `NegativeProbability`, `TooFewPositiveProbabilities` |
 | Rcpp's `sample` with `prob` | "Probabilities must be finite and non-negative!", "Too few positive probabilities!" | The same three variants |
 
+| `lfqFitCurves` (`seq`) | "'from' must be a finite number" (`agemax` infinite or NaN, as from `K = 0`) | `InvalidCohortCount`, `CohortSeqError::NotFinite` |
+| `lfqFitCurves` (`seq`) | "wrong sign in 'by' argument" (fewer than 0 cohorts, from a negative `agemax`) | `InvalidCohortCount`, `CohortSeqError::WrongSign` |
+| `lfqFitCurves` (`seq`) | "'by' argument is much too small" (more than 2^31 - 1 cohorts, from a tiny `K`) | `InvalidCohortCount`, `CohortSeqError::TooMany` |
+| `lfqFitCurves` (`VBGF`) | "You have to provide either Linf or Winf." (`Linf` NA and `agemax` given) | `MissingLinf` |
+| `lfqFitCurves` (`findInterval`) | "'vec' must be sorted non-decreasingly and not contain NAs" (one length class) | `LengthBinsUnsorted` |
+
 `sample` checks `n`, then `size`, then `size > n`, then the probabilities, and so do `sample_int`
 and `sample_int_prob`. No case reaches `InvalidSampleSize` (R would allocate 2^31 values to get
 there); a unit test does.
 
 `VBGF` checks the ages before `Linf`, and so does `length_at_age`. `M_empirical` checks the
-methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`.
+methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`. `lfqFitCurves`
+stops in R's order: the anchors (`seq`), then the curves (`VBGF`), then the bins
+(`findInterval`).
 
 ## Notes for Phase 2
 
 Read from the pinned R source: points where the project brief and TropFishR differ (TropFishR
 is followed), and the decisions taken for the ports still to come.
 
-- **The score** (`R/lfqFitCurves.R`): `Rn = fESP = 10^(ESP / ASP) / 10`, not `ESP / ASP` (that is
-  `fASP`). `ESP` counts each positive peak at most once per cohort (`flagging.out = TRUE`).
 - **The optimisers: decided in #10 (2026-12-09), option C.** `ELEFAN_GA` is matched to R draw
   for draw; `ELEFAN_SA` is accepted by its outcome. The GA is cheap to match exactly: R's
   generator and both `sample()`s are ported (`rrandom`), a replay of `ga()` matches whole R runs,
@@ -577,9 +706,6 @@ is followed), and the decisions taken for the ports still to come.
   The bootstrap (#30): `ELEFAN_GA_boot` matches R resample by resample (`set.seed(seed + x)`,
   `lfqResample` through `sample_int_prob`, then `ELEFAN_GA` continuing the stream);
   `ELEFAN_SA_boot` is compared statistically.
-- **VBGF per cohort**: `lfqFitCurves` calls `VBGF` once per cohort with the sampling times in
-  its range (`t.ct`). Pass `length_at_age` exactly that vector: a single time takes C's `exp`
-  and `sin` (VBGF, reproduced behaviour 7).
 
 ## Development
 
