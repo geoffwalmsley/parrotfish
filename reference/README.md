@@ -42,6 +42,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `restructure` | [`cases/restructure.csv`](cases/restructure.csv) | `lfqRestructure` | `parrotfish_core::elefan::lfq_restructure` |
 | `vbgf` | [`cases/vbgf.csv`](cases/vbgf.csv) | `VBGF` (length at age) | `parrotfish_core::growth::length_at_age` |
 | `date2yeardec` | [`cases/date2yeardec.csv`](cases/date2yeardec.csv) | `date2yeardec` | `parrotfish_core::date_to_year_decimal` |
+| `mempirical` | [`cases/mempirical.csv`](cases/mempirical.csv) | `M_empirical` | `parrotfish_core::mortality::m_empirical` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -82,9 +83,24 @@ Cases cover the dates of TropFishR's tests, every day of a common and a leap yea
 ends and leap days of 1900, 2000 and 2100 (century years that are and are not leap years), and
 the sampling dates of the data sets.
 
-The R expressions of `t` and `dates` are evaluated with TropFishR attached (so `synLFQ4$dates`
-works), and R writes the values they gave, which the Rust test reads: the two sides start from
-the same numbers whatever R's `seq()` or parser does.
+### mempirical
+
+| Column | Meaning |
+| --- | --- |
+| `method` | The methods: an R expression, such as `c('Pauly_Linf', 'Hoenig')` |
+| `Linf`, `Winf`, `K_l`, `K_w`, `temp`, `tmax`, `tm50`, `GSI`, `Wdry`, `Wwet` | The scalar inputs, as R expressions (`80`, `alba_boot$bootRaw$Linf[1]`). An empty cell leaves the argument `NULL`; `NA` passes NA |
+| `Bl` | The body lengths: an R expression, such as `seq(1, 100, 0.25)`; empty for `NULL` |
+| `schooling` | `TRUE` or `FALSE`; empty for R's default, `FALSE` |
+
+Cases cover the example and tests of `M_empirical` (the bootstrap tests through single calls
+with the parameters of `alba_boot`'s resamples), every method with three sets of inputs, the
+methods named out of R's order, duplicated methods, `schooling`, Gislason alone, with one body
+length, with no body lengths and with other methods, NA, zero and negative inputs, no methods,
+and every way `M_empirical` stops.
+
+The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
+attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
+reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
 
 ## Outputs
 
@@ -117,6 +133,16 @@ the same numbers whatever R's `seq()` or parser does.
 | File | Content |
 | --- | --- |
 | `yeardec.csv` | The dates (`YYYY-MM-DD`) and their decimal years (`date,yeardec`) |
+
+`output/mempirical/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `method.csv` | The methods passed to `M_empirical` (column `method`). The Rust test reads them |
+| `inputs.csv` | The scalar inputs passed, as `name,value` rows, and `schooling`. The Rust test reads them |
+| `Bl.csv` | The body lengths passed (column `Bl`), if any. The Rust test reads them |
+| `M.csv` | The matrix of estimates: its row names and values (`name,M`); `NA` for R's NA row names |
+| `Ml.csv` | Instead of `M.csv` when R returns Gislason's data frame: `Bl,Ml` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

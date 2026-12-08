@@ -1,5 +1,5 @@
-//! R's floating-point arithmetic, where it differs from Rust's: reductions, `exp()`, `sin()`
-//! and `^`.
+//! R's floating-point arithmetic, where it differs from Rust's: reductions, `exp()`, `sin()`,
+//! `^` and `round()`.
 //!
 //! R accumulates `sum()` and `mean()` of doubles in `long double`: 80-bit on x86_64 Linux
 //! and Windows, 128-bit on aarch64 Linux, plain double on macOS arm64. `mean()` then makes a
@@ -164,6 +164,109 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     f64::NAN
 }
 
+/// R's `round(x, digits)` for doubles (R 4.6.1, `src/nmath/fround.c`: `fround`, which
+/// `do_Math2` calls for `round()`).
+///
+/// Not `(x * 10^d).round() / 10^d`: R takes `x` rounded down and up to `digits` decimals,
+/// `floor(x * 10^d) / 10^d` and `ceil(x * 10^d) / 10^d`, and returns the nearer of the two
+/// doubles to `x`, the one with the even last digit when they are equally near. So
+/// `round(0.1235, 3)` is 0.124 (the double 0.1235 is a little above the half), and the sign
+/// of a result rounded to 0 is kept (`round(-0.0001, 3)` is -0). `digits = 0` rounds half to
+/// even ([`f64::round_ties_even`], C's `nearbyint`).
+#[allow(clippy::float_cmp, clippy::cast_possible_truncation)] // fround compares exactly; dig is small
+pub(crate) fn round(x: f64, digits: f64) -> f64 {
+    // MAX_DIGITS = DBL_MAX_10_EXP + DBL_DIG; max10e = DBL_MAX_10_EXP
+    const MAX10E: i32 = f64::MAX_10_EXP;
+    const MAX_DIGITS: f64 = (f64::MAX_10_EXP + f64::DIGITS as i32) as f64;
+    if x.is_nan() || digits.is_nan() {
+        return x + digits;
+    }
+    if !x.is_finite() {
+        return x;
+    }
+    if digits > MAX_DIGITS || x == 0.0 {
+        return x;
+    } else if digits < f64::from(-MAX10E) {
+        return 0.0;
+    } else if digits == 0.0 {
+        return x.round_ties_even();
+    }
+
+    // int dig = (int)floor(digits + 0.5)
+    let dig = (digits + 0.5).floor() as i32;
+    let (sgn, x) = if x < 0.0 { (-1.0, -x) } else { (1.0, x) };
+    // l10x = M_LOG10_2*(0.5 + logb(x)), ~= log10(x)
+    let l10x = std::f64::consts::LOG10_2 * (0.5 + logb(x));
+    if l10x + f64::from(dig) > f64::from(f64::DIGITS) {
+        // rounding to so many digits that no rounding is needed
+        return sgn * x;
+    }
+    let (i10, xd, xu) = if dig <= MAX10E {
+        let pow10 = pow_di(10.0, dig);
+        let x10 = x * pow10;
+        let i10 = x10.floor();
+        (i10, i10 / pow10, x10.ceil() / pow10)
+    } else {
+        // |x| << 1, around 10^-305
+        let e10 = dig - MAX10E;
+        let p10 = pow_di(10.0, e10);
+        let pow10 = pow_di(10.0, MAX10E);
+        let x10 = (x * pow10) * p10;
+        let i10 = x10.floor();
+        (i10, i10 / pow10 / p10, x10.ceil() / pow10 / p10)
+    };
+    let du = xu - x;
+    let dd = x - xd;
+    // fmod(i10, 2.) == 1: i10 >= 0, so Rust's % is C's fmod here
+    sgn * if du < dd || (i10 % 2.0 == 1.0 && du == dd) {
+        xu
+    } else {
+        xd
+    }
+}
+
+/// C's `logb(x)` for a finite, positive `x`: its binary exponent, `floor(log2(x))`, for
+/// subnormal numbers too.
+fn logb(x: f64) -> f64 {
+    let bits = x.to_bits();
+    // the biased exponent is at most 2047, so it fits an i32
+    let biased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    if biased == 0 {
+        // subnormal: x = m 2^-1074, with m < 2^52
+        let m = bits & ((1 << 52) - 1);
+        f64::from(63 - i32::try_from(m.leading_zeros()).unwrap_or(0) - 1074)
+    } else {
+        f64::from(biased - 1023)
+    }
+}
+
+/// R's `R_pow_di(x, n)` (R 4.6.1, `arithmetic.c`, line 255): `x ^ n` for an integer `n`, by
+/// repeated squaring, for a finite `x`.
+fn pow_di(mut x: f64, mut n: i32) -> f64 {
+    let mut xn = 1.0;
+    if n != 0 {
+        let is_neg = n < 0;
+        if is_neg {
+            n = -n;
+        }
+        loop {
+            if n & 1 != 0 {
+                xn *= x;
+            }
+            n >>= 1;
+            if n != 0 {
+                x *= x;
+            } else {
+                break;
+            }
+        }
+        if is_neg {
+            xn = 1.0 / xn;
+        }
+    }
+    xn
+}
+
 #[cfg(test)]
 #[allow(clippy::float_cmp)] // exact values are meant: these check bit-for-bit results
 mod tests {
@@ -257,5 +360,49 @@ mod tests {
         assert_eq!(pow(2.0, f64::NEG_INFINITY), 0.0);
         assert!(pow(-1.0, f64::INFINITY).is_nan()); // IEEE: 1
         assert!(pow(-2.0, f64::NEG_INFINITY).is_nan());
+    }
+
+    #[test]
+    fn round_takes_the_nearer_of_the_doubles_rounded_down_and_up() {
+        // Values from R 4.6.1, round(x, 3.0).
+        assert_eq!(round(0.1235, 3.0), 0.124); // the double 0.1235 is above the half
+        assert_eq!(round(0.12345, 3.0), 0.123);
+        assert_eq!(round(0.0005, 3.0), 0.0);
+        assert_eq!(round(0.0015, 3.0), 0.002);
+        assert_eq!(round(0.0025, 3.0), 0.002);
+        assert_eq!(round(2.675, 3.0), 2.675);
+        assert_eq!(round(1.0005, 3.0), 1.0);
+        assert_eq!(round(0.5, 3.0), 0.5);
+        assert_eq!(round(1e-310, 3.0), 0.0);
+        // A negative value rounded to 0 keeps its sign.
+        assert!(round(-0.0001, 3.0).is_sign_negative());
+        assert_eq!(round(-0.0001, 3.0), 0.0);
+        assert_eq!(round(-2.6755, 3.0), -round(2.6755, 3.0));
+    }
+
+    #[test]
+    fn round_with_other_digits_and_special_values() {
+        assert_eq!(round(2.5, 0.0), 2.0); // nearbyint: half to even
+        assert_eq!(round(3.5, 0.0), 4.0);
+        assert_eq!(round(1234.5, -2.0), 1200.0);
+        assert_eq!(round(1e300, 3.0), 1e300); // no rounding needed
+        assert_eq!(round(0.1, 400.0), 0.1);
+        assert_eq!(round(123.0, -400.0), 0.0);
+        assert_eq!(round(f64::INFINITY, 3.0), f64::INFINITY);
+        assert!(round(f64::NAN, 3.0).is_nan());
+        assert!(round(1.0, f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn logb_and_pow_di_follow_c_and_r() {
+        assert_eq!(logb(1.0), 0.0);
+        assert_eq!(logb(0.75), -1.0);
+        assert_eq!(logb(1024.0), 10.0);
+        assert_eq!(logb(f64::MIN_POSITIVE), -1022.0);
+        assert_eq!(logb(f64::from_bits(1)), -1074.0); // the smallest subnormal
+        assert_eq!(logb(f64::from_bits(3)), -1073.0);
+        assert_eq!(pow_di(10.0, 3), 1000.0);
+        assert_eq!(pow_di(10.0, -2), 1.0 / 100.0);
+        assert_eq!(pow_di(10.0, 0), 1.0);
     }
 }

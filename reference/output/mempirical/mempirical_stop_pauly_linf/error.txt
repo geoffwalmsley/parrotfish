@@ -1,0 +1,1 @@
+Pauly_Linf requires Linf, K_l, and temp
