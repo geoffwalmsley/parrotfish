@@ -17,6 +17,10 @@
 //!   `GA::ga()` runs go through `parrotfish_core::ga`.
 //! - `ELEFAN_GA` (`parity/elefan_ga.rs`): the estimates, bounds, solutions, last population and
 //!   generator state `EXACT`, bit for bit; `Rn_max`, `phiL` and the fitness `CLOSE`.
+//! - `ELEFAN` (`parity/elefan.rs`): each fit's `Linf`, `K` and `agemax`, `score_mat`'s dimnames,
+//!   and the estimates' `Linf`, `K`, `ncohort` and `agemax` `EXACT`; `t_anchor`, `ESP`, the
+//!   scores, `phiL`, `Rn_max` and `ASP` `CLOSE`. R's `optimize()` and `as.character()` /
+//!   `as.numeric()` of doubles, which it rests on, `EXACT`, bit for bit.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -39,6 +43,8 @@ use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m
 use parrotfish_core::wide::{WideTable, read_wide_csv};
 use parrotfish_core::{CohortSeqError, Error, GaSettingError, LfqData, date_to_year_decimal};
 
+#[path = "parity/elefan.rs"]
+mod elefan;
 #[path = "parity/elefan_ga.rs"]
 mod elefan_ga;
 #[path = "parity/rrandom.rs"]
@@ -96,7 +102,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 8] = [
+const FAMILIES: [Family; 11] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -136,6 +142,21 @@ const FAMILIES: [Family; 8] = [
         name: "elefan_ga",
         r_function: "ELEFAN_GA",
         check: elefan_ga::check_elefan_ga,
+    },
+    Family {
+        name: "optimise",
+        r_function: "optimize (R's stats)",
+        check: elefan::check_optimise,
+    },
+    Family {
+        name: "ascharacter",
+        r_function: "as.character and as.numeric of doubles",
+        check: elefan::check_ascharacter,
+    },
+    Family {
+        name: "elefan",
+        r_function: "ELEFAN",
+        check: elefan::check_elefan,
     },
 ];
 
@@ -268,6 +289,13 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             }
             GaSettingError::EmptyPopulation | GaSettingError::NoVariables => return false,
         }),
+        Error::InvalidOptimizeInterval(message) => r_message == *message,
+        Error::InvalidCrossGrid { reason, .. } => r_message.contains(match reason {
+            CohortSeqError::NotFinite => "'from' must be a finite number",
+            CohortSeqError::WrongSign => "wrong sign in 'by' argument",
+            CohortSeqError::TooMany => "'by' argument is much too small",
+        }),
+        Error::NoElefanScore => r_message == "subscript out of bounds",
         _ => false,
     }
 }

@@ -59,6 +59,20 @@
 #   solution.csv   fit@solution, a row per solution; population.csv, fitness.csv: the last
 #                  generation's population and fitness
 #   state.csv      .Random.seed[-1] after the call
+# optimise (R's optimize(), on the functions in OPTIMISE_FUNCTIONS):
+#   input.csv      lower, upper, tol and maximum (name,value)
+#   evals.csv      every point optimize() evaluated the function at, in order (the last is the
+#                  extra call for the objective)
+#   result.csv     minimum (or maximum) and objective (name,value)
+# ascharacter (as.character() of doubles, and as.numeric() of the strings):
+#   values.csv     x, as.character(x), as.numeric(as.character(x))
+# elefan (ELEFAN):
+#   input.csv      the length-frequency data passed to ELEFAN (wide format, NA kept)
+#   args.csv       the arguments given (name,value; a vector repeats its name; dates YYYY-MM-DD)
+#   evals.csv      every call of lfqFitCurves, read by a trace on exit: par$Linf, par$K,
+#                  par$t_anchor, agemax, ESP (the last is the final fit with the estimates)
+#   score_mat.csv  score_mat, with R's dimnames (K down, Linf across)
+#   result.csv     par (Linf, K, t_anchor, C, ts, phiL), Rn_max, fESP, ncohort, agemax, ASP
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -569,6 +583,128 @@ run_elefan_ga <- function(case) {
               nrow(fit@solution), out$Rn_max, time))
 }
 
+# optimise: R's optimize() (stats, R 4.6.1: Brent_fmin in src/library/stats/src/optimize.c),
+# which ELEFAN calls with maximum = TRUE and tol = 0.001. The functions use + - * /, abs and
+# floor only, so the Rust test computes the same values bit for bit; each returns Inf, NaN or a
+# finite value as the case needs.
+OPTIMISE_FUNCTIONS <- list(
+  quad = function(x) (x - 1/3) * (x - 1/3),
+  quad_max = function(x) -(x - 0.7) * (x - 0.7) + 2,
+  abs_kink = function(x) abs(x - 0.3),
+  cubic = function(x) x * x * x - 2 * x,
+  steps = function(x) floor(7 * x),
+  steps_max = function(x) -abs(floor(10 * x) - 6),
+  flat = function(x) 0 * x,
+  edge = function(x) x,
+  wiggle = function(x) (x - 0.2) * (x - 0.5) * (x - 0.9) * (x - 0.3) + floor(50 * x) / 1000,
+  inf_right = function(x) if (x > 0.5) Inf else (x - 0.2) * (x - 0.2),
+  nan_left = function(x) if (x < 0.3) NaN else (x - 0.6) * (x - 0.6),
+  neg_inf = function(x) if (x > 0.9) -Inf else (x - 0.4) * (x - 0.4)
+)
+
+run_optimise <- function(case) {
+  dir <- case_dir("optimise", case$case)
+  f <- OPTIMISE_FUNCTIONS[[case$f]]
+  stopifnot(is.function(f))
+  lower <- eval_r(case$lower)
+  upper <- eval_r(case$upper)
+  maximum <- as.logical(case$maximum)
+  tol <- if (nzchar(case$tol)) eval_r(case$tol) else .Machine$double.eps^0.25
+  writeLines(c("name,value", paste0("lower,", num(lower)), paste0("upper,", num(upper)),
+               paste0("tol,", num(tol)), paste0("maximum,", maximum)),
+             file.path(dir, "input.csv"))
+  xs <- numeric(0)
+  g <- function(x) { xs <<- c(xs, x); f(x) }
+  res <- call_r(dir, case$case, function()
+    optimize(g, lower = lower, upper = upper, maximum = maximum, tol = tol))
+  if (is.null(res)) return(invisible())
+  writeLines(c("x", num(xs)), file.path(dir, "evals.csv"))
+  writeLines(c("name,value", paste(names(res), num(unlist(res)), sep = ",")),
+             file.path(dir, "result.csv"))
+  cat(sprintf("%-26s %d evaluations, %s %.10g\n", case$case, length(xs), names(res)[1], res[[1]]))
+}
+
+# ascharacter: R's as.character() of doubles (StringFromReal, src/main/printutils.c, with
+# formatReal at 15 digits) and as.numeric() of the strings (R_strtod, src/main/util.c), which
+# ELEFAN goes through when it takes Linf, K and t_anchor from the dimnames of its score matrix.
+run_ascharacter <- function(case) {
+  dir <- case_dir("ascharacter", case$case)
+  x <- eval_r(case$x)
+  stopifnot(is.double(x))
+  chr <- as.character(x)
+  stopifnot(!any(grepl(",", chr[!is.na(chr)])))
+  back <- as.numeric(chr)
+  writeLines(c("x,chr,num", paste(num(x), ifelse(is.na(chr), "NA", chr), num(back), sep = ",")),
+             file.path(dir, "values.csv"))
+  cat(sprintf("%-26s %d values\n", case$case, length(x)))
+}
+
+# elefan: ELEFAN(), the response surface analysis and K-scan. The arguments: an empty cell takes
+# R's default; Linf_fix, Linf_range, K_range, cross_date and cross_midLength are R expressions,
+# evaluated with the data as lfq. Every call of lfqFitCurves (every evaluation of optimise's
+# objective, and the final fit) is read by a trace on exit, and the traced run must give the same
+# results as the plain one.
+ELEFAN_ARGS <- c("Linf_fix", "Linf_range", "K_range", "C", "ts", "agemax", "cross_date",
+                 "cross_midLength")
+
+run_elefan <- function(case) {
+  dir <- case_dir("elefan", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  ev <- function(text) eval(str2lang(text), list(lfq = lfq), globalenv())
+  args <- list(lfq = lfq, MA = as.numeric(case$MA), addl.sqrt = as.logical(case$addl_sqrt),
+               flagging.out = as.logical(case$flagging_out), method = case$method,
+               cross.max = as.logical(case$cross_max),
+               hide.progressbar = TRUE, plot = FALSE, plot.score = FALSE)
+  given <- character(0)
+  for (name in ELEFAN_ARGS) {
+    if (!nzchar(case[[name]])) next
+    value <- ev(case[[name]])
+    args[[switch(name, cross_date = "cross.date", cross_midLength = "cross.midLength", name)]] <- value
+    given <- c(given, paste(name, if (inherits(value, "Date")) format(value, "%Y-%m-%d") else num(value),
+                            sep = ","))
+  }
+  writeLines(c("name,value", given), file.path(dir, "args.csv"))
+
+  # ELEFAN prints a message on stdout; the progress bar is hidden and nothing is plotted
+  run <- function() { capture.output(res <- do.call(ELEFAN, args)); res }
+  plain <- call_r(dir, case$case, run)
+  if (is.null(plain)) return(invisible())
+
+  pf <- new.env()
+  pf$rows <- list()
+  capture.output(suppressMessages(trace("lfqFitCurves", where = asNamespace("TropFishR"), print = FALSE,
+        exit = quote({
+          e <- get(".parrotfish_elefan", envir = globalenv())
+          e$rows[[length(e$rows) + 1L]] <- c(par$Linf, par$K, par$t_anchor, agemax, ESP)
+        }))))
+  assign(".parrotfish_elefan", pf, envir = globalenv())
+  traced <- tryCatch(suppressWarnings(run()),
+                     finally = suppressMessages(untrace("lfqFitCurves", where = asNamespace("TropFishR"))))
+  stopifnot(identical(traced[c("score_mat", "par", "Rn_max", "ncohort", "agemax")],
+                      plain[c("score_mat", "par", "Rn_max", "ncohort", "agemax")]))
+  rows <- do.call(rbind, pf$rows)
+  writeLines(c("Linf,K,t_anchor,agemax,ESP",
+               apply(rows, 1, function(r) paste(num(r), collapse = ","))),
+             file.path(dir, "evals.csv"))
+
+  sm <- plain$score_mat
+  writeLines(c(paste(c("K", colnames(sm)), collapse = ","),
+               vapply(seq_len(nrow(sm)), function(i) paste(c(rownames(sm)[i], num(sm[i, ])), collapse = ","), "")),
+             file.path(dir, "score_mat.csv"))
+  p <- plain$par
+  writeLines(c("name,value",
+               paste0(c("Linf", "K", "t_anchor", "C", "ts", "phiL"), ",",
+                      num(c(p$Linf, p$K, p$t_anchor, p$C, p$ts, p$phiL))),
+               paste0("Rn_max,", num(plain$Rn_max)), paste0("fESP,", num(plain$fESP)),
+               paste0("ncohort,", num(plain$ncohort)), paste0("agemax,", num(plain$agemax)),
+               paste0("ASP,", num(plain$ASP))),
+             file.path(dir, "result.csv"))
+  cat(sprintf("%-26s %d x %d grid, %d fits, Rn_max %.3f at Linf %g, K %g\n", case$case,
+              ncol(sm), nrow(sm), nrow(rows), plain$Rn_max, p$Linf, p$K))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -578,7 +714,10 @@ RUNNERS <- list(
   rrandom = run_rrandom,
   fitcurves = run_fitcurves,
   lfqcreate = run_lfqcreate,
-  elefan_ga = run_elefan_ga
+  elefan_ga = run_elefan_ga,
+  optimise = run_optimise,
+  ascharacter = run_ascharacter,
+  elefan = run_elefan
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

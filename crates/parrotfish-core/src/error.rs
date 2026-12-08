@@ -274,6 +274,38 @@ pub enum Error {
         /// The generation, from 1.
         iter: usize,
     },
+
+    /// The interval or tolerance of R's `optimize` is not valid. R: `optimize` stops with the
+    /// message given ("invalid 'xmin' value", "invalid 'xmax' value", "'xmin' not less than
+    /// 'xmax'", "invalid 'tol' value"), checked in that order.
+    #[error("optimize: {0}")]
+    InvalidOptimizeInterval(&'static str),
+
+    /// `ELEFAN`'s cross method cannot lay out the anchor times it looks the bin up in: R's
+    /// `seq(floor(min(yeardec) - agemax), ceiling(max(yeardec)), by = 0.01)` stops (an infinite
+    /// or NaN `agemax`, as from `K = 0`; a negative one, from a negative `K`; more than 2^31 - 1
+    /// steps, from a tiny `K`).
+    #[error(
+        "the cross method cannot lay out its anchor times from {from} to {to} by 0.01: {reason}"
+    )]
+    InvalidCrossGrid {
+        /// `floor(min(yeardec) - agemax)`.
+        from: f64,
+        /// `ceiling(max(yeardec))`.
+        to: f64,
+        /// Which of `seq()`'s checks fails.
+        reason: CohortSeqError,
+    },
+
+    /// `ELEFAN` got no `Linf` or no `K` value to score. R has no defined result.
+    #[error("ELEFAN needs at least one Linf and one K value")]
+    EmptyElefanGrid,
+
+    /// No cell of `ELEFAN`'s score matrix has a score, as when the data has no positive peak
+    /// (`ASP = 0`, so every score is 0/0). R: `max()` returns -Inf (with a warning), and
+    /// `which(score_mat == Rn_max, arr.ind = TRUE)[1, ]` stops with "subscript out of bounds".
+    #[error("no cell of the ELEFAN grid has a score (the data has no positive peak, ASP = 0)")]
+    NoElefanScore,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
