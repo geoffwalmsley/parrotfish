@@ -8,7 +8,8 @@
 //!
 //! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`;
 //!   R's errors.
-//! - `CLOSE`: `rcounts`, `ASP` and the VBGF's lengths, `|rust - r| <= 1e-12 |r| + 1e-12`.
+//! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths and `M_empirical`'s estimates,
+//!   `|rust - r| <= 1e-12 |r| + 1e-12`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -23,6 +24,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 use parrotfish_core::elefan::{RestructureOptions, Restructured, lfq_restructure};
 use parrotfish_core::growth::{VbgfParams, length_at_age};
+use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
 use parrotfish_core::{Error, LfqData, date_to_year_decimal};
 
@@ -78,7 +80,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 3] = [
+const FAMILIES: [Family; 4] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -93,6 +95,11 @@ const FAMILIES: [Family; 3] = [
         name: "date2yeardec",
         r_function: "date2yeardec",
         check: check_date2yeardec,
+    },
+    Family {
+        name: "mempirical",
+        r_function: "M_empirical",
+        check: check_mempirical,
     },
 ];
 
@@ -174,6 +181,15 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         )),
         Error::MissingFirstAge => r_message.contains("Either length L or age t has to be provided"),
         Error::MissingLinf => r_message.contains("You have to provide either Linf or Winf"),
+        // R's messages, two of which Rust corrects (TECHNICAL.md, "Errors")
+        Error::MissingMortalityInput { method, .. } => {
+            r_message
+                == match *method {
+                    "RikhterEfanov" => "RikhterEfanov requires K_l and tm50".to_owned(),
+                    "Then_tmax" => "Then_max requires tmax".to_owned(),
+                    _ => rust.to_string(),
+                }
+        }
         _ => false,
     }
 }
@@ -371,6 +387,139 @@ fn check_date2yeardec(_case: &Case, dir: &Path) -> Result<Checked, String> {
             line: format!("{0}/{0} identical", rows.len()),
             identical: rows.len(),
             values: rows.len(),
+        })
+    } else {
+        problems.truncate(10);
+        Err(problems.join("; "))
+    }
+}
+
+// ---- M_empirical -------------------------------------------------------------------------
+
+/// The inputs R passed to `M_empirical`: `inputs.csv`, `Bl.csv` and `method.csv`.
+fn read_mempirical_inputs(dir: &Path) -> Result<(EmpiricalInputs, Vec<EmpiricalMethod>), String> {
+    let mut inputs = EmpiricalInputs::default();
+    for line in read_column(&dir.join("inputs.csv"))? {
+        let (name, value) = line
+            .split_once(',')
+            .ok_or_else(|| format!("inputs.csv: '{line}'"))?;
+        if name == "schooling" {
+            inputs.schooling = match value {
+                "TRUE" => true,
+                "FALSE" => false,
+                other => return Err(format!("schooling must be TRUE or FALSE, got {other}")),
+            };
+            continue;
+        }
+        let value = Some(parse_r_number(value)?);
+        match name {
+            "Linf" => inputs.linf = value,
+            "Winf" => inputs.winf = value,
+            "K_l" => inputs.k_l = value,
+            "K_w" => inputs.k_w = value,
+            "temp" => inputs.temp = value,
+            "tmax" => inputs.tmax = value,
+            "tm50" => inputs.tm50 = value,
+            "GSI" => inputs.gsi = value,
+            "Wdry" => inputs.wdry = value,
+            "Wwet" => inputs.wwet = value,
+            other => return Err(format!("inputs.csv: unknown input {other}")),
+        }
+    }
+    if dir.join("Bl.csv").exists() {
+        inputs.bl = Some(
+            read_column(&dir.join("Bl.csv"))?
+                .iter()
+                .map(|v| parse_r_number(v))
+                .collect::<Result<_, _>>()?,
+        );
+    }
+    let method = read_column(&dir.join("method.csv"))?
+        .iter()
+        .map(|m| EmpiricalMethod::from_r_name(m).ok_or_else(|| format!("unknown method {m}")))
+        .collect::<Result<_, _>>()?;
+    Ok((inputs, method))
+}
+
+/// Compares estimates at `CLOSE`: R's NA is Rust's `None` or NaN, R's NaN is NaN.
+fn compare_estimate(what: &str, rust: Option<f64>, r: &str, problems: &mut Vec<String>) -> bool {
+    let r_value = match parse_r_number(r) {
+        Ok(v) => v,
+        Err(e) => {
+            problems.push(format!("{what}: {e}"));
+            return false;
+        }
+    };
+    let same = match (rust, r) {
+        (None, "NA") => true,
+        (None, _) => false,
+        (Some(a), "NA") => a.is_nan(),
+        (Some(a), _) => identical(a, r_value),
+    };
+    if !same && !rust.is_some_and(|a| a.is_finite() && r_value.is_finite() && close(a, r_value)) {
+        problems.push(format!("{what}: {rust:?} vs R {r}"));
+    }
+    same
+}
+
+fn check_mempirical(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let (inputs, method) = read_mempirical_inputs(dir)?;
+    let result = m_empirical(&inputs, &method);
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error);
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+
+    let mut problems = Vec::new();
+    let mut identical_n = 0;
+    let values = match &rust {
+        EmpiricalM::Estimates(rows) => {
+            let r_rows = read_column(&dir.join("M.csv"))
+                .map_err(|_| "R returned Gislason's data frame, Rust the matrix".to_owned())?;
+            if rows.len() != r_rows.len() {
+                return Err(format!("{} rows, R {}", rows.len(), r_rows.len()));
+            }
+            for (row, r_row) in rows.iter().zip(&r_rows) {
+                let (r_name, r_m) = r_row
+                    .rsplit_once(',')
+                    .ok_or_else(|| format!("M.csv: '{r_row}'"))?;
+                let name = row.name.unwrap_or("NA");
+                if name != r_name {
+                    problems.push(format!("row name '{name}' vs R '{r_name}'"));
+                }
+                if compare_estimate(name, row.m, r_m, &mut problems) {
+                    identical_n += 1;
+                }
+            }
+            rows.len()
+        }
+        EmpiricalM::SizeDependent { bl, ml } => {
+            let r_rows = read_column(&dir.join("Ml.csv"))
+                .map_err(|_| "R returned the matrix, Rust Gislason's data frame".to_owned())?;
+            if ml.len() != r_rows.len() {
+                return Err(format!("{} body lengths, R {}", ml.len(), r_rows.len()));
+            }
+            for ((&b, &m), r_row) in bl.iter().zip(ml).zip(&r_rows) {
+                let (r_b, r_m) = r_row
+                    .split_once(',')
+                    .ok_or_else(|| format!("Ml.csv: '{r_row}'"))?;
+                if !identical(b, parse_r_number(r_b)?) {
+                    problems.push(format!("Bl {b} vs R {r_b}"));
+                }
+                if compare_estimate(&format!("Ml at Bl = {b}"), Some(m), r_m, &mut problems) {
+                    identical_n += 1;
+                }
+            }
+            ml.len()
+        }
+    };
+    if problems.is_empty() {
+        Ok(Checked {
+            line: format!("M {identical_n}/{values} identical{warnings}"),
+            identical: identical_n,
+            values,
         })
     } else {
         problems.truncate(10);

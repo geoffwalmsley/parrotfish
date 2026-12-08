@@ -83,6 +83,16 @@ pub enum Error {
     #[error("Linf is missing (NaN)")]
     MissingLinf,
 
+    /// A method of `M_empirical` lacks one of the inputs it needs. R: `M_empirical` stops with
+    /// "<method> requires <inputs>" (TECHNICAL.md, "Errors", has R's exact messages).
+    #[error("{method} requires {requires}")]
+    MissingMortalityInput {
+        /// The method, by its R name (`"Pauly_Linf"`).
+        method: &'static str,
+        /// The inputs it needs, by their R names.
+        requires: &'static str,
+    },
+
     /// A CSV file could not be read.
     #[error("CSV line {line}: {message}")]
     Csv {

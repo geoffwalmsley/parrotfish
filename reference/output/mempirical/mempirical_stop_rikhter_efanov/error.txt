@@ -1,0 +1,1 @@
+RikhterEfanov requires K_l and tm50

@@ -1,0 +1,12 @@
+name,value
+Linf,25
+Winf,150
+K_l,1.2
+K_w,1
+temp,28
+tmax,4
+tm50,1
+GSI,0.050000000000000003
+Wdry,10
+Wwet,50
+schooling,FALSE

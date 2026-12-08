@@ -1,0 +1,34 @@
+case,method,Linf,Winf,K_l,K_w,temp,tmax,tm50,GSI,Wdry,Wwet,Bl,schooling,covers
+mempirical_example,"c('Pauly_Linf', 'Hoenig')",80,,0.5,,25,30,,,,,,,M_empirical example: Pauly's length equation and Hoenig's two equations
+mempirical_test_pauly_linf,'Pauly_Linf',80,,0.5,,25,,,,,,,,test-mortality.R: Pauly (1980) length equation
+mempirical_test_then_tmax,'Then_tmax',,,,,,20,,,,,,,test-mortality.R: Then (2015) tmax equation
+mempirical_test_missing_k_l,'AlversonCarney',,,,,,10,,,,,,,test-mortality.R: AlversonCarney stops without K_l
+mempirical_boot_then_growth,'Then_growth',alba_boot$bootRaw$Linf[1],,alba_boot$bootRaw$K[1],,,,,,,,,,test-bootstrap-assessment.R: Then_growth for the first resample of alba_boot
+mempirical_boot_pauly_linf,'Pauly_Linf',alba_boot$bootRaw$Linf[7],,alba_boot$bootRaw$K[7],,20,,,,,,,,"test-bootstrap-assessment.R: Pauly_Linf for the seventh resample of alba_boot, temp 20"
+mempirical_all_methods,"c('Then_growth', 'Then_tmax', 'Roff', 'RikhterEfanov', 'PetersonWroblewski', 'Pauly_Winf', 'Pauly_Linf', 'Lorenzen', 'Hoenig', 'GundersonDygert', 'AlversonCarney')",80,5000,0.5,0.4,25,30,3,0.1,200,1000,,,"Every method but Gislason, named in reverse: rows come in R's fixed order"
+mempirical_all_methods_small,"c('AlversonCarney', 'GundersonDygert', 'Hoenig', 'Lorenzen', 'Pauly_Linf', 'Pauly_Winf', 'PetersonWroblewski', 'RikhterEfanov', 'Roff', 'Then_tmax', 'Then_growth')",25,150,1.2,1,28,4,1,0.05,10,50,,,"Every method but Gislason: a small, short-lived tropical fish"
+mempirical_all_methods_large,"c('AlversonCarney', 'GundersonDygert', 'Hoenig', 'Lorenzen', 'Pauly_Linf', 'Pauly_Winf', 'PetersonWroblewski', 'RikhterEfanov', 'Roff', 'Then_tmax', 'Then_growth')",150,40000,0.15,0.12,8,60,12,0.2,5000,25000,,,"Every method but Gislason: a large, long-lived fish in cold water"
+mempirical_gunderson_dygert,'GundersonDygert',,,,,,,,0.1,,,,,GundersonDygert computes M but never stores it: the row is NA (and the matrix logical)
+mempirical_duplicates,"c('Hoenig', 'GundersonDygert', 'Hoenig', 'Roff', 'Roff')",,,0.6,,,12,2,0.08,,,,,Duplicated methods are computed once; each duplicate adds an NA row at the end
+mempirical_schooling,"c('Pauly_Linf', 'Pauly_Winf', 'Then_growth')",80,5000,0.5,0.4,25,,,,,,,TRUE,"schooling multiplies Pauly's rounded estimates by 0.8, so they are not rounded"
+mempirical_gislason,'Gislason',80,,0.5,,,,,,,,"seq(1, 100, 0.25)",,Gislason over a vector of body lengths: R's vectorised exp()
+mempirical_gislason_one_length,'Gislason',120,,0.3,,,,,,,,40,,Gislason for one body length: C's exp()
+mempirical_gislason_with_others,"c('Hoenig', 'Gislason', 'Then_growth')",80,,0.5,,,30,,,,,"c(10, 20, 40)",,Gislason replaces the other methods' estimates with its data frame
+mempirical_gislason_no_lengths,'Gislason',80,,0.5,,,,,,,,numeric(0),,Gislason with an empty Bl: an empty data frame
+mempirical_rikhter_efanov_old,'RikhterEfanov',,,,,,,40,,,,,,"RikhterEfanov needs no K_l (its message says it does), and gives a negative M for a late maturity"
+mempirical_na_inputs,"c('Hoenig', 'Then_growth')",NA,,0.5,,,NA,,,,,,,NA inputs are not NULL: the estimates are NA
+mempirical_zero_inputs,"c('Hoenig', 'Lorenzen', 'PetersonWroblewski', 'Then_tmax')",,,,,,0,,,0,0,,,Zero inputs: R's ^ and log() of 0 give infinite estimates
+mempirical_negative_temp,'Pauly_Linf',80,,0.5,,-2,,,,,,,,"A negative temperature: log10() gives NaN, and R warns"
+mempirical_no_methods,character(0),80,,0.5,,,,,,,,,,No methods: an empty matrix
+mempirical_stop_gislason,'Gislason',80,,0.5,,,,,,,,,,Gislason stops without Bl
+mempirical_stop_gunderson_dygert,'GundersonDygert',,,,,,,,,,,,,GundersonDygert stops without GSI
+mempirical_stop_hoenig,'Hoenig',,,,,,,,,,,,,Hoenig stops without tmax
+mempirical_stop_lorenzen,'Lorenzen',,,,,,,,,,,,,Lorenzen stops without Wwet
+mempirical_stop_pauly_linf,'Pauly_Linf',80,,0.5,,,,,,,,,,Pauly_Linf stops without temp
+mempirical_stop_pauly_winf,'Pauly_Winf',,,,0.4,25,,,,,,,,Pauly_Winf stops without Winf
+mempirical_stop_peterson_wroblewski,'PetersonWroblewski',,,,,,,,,,,,,PetersonWroblewski stops without Wdry
+mempirical_stop_rikhter_efanov,'RikhterEfanov',,,0.5,,,,,,,,,,RikhterEfanov stops without tm50
+mempirical_stop_roff,'Roff',,,,,,,3,,,,,,Roff stops without K_l
+mempirical_stop_then_tmax,'Then_tmax',,,,,,,,,,,,,Then_tmax stops without tmax (R's message says Then_max)
+mempirical_stop_then_growth,'Then_growth',,,0.5,,,,,,,,,,Then_growth stops without Linf
+mempirical_stop_order,"c('Then_growth', 'AlversonCarney')",,,,,,,,,,,,,"Several methods lack inputs: R stops for the first in its own order, not the order of method"

@@ -24,6 +24,12 @@
 #   Lt.csv         the lengths at age
 # date2yeardec:
 #   yeardec.csv    the dates (YYYY-MM-DD) and their decimal years
+# mempirical (M_empirical):
+#   method.csv     the methods passed to M_empirical
+#   inputs.csv     the scalar inputs passed (name,value; schooling as TRUE or FALSE)
+#   Bl.csv         the body lengths passed, if any
+#   M.csv          the matrix of estimates (name,M; the row names, NA for an unnamed row)
+#   Ml.csv         instead of M.csv, Gislason's data frame (Bl,Ml)
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -154,11 +160,55 @@ run_date2yeardec <- function(case) {
   cat(sprintf("%-26s %d dates\n", case$case, length(dates)))
 }
 
+# M_empirical's inputs: an empty cell leaves the argument NULL, "NA" passes NA, anything else
+# is an R expression. method and Bl are R expressions too.
+MEMPIRICAL_INPUTS <- c("Linf", "Winf", "K_l", "K_w", "temp", "tmax", "tm50", "GSI", "Wdry", "Wwet")
+
+run_mempirical <- function(case) {
+  dir <- case_dir("mempirical", case$case)
+  args <- list()
+  for (name in MEMPIRICAL_INPUTS) {
+    cell <- case[[name]]
+    if (is.na(cell)) args[[name]] <- NA_real_
+    else if (nzchar(cell)) args[[name]] <- eval_r(cell)
+    stopifnot(is.null(args[[name]]) || (is.numeric(args[[name]]) && length(args[[name]]) == 1))
+  }
+  args$schooling <- if (nzchar(case$schooling)) as.logical(case$schooling) else FALSE
+  method <- eval_r(case$method)
+  stopifnot(is.character(method))
+  if (nzchar(case$Bl)) {
+    args$Bl <- eval_r(case$Bl)
+    stopifnot(is.numeric(args$Bl))
+    writeLines(c("Bl", num(args$Bl)), file.path(dir, "Bl.csv"))
+  }
+  scalars <- args[MEMPIRICAL_INPUTS[MEMPIRICAL_INPUTS %in% names(args)]]
+  writeLines(c("name,value", paste(names(scalars), num(unlist(scalars)), sep = ","),
+               paste0("schooling,", args$schooling)),
+             file.path(dir, "inputs.csv"))
+  writeLines(c("method", method), file.path(dir, "method.csv"))
+
+  res <- call_r(dir, case$case, function() do.call(M_empirical, c(args, list(method = method))))
+  if (is.null(res)) return(invisible())
+  if (is.data.frame(res)) {
+    stopifnot(identical(names(res), c("Bl", "Ml")))
+    writeLines(c("Bl,Ml", paste(num(res$Bl), num(res$Ml), sep = ",")), file.path(dir, "Ml.csv"))
+    cat(sprintf("%-26s %d body lengths\n", case$case, nrow(res)))
+  } else {
+    stopifnot(is.matrix(res), ncol(res) == 1)
+    rn <- rownames(res)
+    stopifnot(!any(grepl(",", rn)))
+    writeLines(c("name,M", paste(ifelse(is.na(rn), "NA", rn), num(as.numeric(res[, 1])), sep = ",")),
+               file.path(dir, "M.csv"))
+    cat(sprintf("%-26s %d estimates\n", case$case, nrow(res)))
+  }
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
   vbgf = run_vbgf,
-  date2yeardec = run_date2yeardec
+  date2yeardec = run_date2yeardec,
+  mempirical = run_mempirical
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
