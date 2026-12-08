@@ -132,7 +132,7 @@ fn summary(qr: &[f64], n: usize, fit: &Dqrls, fitted: &[f64], rdf: usize) -> (Ve
     #[allow(clippy::cast_precision_loss)] // a count of cases
     let pval: Vec<f64> = tval
         .iter()
-        .map(|t| 2.0 * pt(t.abs(), rdf as f64, false))
+        .map(|t| 2.0 * pt(t.abs(), rdf as f64, false, false))
         .collect();
     let mut matrix = Vec::with_capacity(4 * p);
     matrix.extend_from_slice(est);

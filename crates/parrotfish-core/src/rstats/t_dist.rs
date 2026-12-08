@@ -1,116 +1,286 @@
-//! Student's t distribution as R computes it (R 4.6.1, `src/nmath/`): the quantile `qt` (its
-//! algorithm ported from `qt.c`, with `qnorm.c`, `dt.c`, `stirlerr.c` and `bd0.c`), and the
-//! upper tail probability `pt`, for whole degrees of freedom.
-//!
-//! R's `pt` calls `pbeta`, that is TOMS 708's `bratio` (`toms708.c`, 2300 lines), which is not
-//! ported: [`pt`] sums the closed-form series of Abramowitz and Stegun (26.7.3, 26.7.4) for
-//! whole degrees of freedom instead. Both are accurate to about 1e-15, so `qt`'s Newton steps,
-//! which call `pt`, end within a few units in the last place of R's quantile (TECHNICAL.md,
-//! "Differences between Rust and R").
+//! Student's t distribution as R computes it (R 4.6.1, `src/nmath/`): the distribution
+//! function [`pt`] (`pt.c`, on [`pbeta`]: TOMS 708's `bratio`) and the quantile [`qt`]
+//! (`qt.c`: Hill's (1970) approximation, refined by Taylor steps on `pt` and the density `dt`,
+//! `dt.c`), with every argument R's have.
 
-use std::f64::consts::{FRAC_PI_2, LN_2, PI};
+#![allow(
+    clippy::neg_cmp_op_on_partial_ord, // C's loop conditions, which stop on NaN
+    clippy::assign_op_pattern,         // R's order of operations
+)]
+
+use std::f64::consts::{FRAC_1_PI, FRAC_PI_2, LN_2, PI, SQRT_2};
+
+use super::gamma::{bd0, lbeta, stirlerr};
+use super::normal::{dt_qiv, pnorm, q_p01_boundaries, qnorm};
+use super::toms708::pbeta;
 
 /// `M_1_SQRT_2PI`: 1/sqrt(2 pi).
 const M_1_SQRT_2PI: f64 = 0.398_942_280_401_432_677_939_946_059_934;
 
-/// R's `qt(p, df)` with `lower.tail = TRUE` (`qt.c`), for whole degrees of freedom: NaN for
-/// `df = 0` (R also warns), `-Inf` at `p = 0`, `Inf` at `p = 1`, NaN outside 0 to 1.
+/// R's `pt(q, df, lower.tail, log.p)` (`pt.c`): `P(T <= x)` for Student's t with `n` degrees
+/// of freedom (`P(T > x)` with `lower_tail = false`; its logarithm with `log_p`).
 ///
-/// One degree of freedom takes the Cauchy quantile, two their closed form, more Hill's (1970)
-/// approximation, refined by up to 10 Taylor steps on [`pt`] as R does.
-#[allow(clippy::float_cmp, clippy::many_single_char_names)] // as in R's C
-pub fn qt(p: f64, df: u32) -> f64 {
-    let ndf = f64::from(df);
-    if p.is_nan() {
-        return p;
+/// NaN if `x` or `n` is NaN (R returns `x + n`, so NA stays NA) and for `n <= 0` (R warns);
+/// R's `pnorm` for infinite `n`. Otherwise `pbeta(x^2/(n + x^2), 1/2, n/2)` (upper tail) for
+/// `x^2 < n`, else `pbeta(1/(1 + x^2/n), n/2, 1/2)`, halved; and, where `x^2 > 1e100 n`,
+/// Abramowitz and Stegun 26.5.4 with `lbeta`. R 4.6.1 no longer takes the normal approximation
+/// for `n > 4e5` (it is compiled out, `#ifdef R_version_le_260`).
+#[allow(clippy::float_cmp)] // as in R's C
+pub fn pt(x: f64, n: f64, lower_tail: bool, log_p: bool) -> f64 {
+    if x.is_nan() || n.is_nan() {
+        return x + n;
     }
-    // R_Q_P01_boundaries(p, ML_NEGINF, ML_POSINF)
-    if !(0.0..=1.0).contains(&p) {
+    if n <= 0.0 {
         return f64::NAN;
     }
-    if p == 0.0 {
-        return f64::NEG_INFINITY;
+    if !x.is_finite() {
+        // (x < 0) ? R_DT_0 : R_DT_1
+        let (d0, d1) = if log_p {
+            (f64::NEG_INFINITY, 0.0)
+        } else {
+            (0.0, 1.0)
+        };
+        return if (x < 0.0) == lower_tail { d0 } else { d1 };
     }
-    if p == 1.0 {
-        return f64::INFINITY;
+    if !n.is_finite() {
+        return pnorm(x, lower_tail, log_p);
     }
-    // if (ndf <= 0) ML_WARN_return_NAN; (ndf < 1: only 0 here)
-    if df == 0 {
+
+    let nx = 1.0 + (x / n) * x;
+    let val = if nx > 1e100 {
+        // <==>  x*x > 1e100 * n: danger of underflow. So use Abramowitz & Stegun 26.5.4
+        // pbeta(z, a, b) ~ z^a(1-z)^b / aB(a,b) ~ z^a / aB(a,b), with z = 1/nx, a = n/2, b = 1/2
+        let lval = -0.5 * n * (2.0 * x.abs().ln() - n.ln()) - lbeta(0.5 * n, 0.5) - (0.5 * n).ln();
+        if log_p { lval } else { lval.exp() }
+    } else if n > x * x {
+        pbeta(x * x / (n + x * x), 0.5, n / 2.0, false, log_p)
+    } else {
+        pbeta(1.0 / nx, n / 2.0, 0.5, true, log_p)
+    };
+
+    // Use "1 - v"  if	lower_tail  and	 x > 0 (but not both):
+    let lower_tail = if x <= 0.0 { !lower_tail } else { lower_tail };
+
+    if log_p {
+        if lower_tail {
+            (-0.5 * val.exp()).ln_1p()
+        } else {
+            val - LN_2 // = log(.5* pbeta(....))
+        }
+    } else {
+        let val = val / 2.0;
+        // R_D_Cval(val)
+        if lower_tail { 0.5 - val + 0.5 } else { val }
+    }
+}
+
+/// R's `qt(p, df, lower.tail, log.p)` (`qt.c`): the quantile of Student's t with `ndf` degrees
+/// of freedom.
+///
+/// NaN for NaN arguments (R returns `p + ndf`), for `p` outside `[0, 1]` (`(-Inf, 0]` with
+/// `log_p`) and for `ndf <= 0` (R warns); the infinities at the ends. For `ndf < 1`, R inverts
+/// [`pt`] by bisection; above `1e20` it takes `qnorm`; at `ndf` within `1e-12` of 2 and below
+/// `1 + 1e-12` closed forms (the latter through `tanpi`); otherwise Hill's (1970)
+/// approximation, refined by up to 10 Taylor steps of order 2 on `pt` and `dt`, which stop
+/// once a step is below `1e-14 * |q|`.
+#[allow(clippy::float_cmp, clippy::too_many_lines)] // as in R's C
+pub fn qt(p: f64, ndf: f64, lower_tail: bool, log_p: bool) -> f64 {
+    const EPS: f64 = 1.0e-12;
+
+    if p.is_nan() || ndf.is_nan() {
+        return p + ndf;
+    }
+    if let Some(boundary) = q_p01_boundaries(p, lower_tail, log_p, f64::NEG_INFINITY, f64::INFINITY)
+    {
+        return boundary;
+    }
+    if ndf <= 0.0 {
         return f64::NAN;
     }
-    let eps = 1e-12;
-    // neg = P < 0.5 for the lower tail; P = 2 * min(p, 1 - p)
-    let neg = p < 0.5;
-    let big_p = if neg { 2.0 * p } else { 2.0 * (0.5 - p + 0.5) };
+
+    if ndf < 1.0 {
+        return qt_bisect(p, ndf, lower_tail, log_p);
+    }
+
+    if ndf > 1e20 {
+        return qnorm(p, lower_tail, log_p);
+    }
+
+    let mut big_p = if log_p { p.exp() } else { p }; // R_D_qIv(p): if exp(p) underflows, we fix below
+
+    let neg = (!lower_tail || big_p < 0.5) && (lower_tail || big_p > 0.5);
+    let is_neg_lower = lower_tail == neg; // both TRUE or FALSE == !xor
+    big_p = if neg {
+        2.0 * if log_p {
+            if lower_tail { big_p } else { -p.exp_m1() }
+        } else if lower_tail {
+            p // R_D_Lval(p)
+        } else {
+            0.5 - p + 0.5
+        }
+    } else {
+        2.0 * if log_p {
+            if lower_tail { -p.exp_m1() } else { big_p }
+        } else if lower_tail {
+            0.5 - p + 0.5 // R_D_Cval(p)
+        } else {
+            p
+        }
+    };
+    // 0 <= P <= 1 ; P = 2*min(P', 1 - P')  in all cases
+
     let q;
-    if (ndf - 2.0).abs() < eps {
+    if (ndf - 2.0).abs() < EPS {
         // df ~= 2
         q = if big_p > f64::MIN_POSITIVE {
             if 3.0 * big_p < f64::EPSILON {
+                // P ~= 0
                 1.0 / big_p.sqrt()
             } else if big_p > 0.9 {
+                // P ~= 1
                 (1.0 - big_p) * (2.0 / (big_p * (2.0 - big_p))).sqrt()
             } else {
+                // eps/3 <= P <= 0.9
                 (2.0 / (big_p * (2.0 - big_p)) - 2.0).sqrt()
+            }
+        } else if log_p {
+            // P << 1, q = 1/sqrt(P) = ...
+            if is_neg_lower {
+                (-p / 2.0).exp() / SQRT_2
+            } else {
+                1.0 / (-p.exp_m1()).sqrt()
             }
         } else {
             f64::INFINITY
         };
-    } else if ndf < 1.0 + eps {
-        // df ~= 1: Cauchy
+    } else if ndf < 1.0 + EPS {
+        // df ~= 1  (df < 1 excluded above): Cauchy
         q = if big_p == 1.0 {
-            0.0
+            0.0 // some versions of tanpi give Inf, some NaN
         } else if big_p > 0.0 {
-            1.0 / tanpi(big_p / 2.0)
+            1.0 / tanpi(big_p / 2.0) // == - tan((P+1) * M_PI_2) -- suffers for P ~= 0
+        } else if log_p {
+            // P = 0, but maybe = 2*exp(p) !  1/tan(e) ~ 1/e
+            if is_neg_lower {
+                FRAC_1_PI * (-p).exp()
+            } else {
+                -1.0 / (PI * p.exp_m1())
+            }
         } else {
             f64::INFINITY
         };
     } else {
-        q = qt_hill(p, ndf, big_p, neg);
+        // usual case;  including, e.g.,  df = 1.1
+        q = qt_hill(p, ndf, big_p, lower_tail, log_p, is_neg_lower);
     }
     if neg { -q } else { q }
 }
 
+/// `qt.c`'s inversion of `pt` for `0 < ndf < 1` ("based on qnt"): bounds by doubling, then
+/// interval halving.
+fn qt_bisect(p: f64, ndf: f64, lower_tail: bool, log_p: bool) -> f64 {
+    const ACCU: f64 = 1e-13;
+    const EPS: f64 = 1e-11; // must be > accu
+
+    let p = dt_qiv(p, lower_tail, log_p);
+
+    // Invert pt(.) : 1. finding an upper and lower bound
+    if p > 1.0 - f64::EPSILON {
+        return f64::INFINITY;
+    }
+    let mut pp = fmin2(1.0 - f64::EPSILON, p * (1.0 + EPS));
+    let mut ux = 1.0;
+    while ux < f64::MAX && pt(ux, ndf, true, false) < pp {
+        ux *= 2.0;
+    }
+    pp = p * (1.0 - EPS);
+    let mut lx = -1.0;
+    while lx > -f64::MAX && pt(lx, ndf, true, false) > pp {
+        lx *= 2.0;
+    }
+
+    // 2. interval (lx,ux)  halving; regula falsi failed on qt(0.1, 0.1)
+    let mut iter = 0;
+    loop {
+        let nx = 0.5 * (lx + ux);
+        if pt(nx, ndf, true, false) > p {
+            ux = nx;
+        } else {
+            lx = nx;
+        }
+        // while ((ux - lx) / fabs(nx) > accu && ++iter < 1000)
+        if !((ux - lx) / nx.abs() > ACCU) {
+            break;
+        }
+        iter += 1;
+        if iter >= 1000 {
+            break; // (R warns: full precision may not have been achieved)
+        }
+    }
+    0.5 * (lx + ux)
+}
+
+/// R's `fmin2(x, y)` (`fmin2.c`): NaN if either is, else the smaller.
+fn fmin2(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() {
+        return x + y;
+    }
+    if x < y { x } else { y }
+}
+
 /// The usual case of `qt.c` (`df > 1`, not 2): Hill's approximation and the Taylor steps.
 #[allow(clippy::many_single_char_names)] // R's names
-fn qt_hill(p: f64, ndf: f64, big_p: f64, is_neg_lower: bool) -> f64 {
-    let mut x;
-    let mut y;
+fn qt_hill(p: f64, ndf: f64, big_p: f64, lower_tail: bool, log_p: bool, is_neg_lower: bool) -> f64 {
+    let mut x = 0.0;
+    let mut y = 0.0;
     let mut log_p2 = 0.0;
     let a = 1.0 / (ndf - 0.5);
     let b = 48.0 / (a * a);
     let mut c = ((20700.0 * a / b - 98.0) * a - 16.0) * a + 96.36;
     let d = ((94.5 / (b + c) - 3.0) / b + 1.0) * (a * FRAC_PI_2).sqrt() * ndf;
-    // P_ok1 = P > DBL_MIN || !log_p: TRUE without log_p
-    y = (d * big_p).powf(2.0 / ndf);
-    let p_ok = y >= f64::EPSILON;
+
+    let p_ok1 = big_p > f64::MIN_POSITIVE || !log_p;
+    let mut p_ok = p_ok1; // when true (after check below), use "normal scale": log_p=FALSE
+    if p_ok1 {
+        y = (d * big_p).powf(2.0 / ndf);
+        p_ok = y >= f64::EPSILON;
+    }
     if !p_ok {
+        // log.p && P very.small  ||  (d*P)^(2/df) =: y < eps_c
         // log_P2 = is_neg_lower ? R_D_log(p) : R_D_LExp(p) == log(P / 2)
-        log_p2 = if is_neg_lower { p.ln() } else { (-p).ln_1p() };
+        log_p2 = if is_neg_lower {
+            if log_p { p } else { p.ln() }
+        } else if log_p {
+            r_log1_exp(p)
+        } else {
+            (-p).ln_1p()
+        };
         x = (d.ln() + LN_2 + log_p2) / ndf;
         y = (2.0 * x).exp();
-    } else {
-        x = 0.0;
     }
+
     let mut q;
     if (ndf < 2.1 && big_p > 0.5) || y > 0.05 + a {
-        // Asymptotic inverse expansion about the normal
+        // P > P0(df): Asymptotic inverse expansion about normal
         x = if p_ok {
-            qnorm(0.5 * big_p)
+            qnorm(0.5 * big_p, true, false)
         } else {
-            qnorm_log(log_p2)
+            // log_p && P underflowed
+            qnorm(log_p2, lower_tail, true)
         };
         y = x * x;
         if ndf < 5.0 {
             c += 0.3 * (ndf - 4.5) * (x + 0.6);
         }
-        c += (((0.05 * d * x - 5.0) * x - 7.0) * x - 2.0) * x + b; // c = (...) * x + b + c
+        c = (((0.05 * d * x - 5.0) * x - 7.0) * x - 2.0) * x + b + c;
         y = (((((0.4 * y + 6.3) * y + 36.0) * y + 94.5) / c - y - 3.0) / b + 1.0) * x;
         y = (a * y * y).exp_m1();
         q = (ndf * y).sqrt();
     } else if !p_ok && x < -LN_2 * f64::from(f64::MANTISSA_DIGITS) {
+        // 0.5* log(DBL_EPSILON): y above might have underflown
         q = ndf.sqrt() * (-x).exp();
     } else {
+        // re-use 'y' from above
         y = ((1.0 / (((ndf + 6.0) / (ndf * y) - 0.089 * d - 0.822) * (ndf + 2.0) * 3.0)
             + 0.5 / (ndf + 4.0))
             * y
@@ -121,37 +291,91 @@ fn qt_hill(p: f64, ndf: f64, big_p: f64, is_neg_lower: bool) -> f64 {
         q = (ndf * y).sqrt();
     }
 
-    // 2-term Taylor expansion improvement (1-term = Newton), as Hill (1981)
-    let m = ((f64::MAX / 2.0).sqrt() - ndf).abs();
-    let mut it = 0;
-    loop {
-        it += 1;
-        if it > 10 {
-            break;
-        }
-        let dy = dt(q, ndf);
-        if dy <= 0.0 || dy.is_nan() {
-            break;
-        }
-        let x = (pt(q, ndf, false) - big_p / 2.0) / dy;
-        if !x.is_finite() || x.abs() <= 1e-14 * q.abs() {
-            break;
-        }
-        let f = if q.abs() < m {
-            q * (ndf + 1.0) / (2.0 * (q * q + ndf))
-        } else {
-            (ndf + 1.0) / (2.0 * (q + ndf / q))
-        };
-        let del_q = x * (1.0 + x * f);
-        if del_q.is_finite() && (q + del_q).is_finite() {
-            q += del_q;
-        } else if (q + x).is_finite() {
-            q += x;
-        } else {
-            break;
+    // Now apply 2-term Taylor expansion improvement (1-term = Newton): as by Hill (1981)
+    if p_ok1 {
+        let m = ((f64::MAX / 2.0).sqrt() - ndf).abs();
+        let mut it = 0;
+        loop {
+            // while(it++ < 10 && (y = dt(q, ndf, FALSE)) > 0 &&
+            //       R_FINITE(x = (pt(q, ndf, FALSE, FALSE) - P/2) / y) && fabs(x) > 1e-14*fabs(q))
+            let go = it < 10;
+            it += 1;
+            if !go {
+                break;
+            }
+            y = dt(q, ndf);
+            if !(y > 0.0) {
+                break;
+            }
+            x = (pt(q, ndf, false, false) - big_p / 2.0) / y;
+            if !x.is_finite() || !(x.abs() > 1e-14 * q.abs()) {
+                break;
+            }
+            // Newton (=Taylor 1 term):  q += x;  Taylor 2-term :
+            let f = if q.abs() < m {
+                q * (ndf + 1.0) / (2.0 * (q * q + ndf))
+            } else {
+                (ndf + 1.0) / (2.0 * (q + ndf / q))
+            };
+            let del_q = x * (1.0 + x * f);
+            if del_q.is_finite() && (q + del_q).is_finite() {
+                q += del_q;
+            } else if x.is_finite() && (q + x).is_finite() {
+                q += x;
+            } else {
+                break; // cannot improve  q  with a Newton/Taylor step
+            }
         }
     }
     q
+}
+
+/// `dpq.h`'s `R_Log1_Exp(x)`: `log(1 - exp(x))`.
+fn r_log1_exp(x: f64) -> f64 {
+    if x > -LN_2 {
+        (-x.exp_m1()).ln()
+    } else {
+        (-x.exp()).ln_1p()
+    }
+}
+
+/// R's `dt(x, n, give_log = FALSE)` (`dt.c`): the density of Student's t, for finite `n`
+/// (R's `dnorm` for infinite `n` is not ported: `qt` returns `qnorm` above `1e20` and so never
+/// asks for it; NaN here).
+fn dt(x: f64, n: f64) -> f64 {
+    if x.is_nan() || n.is_nan() {
+        return x + n;
+    }
+    if n <= 0.0 || !n.is_finite() {
+        return f64::NAN;
+    }
+    if !x.is_finite() {
+        return 0.0;
+    }
+    let t = -bd0(n / 2.0, (n + 1.0) / 2.0) + stirlerr((n + 1.0) / 2.0) - stirlerr(n / 2.0);
+    let x2n = x * x / n; // in  [0, Inf]
+    let lrg_x2n = x2n > 1.0 / f64::EPSILON;
+    let (u, l_x2n);
+    let mut ax = 0.0;
+    if lrg_x2n {
+        // large x^2/n :
+        ax = x.abs();
+        l_x2n = ax.ln() - n.ln() / 2.0; // = log(x2n)/2 = 1/2 * log(x^2 / n)
+        u = n * l_x2n; //  log(1 + x2n) * n/2 =  n * log(1 + x2n)/2
+    } else if x2n > 0.2 {
+        l_x2n = (1.0 + x2n).ln() / 2.0;
+        u = n * l_x2n;
+    } else {
+        l_x2n = x2n.ln_1p() / 2.0;
+        u = -bd0(n / 2.0, (n + x * x) / 2.0) + x * x / 2.0;
+    }
+    // else :  if(lrg_x2n) : sqrt(1 + 1/x2n) ='= sqrt(1) = 1
+    let i_sqrt = if lrg_x2n {
+        n.sqrt() / ax
+    } else {
+        (-l_x2n).exp()
+    };
+    (t - u).exp() * M_1_SQRT_2PI * i_sqrt
 }
 
 /// R's `Rtanpi(x)` (`cospi.c`): `tan(pi x)`, exact at multiples of 1/4. glibc 2.39, in the R
@@ -183,599 +407,252 @@ fn tanpi(x: f64) -> f64 {
     }
 }
 
-/// R's `qnorm(p, 0, 1)` (`qnorm.c`, Wichura's AS 241) for `0 < p < 1`, lower tail.
-#[allow(clippy::excessive_precision, clippy::unreadable_literal)] // R's coefficients
-fn qnorm(p: f64) -> f64 {
-    let q = p - 0.5;
-    if q.abs() <= 0.425 {
-        let r = 0.180625 - q * q;
-        return q
-            * (((((((r * 2509.0809287301226727 + 33430.575583588128105) * r
-                + 67265.770927008700853)
-                * r
-                + 45921.953931549871457)
-                * r
-                + 13731.693765509461125)
-                * r
-                + 1971.5909503065514427)
-                * r
-                + 133.14166789178437745)
-                * r
-                + 3.387132872796366608)
-            / (((((((r * 5226.495278852854561 + 28729.085735721942674) * r
-                + 39307.89580009271061)
-                * r
-                + 21213.794301586595867)
-                * r
-                + 5394.1960214247511077)
-                * r
-                + 687.1870074920579083)
-                * r
-                + 42.313330701600911252)
-                * r
-                + 1.0);
-    }
-    // r = sqrt(-log(min(p, 1 - p)))
-    let lp = if q > 0.0 {
-        (0.5 - p + 0.5).ln()
-    } else {
-        p.ln()
-    };
-    let val = qnorm_tail(lp);
-    if q < 0.0 { -val } else { val }
-}
-
-/// R's `qnorm(lp, 0, 1, lower.tail = TRUE, log.p = TRUE)` for `lp = log(p)`, `p` below 0.075:
-/// `qt`'s fallback when `(d P)^(2/df)` underflows, beyond any `p` the ported methods pass.
-fn qnorm_log(lp: f64) -> f64 {
-    -qnorm_tail(lp)
-}
-
-/// The tail branches of AS 241 (`qnorm.c`) for `lp = log(min(p, 1 - p))`: the deviate's
-/// magnitude.
-#[allow(clippy::excessive_precision, clippy::unreadable_literal)] // R's coefficients
-fn qnorm_tail(lp: f64) -> f64 {
-    let mut r = (-lp).sqrt();
-    if r <= 5.0 {
-        r += -1.6;
-        (((((((r * 7.7454501427834140764e-4 + 0.0227238449892691845833) * r
-            + 0.24178072517745061177)
-            * r
-            + 1.27045825245236838258)
-            * r
-            + 3.64784832476320460504)
-            * r
-            + 5.7694972214606914055)
-            * r
-            + 4.6303378461565452959)
-            * r
-            + 1.42343711074968357734)
-            / (((((((r * 1.05075007164441684324e-9 + 5.475938084995344946e-4) * r
-                + 0.0151986665636164571966)
-                * r
-                + 0.14810397642748007459)
-                * r
-                + 0.68976733498510000455)
-                * r
-                + 1.6763848301838038494)
-                * r
-                + 2.05319162663775882187)
-                * r
-                + 1.0)
-    } else if r <= 27.0 {
-        r += -5.0;
-        (((((((r * 2.01033439929228813265e-7 + 2.71155556874348757815e-5) * r
-            + 0.0012426609473880784386)
-            * r
-            + 0.026532189526576123093)
-            * r
-            + 0.29656057182850489123)
-            * r
-            + 1.7848265399172913358)
-            * r
-            + 5.4637849111641143699)
-            * r
-            + 6.6579046435011037772)
-            / (((((((r * 2.04426310338993978564e-15 + 1.4215117583164458887e-7) * r
-                + 1.8463183175100546818e-5)
-                * r
-                + 7.868691311456132591e-4)
-                * r
-                + 0.0148753612908506148525)
-                * r
-                + 0.13692988092273580531)
-                * r
-                + 0.59983220655588793769)
-                * r
-                + 1.0)
-    } else if r >= 6.4e8 {
-        r * std::f64::consts::SQRT_2
-    } else {
-        let two_pi = 2.0 * PI;
-        let s2 = -2.0 * lp;
-        let mut x2 = s2 - (two_pi * s2).ln();
-        if r < 36000.0 {
-            x2 = s2 - (two_pi * x2).ln() - 2.0 / (2.0 + x2);
-            if r < 840.0 {
-                x2 = s2 - (two_pi * x2).ln()
-                    + 2.0 * (-(1.0 - 1.0 / (4.0 + x2)) / (2.0 + x2)).ln_1p();
-                if r < 109.0 {
-                    x2 = s2 - (two_pi * x2).ln()
-                        + 2.0
-                            * (-(1.0 - (1.0 - 5.0 / (6.0 + x2)) / (4.0 + x2)) / (2.0 + x2)).ln_1p();
-                    if r < 55.0 {
-                        x2 = s2 - (two_pi * x2).ln()
-                            + 2.0
-                                * (-(1.0
-                                    - (1.0 - (5.0 - 9.0 / (8.0 + x2)) / (6.0 + x2)) / (4.0 + x2))
-                                    / (2.0 + x2))
-                                    .ln_1p();
-                    }
-                }
-            }
-        }
-        x2.sqrt()
-    }
-}
-
-/// The upper tail probability `P(T > x)` of Student's t with `n` degrees of freedom, R's
-/// `pt(x, n, lower.tail = FALSE)`; the lower tail with `lower_tail`. NaN for `n` that is not a
-/// whole number of at least 1 (R: NaN for `n <= 0`; `pbeta` for the rest, not ported).
-///
-/// For `0 <= x <= sqrt(n)`, with `theta = atan(x / sqrt(n))` (Abramowitz and Stegun 26.7.3 and
-/// 26.7.4): for even `n`, `(1 - sin(theta) (1 + cos^2/2 + 1*3/(2*4) cos^4 + ...)) / 2`; for odd
-/// `n`, `(pi/2 - theta - sin(theta) cos(theta) (1 + 2/3 cos^2 + 2*4/(3*5) cos^4 + ...)) / pi`.
-/// Further out these subtract nearly equal numbers, so there the upper tail is
-/// `I_z(n/2, 1/2) / 2` with `z = n / (n + x^2) < 1/2`, by the hypergeometric series of the
-/// incomplete beta, whose terms are all positive: `dt(x, n) sqrt(n + x^2) / n` times
-/// `sum_k (1/2)_k / k! * (n/2) / (n/2 + k) * z^k`.
-#[allow(clippy::float_cmp)] // whole numbers are meant
-pub fn pt(x: f64, n: f64, lower_tail: bool) -> f64 {
-    if x.is_nan() || n.is_nan() {
-        return x + n;
-    }
-    if n <= 0.0 || n != n.floor() || n.is_infinite() {
-        return f64::NAN;
-    }
-    if x < 0.0 {
-        return pt(-x, n, !lower_tail);
-    }
-    let upper = if x.is_infinite() {
-        0.0
-    } else {
-        upper_tail(x, n)
-    };
-    if lower_tail { 0.5 - upper + 0.5 } else { upper }
-}
-
-/// `P(T > x)` for `x >= 0` and whole `n >= 1`.
-fn upper_tail(x: f64, n: f64) -> f64 {
-    if x * x > n {
-        return far_upper_tail(x, n);
-    }
-    let sqrt_n = n.sqrt();
-    let r = x.hypot(sqrt_n);
-    let (sin, cos) = (x / r, sqrt_n / r);
-    let cos2 = cos * cos;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // whole, positive n
-    let n_int = n as u64;
-    if n_int.is_multiple_of(2) {
-        // 1 + 1/2 cos^2 + 1*3/(2*4) cos^4 + ... (n/2 terms)
-        let (mut term, mut sum) = (1.0_f64, 1.0_f64);
-        for k in 1..(n_int / 2) {
-            #[allow(clippy::cast_precision_loss)]
-            let k = k as f64;
-            term *= cos2 * (2.0 * k - 1.0) / (2.0 * k);
-            sum += term;
-        }
-        0.5 * (1.0 - sin * sum)
-    } else {
-        // 1 + 2/3 cos^2 + 2*4/(3*5) cos^4 + ... ((n - 1)/2 terms)
-        let (mut term, mut sum) = (1.0_f64, if n_int == 1 { 0.0 } else { 1.0 });
-        for k in 1..(n_int.saturating_sub(1) / 2) {
-            #[allow(clippy::cast_precision_loss)]
-            let k = k as f64;
-            term *= cos2 * (2.0 * k) / (2.0 * k + 1.0);
-            sum += term;
-        }
-        // pi/2 - theta = atan2(sqrt(n), x)
-        (sqrt_n.atan2(x) - sin * cos * sum) / PI
-    }
-}
-
-/// `P(T > x)` for `x^2 > n`: `I_z(a, 1/2) / 2` with `a = n/2`, `z = n / (n + x^2)`, as
-/// `z^a / (a B(a, 1/2)) * sum_k (1/2)_k / k! * a / (a + k) * z^k`, whose factor in front is
-/// `2 dt(x, n) sqrt(n + x^2) / n`.
-fn far_upper_tail(x: f64, n: f64) -> f64 {
-    let a = n / 2.0;
-    let r = x.hypot(n.sqrt());
-    let z = n / (r * r);
-    let (mut term, mut sum) = (1.0_f64, 1.0_f64);
-    let mut k = 1.0_f64;
-    loop {
-        term *= (k - 0.5) / k * z;
-        let add = term * a / (a + k);
-        if add <= sum * f64::EPSILON / 4.0 {
-            break;
-        }
-        sum += add;
-        k += 1.0;
-    }
-    dt(x, n) * r / n * sum
-}
-
-/// R's `dt(x, n)` (`dt.c`): the density of Student's t, for `n` a whole number of at least 1.
-fn dt(x: f64, n: f64) -> f64 {
-    if x.is_nan() || n.is_nan() {
-        return x + n;
-    }
-    if n <= 0.0 {
-        return f64::NAN;
-    }
-    if !x.is_finite() {
-        return 0.0;
-    }
-    let t = -bd0(n / 2.0, (n + 1.0) / 2.0) + stirlerr((n + 1.0) / 2.0) - stirlerr(n / 2.0);
-    let x2n = x * x / n;
-    let lrg_x2n = x2n > 1.0 / f64::EPSILON;
-    let (u, l_x2n, ax);
-    if lrg_x2n {
-        ax = x.abs();
-        l_x2n = ax.ln() - n.ln() / 2.0;
-        u = n * l_x2n;
-    } else if x2n > 0.2 {
-        ax = 0.0;
-        l_x2n = (1.0 + x2n).ln() / 2.0;
-        u = n * l_x2n;
-    } else {
-        ax = 0.0;
-        l_x2n = x2n.ln_1p() / 2.0;
-        u = -bd0(n / 2.0, (n + x * x) / 2.0) + x * x / 2.0;
-    }
-    let i_sqrt = if lrg_x2n {
-        n.sqrt() / ax
-    } else {
-        (-l_x2n).exp()
-    };
-    (t - u).exp() * M_1_SQRT_2PI * i_sqrt
-}
-
-/// R's `bd0(x, np)` (`bd0.c`, Loader's): `x log(x/np) + np - x`, by a series when `x` is near
-/// `np`.
-#[allow(clippy::float_cmp)] // as in R's C
-fn bd0(x: f64, np: f64) -> f64 {
-    if !x.is_finite() || !np.is_finite() || np == 0.0 {
-        return f64::NAN;
-    }
-    if (x - np).abs() < 0.1 * (x + np) {
-        let d = x - np;
-        let mut v = d / (x + np);
-        if d != 0.0 && v == 0.0 {
-            let x_ = x / 4.0;
-            let n_ = np / 4.0;
-            v = (x_ - n_) / (x_ + n_);
-        }
-        let mut s = d / 2.0 * v; // ldexp(d, -1) * v
-        if (2.0 * s).abs() < f64::MIN_POSITIVE {
-            return 2.0 * s;
-        }
-        let mut ej = x * v;
-        v *= v;
-        for j in 1..1000 {
-            ej *= v;
-            let s_ = s;
-            s += ej / f64::from((j << 1) + 1);
-            if s == s_ {
-                return 2.0 * s;
-            }
-        }
-    }
-    let lg_x_n = if (x / np).is_finite() {
-        (x / np).ln()
-    } else {
-        x.ln() - np.ln()
-    };
-    if x > np {
-        x * (lg_x_n - 1.0) + np
-    } else {
-        x * lg_x_n + np - x
-    }
-}
-
-/// R's `stirlerr(n)` (`stirlerr.c`): `log(n!) - log(sqrt(2 pi n) (n/e)^n)`, for `n` a
-/// multiple of 1/2 (as `dt` of whole degrees of freedom calls it): a table up to 15, a series
-/// above.
-#[allow(
-    clippy::float_cmp,
-    clippy::excessive_precision,
-    clippy::unreadable_literal,
-    clippy::too_many_lines
-)] // as in R's C
-fn stirlerr(n: f64) -> f64 {
-    const S0: f64 = 0.083333333333333333333; // 1/12
-    const S1: f64 = 0.00277777777777777777778; // 1/360
-    const S2: f64 = 0.00079365079365079365079365; // 1/1260
-    const S3: f64 = 0.000595238095238095238095238; // 1/1680
-    const S4: f64 = 0.0008417508417508417508417508; // 1/1188
-    const S5: f64 = 0.0019175269175269175269175262; // 691/360360
-    const S6: f64 = 0.0064102564102564102564102561; // 1/156
-    const S7: f64 = 0.029550653594771241830065352; // 3617/122400
-    const S8: f64 = 0.17964437236883057316493850; // 43867/244188
-    const S9: f64 = 1.3924322169059011164274315; // 174611/125400
-    const S10: f64 = 13.402864044168391994478957; // 77683/5796
-    const S11: f64 = 156.84828462600201730636509; // 236364091/1506960
-    const S12: f64 = 2193.1033333333333333333333; // 657931/300
-    const S13: f64 = 36108.771253724989357173269; // 3392780147/93960
-    const S14: f64 = 691472.26885131306710839498; // 1723168255201/2492028
-    const S15: f64 = 15238221.539407416192283370; // 7709321041217/505920
-    const S16: f64 = 382900751.39141414141414141; // 151628697551/396
-    const SFERR_HALVES: [f64; 31] = [
-        0.0,
-        0.1534264097200273452913848,
-        0.0810614667953272582196702,
-        0.0548141210519176538961390,
-        0.0413406959554092940938221,
-        0.03316287351993628748511048,
-        0.02767792568499833914878929,
-        0.02374616365629749597132920,
-        0.02079067210376509311152277,
-        0.01848845053267318523077934,
-        0.01664469118982119216319487,
-        0.01513497322191737887351255,
-        0.01387612882307074799874573,
-        0.01281046524292022692424986,
-        0.01189670994589177009505572,
-        0.01110455975820691732662991,
-        0.010411265261972096497478567,
-        0.009799416126158803298389475,
-        0.009255462182712732917728637,
-        0.008768700134139385462952823,
-        0.008330563433362871256469318,
-        0.007934114564314020547248100,
-        0.007573675487951840794972024,
-        0.007244554301320383179543912,
-        0.006942840107209529865664152,
-        0.006665247032707682442354394,
-        0.006408994188004207068439631,
-        0.006171712263039457647532867,
-        0.005951370112758847735624416,
-        0.005746216513010115682023589,
-        0.005554733551962801371038690,
-    ];
-    if n <= 23.5 {
-        let nn = n + n;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0 <= nn <= 30
-        if n <= 15.0 && nn == nn.trunc() {
-            return SFERR_HALVES[nn as usize];
-        }
-        // n <= 5.25 calls lgamma in R: not reached for multiples of 1/2
-        let nn = n * n;
-        if n > 12.8 {
-            return (S0 - (S1 - (S2 - (S3 - (S4 - (S5 - S6 / nn) / nn) / nn) / nn) / nn) / nn) / n;
-        }
-        if n > 12.3 {
-            return (S0
-                - (S1 - (S2 - (S3 - (S4 - (S5 - (S6 - S7 / nn) / nn) / nn) / nn) / nn) / nn) / nn)
-                / n;
-        }
-        if n > 8.9 {
-            return (S0
-                - (S1
-                    - (S2 - (S3 - (S4 - (S5 - (S6 - (S7 - S8 / nn) / nn) / nn) / nn) / nn) / nn)
-                        / nn)
-                    / nn)
-                / n;
-        }
-        if n > 7.3 {
-            return (S0
-                - (S1
-                    - (S2
-                        - (S3
-                            - (S4
-                                - (S5
-                                    - (S6 - (S7 - (S8 - (S9 - S10 / nn) / nn) / nn) / nn)
-                                        / nn)
-                                    / nn)
-                                / nn)
-                            / nn)
-                        / nn)
-                    / nn)
-                / n;
-        }
-        if n > 6.6 {
-            return (S0
-                - (S1
-                    - (S2
-                        - (S3
-                            - (S4
-                                - (S5
-                                    - (S6
-                                        - (S7
-                                            - (S8
-                                                - (S9
-                                                    - (S10 - (S11 - S12 / nn) / nn) / nn)
-                                                    / nn)
-                                                / nn)
-                                            / nn)
-                                        / nn)
-                                    / nn)
-                                / nn)
-                            / nn)
-                        / nn)
-                    / nn)
-                / n;
-        }
-        if n > 6.1 {
-            return (S0
-                - (S1
-                    - (S2
-                        - (S3
-                            - (S4
-                                - (S5
-                                    - (S6
-                                        - (S7
-                                            - (S8
-                                                - (S9
-                                                    - (S10
-                                                        - (S11
-                                                            - (S12
-                                                                - (S13 - S14 / nn)
-                                                                    / nn)
-                                                                / nn)
-                                                            / nn)
-                                                        / nn)
-                                                    / nn)
-                                                / nn)
-                                            / nn)
-                                        / nn)
-                                    / nn)
-                                / nn)
-                            / nn)
-                        / nn)
-                    / nn)
-                / n;
-        }
-        return (S0
-            - (S1
-                - (S2
-                    - (S3
-                        - (S4
-                            - (S5
-                                - (S6
-                                    - (S7
-                                        - (S8
-                                            - (S9
-                                                - (S10
-                                                    - (S11
-                                                        - (S12
-                                                            - (S13
-                                                                - (S14
-                                                                    - (S15
-                                                                        - S16 / nn)
-                                                                        / nn)
-                                                                    / nn)
-                                                                / nn)
-                                                            / nn)
-                                                        / nn)
-                                                    / nn)
-                                                / nn)
-                                            / nn)
-                                        / nn)
-                                    / nn)
-                                / nn)
-                            / nn)
-                        / nn)
-                    / nn)
-                / nn)
-            / n;
-    }
-    let nn = n * n;
-    if n > 15.7e6 {
-        return S0 / n;
-    }
-    if n > 6180.0 {
-        return (S0 - S1 / nn) / n;
-    }
-    if n > 205.0 {
-        return (S0 - (S1 - S2 / nn) / nn) / n;
-    }
-    if n > 86.0 {
-        return (S0 - (S1 - (S2 - S3 / nn) / nn) / nn) / n;
-    }
-    if n > 27.0 {
-        return (S0 - (S1 - (S2 - (S3 - S4 / nn) / nn) / nn) / nn) / n;
-    }
-    (S0 - (S1 - (S2 - (S3 - (S4 - S5 / nn) / nn) / nn) / nn) / nn) / n
-}
-
 #[cfg(test)]
 #[allow(clippy::float_cmp, clippy::excessive_precision)] // R's values, digit for digit
 mod tests {
     use super::*;
 
-    #[test]
-    fn qt_boundaries_and_closed_forms() {
-        assert!(qt(0.975, 0).is_nan());
-        assert!(qt(f64::NAN, 3).is_nan());
-        assert!(qt(1.5, 3).is_nan());
-        assert_eq!(qt(0.0, 3), f64::NEG_INFINITY);
-        assert_eq!(qt(1.0, 3), f64::INFINITY);
-        // df = 2: sqrt(2/(P(2-P)) - 2), P = 0.05
-        let big_p: f64 = 2.0 * (0.5 - 0.975 + 0.5);
-        assert_eq!(qt(0.975, 2), (2.0 / (big_p * (2.0 - big_p)) - 2.0).sqrt());
-        assert_eq!(qt(0.5, 2), 0.0);
-        // not symmetric, as in R: P is 2 p below 1/2 and 2 (1 - p) above
-        // (R 4.6.1: qt(0.025, 2) is -4.3026527297494637, qt(0.975, 2) 4.3026527297494619)
-        let big_p: f64 = 2.0 * 0.025;
-        assert_eq!(qt(0.025, 2), -(2.0 / (big_p * (2.0 - big_p)) - 2.0).sqrt());
+    /// Within `ulps` units in the last place of R's value: bit-identical on x86_64 Linux (the
+    /// `tdist` parity cases), a few ulp off where Apple's or musl's `exp`, `log` and `tan`
+    /// round otherwise.
+    fn assert_near(rust: f64, r: f64, ulps: u64, what: &str) {
+        let d = rust.to_bits().abs_diff(r.to_bits());
+        assert!(
+            rust == r || (rust.signum() == r.signum() && d <= ulps),
+            "{what}: {rust:e} vs R {r:e} ({d} ulp)"
+        );
     }
 
     #[test]
-    fn qt_975_matches_r_within_close() {
-        // R 4.6.1: sprintf("%.17g", qt(0.975, df)) for these df. R's Newton steps take pt from
-        // pbeta, and stop once a step is below 1e-14 of q, so a pt a few ulp away from R's
-        // moves q by up to ~20 ulp (TECHNICAL.md, "Student's t quantile").
+    fn qt_boundaries_and_closed_forms() {
+        assert!(qt(0.975, 0.0, true, false).is_nan());
+        assert!(qt(0.975, -1.0, true, false).is_nan());
+        assert!(qt(f64::NAN, 3.0, true, false).is_nan());
+        assert!(qt(0.5, f64::NAN, true, false).is_nan());
+        assert!(qt(1.5, 3.0, true, false).is_nan());
+        assert!(qt(0.1, 3.0, true, true).is_nan()); // log.p: p > 0
+        assert_eq!(qt(0.0, 3.0, true, false), f64::NEG_INFINITY);
+        assert_eq!(qt(1.0, 3.0, true, false), f64::INFINITY);
+        assert_eq!(qt(0.0, 3.0, false, false), f64::INFINITY);
+        assert_eq!(qt(0.0, 3.0, true, true), f64::INFINITY); // log(1)
+        // df = 2: sqrt(2/(P(2-P)) - 2), P = 0.05
+        let big_p: f64 = 2.0 * (0.5 - 0.975 + 0.5);
+        assert_eq!(
+            qt(0.975, 2.0, true, false),
+            (2.0 / (big_p * (2.0 - big_p)) - 2.0).sqrt()
+        );
+        assert_eq!(qt(0.5, 2.0, true, false), 0.0);
+        // not symmetric, as in R: P is 2 p below 1/2 and 2 (1 - p) above
+        // (R 4.6.1: qt(0.025, 2) is -4.3026527297494637, qt(0.975, 2) 4.3026527297494619)
+        let big_p: f64 = 2.0 * 0.025;
+        assert_eq!(
+            qt(0.025, 2.0, true, false),
+            -(2.0 / (big_p * (2.0 - big_p)) - 2.0).sqrt()
+        );
+        assert_eq!(qt(0.975, 2.0, true, false), 4.3026527297494619);
+    }
+
+    #[test]
+    fn qt_975_matches_r() {
+        // R 4.6.1: sprintf("%.17g", qt(0.975, df)), catchCurve's quantile
         let r = [
-            (1, 12.706204736174694),
-            (2, 4.3026527297494619),
-            (3, 3.1824463052837078),
-            (4, 2.7764451051977934),
-            (5, 2.5705818356363137),
-            (10, 2.2281388519862739),
-            (11, 2.2009851600916388),
-            (30, 2.0422724563012378),
-            (100, 1.9839715185235516),
-            (1000, 1.9623390808264076),
+            (1.0, 12.706204736174694),
+            (3.0, 3.1824463052837078),
+            (4.0, 2.7764451051977934),
+            (5.0, 2.5705818356363137),
+            (10.0, 2.2281388519862739),
+            (11.0, 2.2009851600916388),
+            (30.0, 2.0422724563012378),
+            (100.0, 1.9839715185235516),
+            (1000.0, 1.9623390808264076),
         ];
         for (df, expected) in r {
-            let q = qt(0.975, df);
-            assert!(
-                (q - expected).abs() <= 1e-13 * expected,
-                "df = {df}: {q} vs R {expected}"
+            assert_near(
+                qt(0.975, df, true, false),
+                expected,
+                2,
+                &format!("qt(0.975, {df})"),
             );
         }
     }
 
     #[test]
-    fn pt_is_the_t_distribution() {
-        // pt(0) = 1/2; symmetric; Cauchy for n = 1: P(T > 1) = 1/4
-        assert_eq!(pt(0.0, 5.0, false), 0.5);
-        assert!((pt(1.0, 1.0, false) - 0.25).abs() < 1e-16);
-        // n = 2: P(T > x) = (1 - x/sqrt(2 + x^2))/2; x = 1: (1 - 1/sqrt(3))/2
-        assert!((pt(1.0, 2.0, false) - (1.0 - 1.0 / 3f64.sqrt()) / 2.0).abs() < 1e-16);
-        assert!((pt(-1.3, 7.0, false) - pt(1.3, 7.0, true)).abs() < 1e-16);
-        assert_eq!(pt(f64::INFINITY, 4.0, false), 0.0);
-        assert!(pt(1.0, 0.0, false).is_nan());
-        assert!(pt(1.0, 2.5, false).is_nan());
-        // R 4.6.1: sprintf("%.17g", pt(c(1, 1.3, 2.2281388519649385), c(1, 7, 10), lower.tail = FALSE))
-        for (x, n, r) in [
-            (1.0, 1.0, 0.24999999999999978),
-            (1.3, 7.0, 0.11738391769618854),
-            (2.2281388519649385, 10.0, 0.025000000000904309),
-        ] {
-            assert!((pt(x, n, false) - r).abs() <= 1e-15 * r, "pt({x}, {n})");
+    fn qt_takes_each_of_rs_branches() {
+        // R 4.6.1, sprintf("%.17g", ...)
+        let cases = [
+            // Hill's approximation with fractional df, near 1 (P > 0.5: about the normal)
+            (
+                qt(0.025, 2.5, true, false),
+                -3.5746548420036932,
+                "qt(0.025, 2.5)",
+            ),
+            (
+                qt(0.4, 1.5, true, false),
+                -0.30074539256979543,
+                "qt(0.4, 1.5)",
+            ),
+            // far in the tail: (d P)^(2/df) still above DBL_EPSILON
+            (
+                qt(1e-300, 3.0, true, false),
+                -1.0331108439132092e+100,
+                "qt(1e-300, 3)",
+            ),
+            // df > 1e20: qnorm
+            (
+                qt(0.975, 1e21, true, false),
+                1.9599639845400536,
+                "qt(0.975, 1e21)",
+            ),
+            // df < 1: bisection on pt
+            (
+                qt(0.05, 0.1, true, false),
+                -1642931922.6025133,
+                "qt(0.05, 0.1)",
+            ),
+            (
+                qt(0.999, 0.5, true, false),
+                102849.11563018258,
+                "qt(0.999, 0.5)",
+            ),
+            // log.p, P underflowed: log_P2, qnorm on the log scale, q = sqrt(df) exp(-x)
+            (
+                qt(-1000.0, 3.0, true, true),
+                -6.0113805409945778e+144,
+                "qt(-1000, 3, log.p)",
+            ),
+            (
+                qt(-745.0, 2.0, true, true),
+                -4.2090056732738379e+161,
+                "qt(-745, 2, log.p)",
+            ),
+            (
+                qt(-100.0, 1.0, true, true),
+                -8.5565426146019082e+42,
+                "qt(-100, 1, log.p)",
+            ),
+            (
+                qt(-10.0, 1e25, true, true),
+                -3.9139462405318932,
+                "qt(-10, 1e25, log.p)",
+            ),
+        ];
+        for (rust, r, what) in cases {
+            assert_near(rust, r, 4, what);
+        }
+        assert_eq!(qt(-1e5, 1.5, true, true), f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn pt_matches_r() {
+        // R 4.6.1, sprintf("%.17g", ...)
+        let cases = [
+            (pt(1.0, 2.0, true, false), 0.78867513459481287, "pt(1, 2)"),
+            (pt(-3.0, 1.0, true, false), 0.10241638234956672, "pt(-3, 1)"),
+            (pt(40.0, 5.0, true, false), 0.99999990794018911, "pt(40, 5)"),
+            (
+                pt(-1000.0, 30.0, true, false),
+                1.0360017415558858e-69,
+                "pt(-1000, 30)",
+            ),
+            // summary.lm's tail, pt(|t|, rdf, lower.tail = FALSE)
+            (
+                pt(2.2281388519649385, 10.0, false, false),
+                0.025000000000904309,
+                "pt(2.228, 10, upper)",
+            ),
+            (
+                pt(1e10, 3.0, false, false),
+                1.1026577908435765e-30,
+                "pt(1e10, 3, upper)",
+            ),
+            // fractional n (pbeta's bgrat and grat_r)
+            (
+                pt(30.0, 0.01, true, false),
+                0.53096396502040444,
+                "pt(30, 0.01)",
+            ),
+            (
+                pt(-2.0, 3.7, true, false),
+                0.060908600952616979,
+                "pt(-2, 3.7)",
+            ),
+            // x^2 > 1e100 n: A&S 26.5.4 with lbeta
+            (
+                pt(1e100, 3.0, false, false),
+                1.102657790843628e-300,
+                "pt(1e100, 3, upper)",
+            ),
+            (
+                pt(1e300, 0.1, false, false),
+                4.1738031371732181e-31,
+                "pt(1e300, 0.1, upper)",
+            ),
+            // log.p
+            (
+                pt(-1e200, 5.0, true, true),
+                -2300.3348367582325,
+                "pt(-1e200, 5, log)",
+            ),
+            (
+                pt(-40.0, 10.0, true, true),
+                -27.499616721161008,
+                "pt(-40, 10, log)",
+            ),
+            (
+                pt(40.0, 1e6, false, true),
+                -803.96832475034205,
+                "pt(40, 1e6, upper, log)",
+            ),
+            // infinite n: pnorm
+            (
+                pt(3.0, f64::INFINITY, true, false),
+                0.9986501019683699,
+                "pt(3, Inf)",
+            ),
+        ];
+        for (rust, r, what) in cases {
+            assert_near(rust, r, 4, what);
         }
     }
 
     #[test]
-    fn qnorm_follows_as241() {
-        assert_eq!(qnorm(0.5), 0.0);
-        // R 4.6.1: sprintf("%.17g", qnorm(c(0.025, 0.9, 1e-20)))
-        assert_eq!(qnorm(0.025), -1.9599639845400538);
-        assert_eq!(qnorm(0.9), 1.2815515655446008);
-        assert!((qnorm(1e-20) + 9.2623400897984052).abs() <= 4.0 * f64::EPSILON * 9.3);
+    fn pt_edges() {
+        assert_eq!(pt(0.0, 5.0, false, false), 0.5);
+        assert_eq!(pt(f64::INFINITY, 4.0, false, false), 0.0);
+        assert_eq!(pt(f64::NEG_INFINITY, 4.0, true, false), 0.0);
+        assert_eq!(pt(f64::NEG_INFINITY, 4.0, true, true), f64::NEG_INFINITY);
+        assert_eq!(pt(f64::INFINITY, 4.0, true, true), 0.0);
+        assert!(pt(1.0, 0.0, false, false).is_nan());
+        assert!(pt(1.0, -1.0, false, false).is_nan());
+        assert!(pt(f64::NAN, 3.0, false, false).is_nan());
+        assert!(pt(1.0, f64::NAN, false, false).is_nan());
+        // symmetric
+        assert_eq!(pt(-1.3, 7.0, false, false), pt(1.3, 7.0, true, false));
     }
 
     #[test]
-    fn stirlerr_and_bd0() {
-        // stirlerr(n) = lgamma(n + 1) - (n + 1/2) log(n) + n - log(2 pi)/2; n = 1: 1 - log(2 pi)/2
-        assert_eq!(stirlerr(1.0), 0.0810614667953272582196702);
-        let s = stirlerr(40.0);
-        let exact =
-            1.0 / (12.0 * 40.0) - 1.0 / (360.0 * 40f64.powi(3)) + 1.0 / (1260.0 * 40f64.powi(5));
-        assert!((s - exact).abs() < 1e-14);
-        // bd0(x, x) = 0; bd0(1, 2) = log(1/2) + 2 - 1
-        assert_eq!(bd0(3.0, 3.0), 0.0);
-        assert!((bd0(1.0, 2.0) - (0.5f64.ln() + 1.0)).abs() < 1e-15);
+    fn pt_takes_no_normal_approximation_above_4e5() {
+        // R 4.6.1 compiles A&S 26.7.8 out (#ifdef R_version_le_260): pt(3, 4e5) and
+        // pt(3, 400001) both come from pbeta, and differ from pnorm(3)
+        assert_near(
+            pt(3.0, 4e5, true, false),
+            0.9986500188698515,
+            4,
+            "pt(3, 4e5)",
+        );
+        assert_near(
+            pt(3.0, 400001.0, true, false),
+            0.99865001887005922,
+            4,
+            "pt(3, 400001)",
+        );
+        let n: f64 = 400001.0;
+        let val = 1.0 / (4.0 * n);
+        let approx = pnorm(
+            3.0 * (1.0 - val) / (1.0 + 3.0 * 3.0 * 2.0 * val).sqrt(),
+            true,
+            false,
+        );
+        assert_ne!(pt(3.0, n, true, false), approx);
     }
 }

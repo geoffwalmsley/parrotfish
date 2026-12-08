@@ -60,6 +60,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `elefansa` | [`cases/elefansa.csv`](cases/elefansa.csv) | `ELEFAN_SA` (GenSA 1.1.15's `GenSA()`) | `parrotfish_core::elefan::elefan_sa`, on `parrotfish_core::gensa::gensa` |
 | `lfqresample` | [`cases/lfqresample.csv`](cases/lfqresample.csv) | `lfqResample` (after `set.seed`) | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` |
 | `elefan_ga_boot` | [`cases/elefan_ga_boot.csv`](cases/elefan_ga_boot.csv) | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot` |
+| `tdist` | [`cases/tdist.csv`](cases/tdist.csv) | R's `pt`, `qt` and `pbeta` (stats), which `catchCurve` rests on | `parrotfish_core::rstats::pt`, `qt`, `pbeta` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -375,6 +376,29 @@ Cases cover the documented example (`alba`, 20 resamples) and its parallel versi
 bounds and a negative seed, a fixed `t_anchor`, and the ways it stops: a seed above 2^31 - 1 at
 the second resample, `nresamp = 0`, and a sample of zeros. R takes about 15 s for all of them
 (emulated x86_64 on Apple Silicon).
+
+### tdist
+
+Each case calls one function on every combination of the values of `x`, `a` and `b`
+(`expand.grid`, `x` varying fastest), and R writes the inputs and results to `values.csv`.
+
+| Column | Meaning |
+| --- | --- |
+| `fun` | `pt`, `qt` or `pbeta` |
+| `x` | An R expression of the first argument: `q` for `pt`, `p` for `qt`, `x` for `pbeta` |
+| `a` | An R expression of `df` for `pt` and `qt`, of `shape1` for `pbeta` |
+| `b` | An R expression of `shape2` for `pbeta`; empty for `pt` and `qt` |
+| `lower_tail`, `log_p` | `TRUE` or `FALSE` |
+
+Cases cover `pt` for whole degrees of freedom (both tails, near and far from 0), the t values
+`summary.lm` meets at catchCurve's residual degrees of freedom, fractional degrees of freedom
+down to `1e-10`, large ones across `4e5` (where R once took a normal approximation) to `Inf`,
+`log.p`, `x^2 > 1e100 n` (Abramowitz and Stegun 26.5.4 with `lbeta`) and the edges (NaN, NA,
+infinite `x`, `n <= 0`); `qt(0.975, df)` for `df` 1 to 1000 (catchCurve's call), every branch of
+`qt.c` (`df` near 1 and 2, Hill's two approximations, `df < 1`, `df > 1e20`, `log.p` with `P`
+underflowing) in both tails, and the edges; and `pbeta` over a grid that reaches every branch of
+TOMS 708's `bratio` (tiny `a` and `b`, `fpser`, `apser`, `bpser`, `bup`, `bgrat`, `bfrac`,
+`basym`), on the log scale too, and its limits (point masses at 0, 1 and 1/2).
 
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test

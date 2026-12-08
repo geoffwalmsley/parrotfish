@@ -20,8 +20,9 @@ results or behaviour.
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
 | `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 72/72 reference cases (13194 values); every mid-length, date and count bit-identical to R |
-| `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM` (not `boot` #50, age data #51, `identify()`, the plot) | 58/58 reference cases; 4274/4301 values bit-identical to R on aarch64 macOS, the rest within 24 ulp |
-| `lm(y ~ x)`, `summary.lm`, `qt`, `pt` (R's stats) | `parrotfish_core::rstats::lm_line`, `qt`, `pt` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS; `qt` with `pt` by series, not `pbeta` (#48) | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
+| `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM` (not `boot` #50, age data #51, `identify()`, the plot) | 58/58 reference cases (4301 values); every value bit-identical to R on x86_64 Linux, 4288/4301 on aarch64 macOS (the rest within 24 ulp) |
+| `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
+| `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R on x86_64 Linux, 19080/19175 on aarch64 macOS (the rest within 3 ulp, 24 for one `pt` of 6.8e-10) |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
@@ -63,7 +64,10 @@ crates/
     src/error.rs              Error, the crate's error type
     src/rstats/               R's statistics that ported methods call
       lm.rs                   lm_line, LineFit: lm(y ~ x) and summary.lm (LINPACK dqrdc2, dqrsl)
-      t_dist.rs               qt, pt: Student's t (qt.c, with dt.c and qnorm.c)
+      t_dist.rs               pt, qt: Student's t (pt.c, qt.c, dt.c)
+      toms708.rs              pbeta: TOMS 708's bratio and its helpers (pbeta.c, toms708.c)
+      gamma.rs                gammafn, lgammafn, lbeta, lgamma1p, stirlerr, bd0; glibc's lgamma
+      normal.rs               pnorm, qnorm (pnorm.c, qnorm.c)
       blas.rs                 the reference BLAS routines lm() calls (ddot, daxpy, dscal, dnrm2)
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
@@ -127,7 +131,7 @@ all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any lat
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
 `ELEFAN_GA_boot` run), `gensa` (GenSA's simulated annealing, which `ELEFAN_SA`
 and later `ELEFAN_SA_boot` run), `roptim` (R's optimisers), `rformat` (R's conversions
-between numbers and strings) and `rstats` (R's `lm()` and `qt()`, for the catch curve and later
+between numbers and strings) and `rstats` (R's `lm()`, `pt()`, `qt()` and `pbeta()`, for the catch curve and later
 regressions). `ga` is a port of a package TropFishR imports, not of a
 TropFishR method, and more than one method uses it, so it sits at the root, not in `elefan`.
 
@@ -1897,11 +1901,11 @@ The steps, with their lines in `catchCurve.R`:
     `0.1 + 2 * 0.1 = 0.30000000000000004` above the break 0.3 (`catchcurve_binsize_fuzz`).
 
 Measured on the 58 cases (4301 values: the re-binned classes and catch, points, lines, ogive),
-all within `CLOSE`: 4274 bit-identical on aarch64 macOS. 21 others, in the cases without
-`binSize`, are within 24 ulp: `log`, `exp` and `sin` of Apple's libm (the points, and through
-them the fits and `Sobs`, where `dt` cancels), and `qt` (confidence intervals 1 to 3 ulp; see
-"Student's t quantile"). The other 6, in the `binSize` cases, are within 4.4e-16 (the same
-causes); every re-binned mid-length and catch is bit-identical.
+all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm`
+in Docker), the confidence intervals included since `pt` is R's (#48); 4288 on aarch64
+macOS. The others are within 24 ulp: `log`, `exp` and `sin` of Apple's libm (the points, and
+through them the fits and `Sobs`, where `dt` cancels, and the confidence intervals through
+`qt`); every re-binned mid-length and catch is bit-identical.
 
 ## R's statistics (rstats)
 
@@ -1924,10 +1928,52 @@ line 264):
    `r.squared` 0 when only the intercept is estimated. The coefficient matrix has `rank` rows,
    stored by column (`LineFit::summary_coefficients`).
 
-`qt(p, df)` ports `qt.c` for whole `df`: `df = 2` in closed form, `df = 1` through `tanpi`
-(R's `Rtanpi`), else Hill's (1970) approximation with `qnorm` (AS 241, `qnorm.c`), then at most
-10 Taylor steps of order 2 with `dt` (`dt.c`, with Loader's `stirlerr` and `bd0`) and `pt`,
-stopping once a step is below `1e-14 * |q|`. `pt` is not R's (see "Student's t quantile").
+`pt(x, n, lower_tail, log_p)`, `qt(p, df, lower_tail, log_p)` and `pbeta(x, a, b, lower_tail,
+log_p)` port R's functions of the same names with all their arguments (`src/nmath/`):
+
+- `pt` (`pt.c`): `pnorm` (`pnorm.c`, Cody) for infinite `n`; Abramowitz and Stegun 26.5.4 with
+  `lbeta` where `x^2 > 1e100 n`; otherwise `pbeta(x^2/(n + x^2), 1/2, n/2)` (upper tail) for
+  `n > x^2`, else `pbeta(1/(1 + x^2/n), n/2, 1/2)`, halved. `summary.lm` calls it for its
+  p-values, `qt` for its Taylor steps.
+- `pbeta` (`pbeta.c`): the point masses where `a` or `b` is 0 or infinite, then `bratio`
+  (`toms708.c`, Didonato and Morris's ACM TOMS 708 with R's `log_p` additions), ported function
+  by function (`rstats::toms708`): `bpser`, `bup`, `bfrac`, `bgrat` with `grat_r`, `basym`,
+  `fpser`, `apser`, and the file's own helpers (`alnrel`, `rexpm1`, `rlog1`, `gam1`, `gamln1`,
+  `gamln`, `algdiv`, `bcorr`, `betaln`, `gsumln`, `psi`, `erf__`, `erfc1`, `esum`, `exparg`),
+  as R's comment at the top of the file asks, not R's general versions.
+- `qt` (`qt.c`): bisection on `pt` for `df < 1`; `qnorm` (AS 241, `qnorm.c`, with R's
+  asymptotic tail for `log.p`) above `1e20`; `df` within `1e-12` of 2 in closed form, below
+  `1 + 1e-12` through `tanpi` (R's `Rtanpi`: glibc 2.39 has none); else Hill's (1970)
+  approximation, with the `log.p` branches where `P` underflows, then at most 10 Taylor steps
+  of order 2 with `dt` (`dt.c`, with Loader's `stirlerr` and `bd0`) and `pt`, stopping once a
+  step is below `1e-14 * |q|`.
+- The helpers outside `toms708.c` (`rstats::gamma`): `gammafn`, `lgammafn`, `lgammacor`,
+  `chebyshev_eval`, `lbeta`, `sinpi`, `lgamma1p`, `log1pmx`, `logcf`, `logspace_add`,
+  `stirlerr`, `bd0`. `stirlerr` (for `n <= 5.25` not a multiple of 1/2, which `dt` meets with
+  fractional `df`) and `lbeta` (for arguments below `1e-306`) call the C library's `lgamma`,
+  not R's `lgammafn`: `rstats::gamma::libm_lgamma` ports glibc 2.39's
+  (`sysdeps/ieee754/dbl-64/e_lgamma_r.c`, fdlibm's) for positive arguments, with Rust's `ln`.
+
+R's warnings (`MATHLIB_WARNING`, `ML_WARN_return_NAN`) are not reproduced; `bratio`'s error
+codes are returned to `pbeta_raw`, which ignores them as R does after warning.
+
+#### R behaviour reproduced on purpose
+
+1. **No normal approximation for large `n`**: `pt.c`'s Abramowitz and Stegun 26.7.8 for
+   `n > 4e5` is compiled out in R 4.6.1 (`#ifdef R_version_le_260`), so `pt(3, 4e5)` and
+   `pt(3, 400001)` both come from `pbeta` (`pt_large_df`). The ticket (#48) asked for the
+   approximation; the pinned R code wins.
+2. **`gammafn` always takes `stirlerr` above 10**: `(2*y == (int)2*y) ? stirlerr(y) :
+   lgammacor(y)` casts the 2, not `2*y`, so the test is always true (`gamma.c`; reached through
+   `lbeta` in `pt`'s far tail, `pt_far_tail`).
+3. **`qt` is not symmetric**: `P` is `2 p` below 1/2 and `2 (1 - p)` above, so `qt(0.025, 2)` is
+   -4.3026527297494637 and `qt(0.975, 2)` 4.3026527297494619 (`qt_grid`).
+4. **`exparg(1)` is -708.3893**, not the -709.0825 of R's comment: `Rf_i1mach(15)` is
+   `DBL_MIN_EXP` (-1021), and `exparg` takes one less.
+5. **`bpser` on the log scale underflows to `-Inf`** where its series sum is at most -1 (R warns),
+   so the other tail is `log(1) = -0` (`pbeta_grid_upper_log`).
+6. **C's loop conditions**: TOMS 708's `do ... while (fabs(t) > tol)` loops stop on NaN, and
+   `bfrac` stops after 1000 terms; the Rust loops test the same conditions.
 
 ## Parity testing
 
@@ -1937,7 +1983,7 @@ stopping once a step is below `1e-14 * |q|`. `pt` is not R's (see "Student's t q
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
-`catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`; `gensa` for GenSA's `GenSA()`, `rrandom` for R's
+`catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -1961,7 +2007,7 @@ as the vignette does.
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
 | `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `PATH` | `gensa` and `elefansa` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
 `gensa` and `elefansa` are `EXACT` on x86_64 Linux: there, every point GenSA evaluates, every
@@ -2168,6 +2214,17 @@ within `CLOSE`: 1268 of 1270 ages and 4274 of 4301 catch curve values bit-identi
 largest differences 8 ulp (an age near `t0`) and 24 ulp (`Sobs`, where `dt` subtracts nearly
 equal ages). The x86_64 Linux counts are in CI's parity summary.
 
+`pt`, `qt` and `pbeta` (`rstats`) call `exp`, `log`, `log1p`, `expm1`, `pow`, `sqrt`, `sin`,
+`cos` and `tan` (`qt`'s `tanpi` for `df = 1`), and the C library's `lgamma`, which Rust has not:
+`rstats::gamma::libm_lgamma` ports glibc's, so on Linux it rounds as R's does, and elsewhere it
+inherits the platform's `ln`. Effect, measured 2026-12-09 on the 21 `tdist` cases (19175
+values), all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36,
+`rust:1.97.1-bookworm` in Docker); on aarch64 macOS 19080/19175, most within 2 ulp (`qt` for
+`df = 1` through `tan`, Newton steps that stop one step apart), the largest 3 ulp for `pbeta`
+and 24 ulp for one `pt` of 6.8e-10 (`pt_summary_lm`). On wasm32 the functions come from musl's
+libm (not measured: not bound to JavaScript yet). catchCurve's confidence intervals follow:
+all bit-identical on x86_64 Linux.
+
 ### Linear algebra
 
 R's `lm()` does its QR decomposition with BLAS calls (`dnrm2`, `ddot`, `daxpy`, `dscal`) and
@@ -2187,21 +2244,18 @@ Effect: every coefficient, standard error and `r.squared` of the `catchcurve` ca
 bit-identical to R on aarch64 macOS where the points are. An R linked to an optimised BLAS
 (OpenBLAS, Accelerate, MKL) can differ from Rust in the last bits of a fit.
 
-### Student's t quantile
+### Student's t distribution
 
-R's `pt` (`src/nmath/pt.c`) is `pbeta` (TOMS 708, `toms708.c`, about 2300 lines), which is not
-ported (#48). `rstats::pt` computes the t distribution for whole degrees of freedom by the
-closed-form series of Abramowitz and Stegun (26.7.3, 26.7.4) for `x^2 <= n`, and farther out
-by the incomplete beta's hypergeometric series `dt(x, n) sqrt(n + x^2)/n * sum_k (1/2)_k/k! *
-(n/2)/(n/2 + k) * z^k` (`z = n/(n + x^2)`), whose terms are all positive; it is NaN for a `n`
-that is not whole, and does not take R's normal approximation above `n = 4e5`. R's `qt` stops
-its Newton steps once a step is below `1e-14 * |q|`, so a `pt` a few ulp from R's moves the
-quantile by up to about 20 ulp.
+R's `pt` and `qt` are ported with `pbeta` (TOMS 708), so the algorithms are R's; only the maths
+library can make them differ (see "Maths library"). Two departures, neither reachable from R's
+own results: `dt` returns NaN for infinite `n`, where R calls `dnorm` (`qt` returns `qnorm`
+above `1e20` and never asks for it), and `libm_lgamma` returns NaN for negative arguments, where
+glibc reflects (R's `stirlerr` and `lbeta` call it with positive ones only).
 
-Effect: `qt(0.975, df)` for `df` 1 to 1000 is within `1e-13` (relative) of R; `catchCurve`'s
-confidence intervals are bit-identical in most cases and 1 to 3 ulp off in 6 of the 43;
-`summary.lm`'s p-values (catchCurve's `coefficients[4]` for a one-row matrix) within `1e-13`.
-All within `CLOSE`.
+Until #48, `pt` summed closed-form series for whole degrees of freedom, a few ulp from R's
+`pbeta`, so `qt` (whose Newton steps stop once a step is below `1e-14 * |q|`) was up to about
+20 ulp from R's quantile and 6 of catchCurve's 43 cases had confidence intervals 1 to 3 ulp
+off.
 
 ### Result names
 
@@ -2283,7 +2337,10 @@ where `roptim::optimize` replaces the value silently. `ELEFAN` warns "no non-mis
 max; returning -Inf" before it stops on data without a positive peak (`elefan_no_peaks`).
 `VBGF` warns "NaNs produced" for lengths above `Linf` in the closed form, and so `catchCurve`
 does for most data sets (lengths above `Linf`, and `log(1/Sobs - 1)` of `Sobs` above 1);
-`qt(0.975, 0)` warns too, and `catchcurve_auto_no_points` warns in `max()`. `age_at_length` and
+`qt(0.975, 0)` warns too, and `catchcurve_auto_no_points` warns in `max()`. `pt`, `qt` and
+`pbeta` warn "NaNs produced" for `df <= 0` or a negative shape (`pt_edge`, `qt_edge`,
+`pbeta_edge`), and `pbeta(*, log.p = TRUE)` warns when `bpser` underflows to `-Inf`
+(`pbeta_grid_upper_log`); `rstats` returns the same values without a warning. `age_at_length` and
 `catch_curve` return the same NaN without a warning.
 `ELEFAN_GA_boot` warns when its summary cannot estimate the kernel density (fewer resamples than
 parameters: `boot_seasonalised`, `boot_bin_size`, `boot_options`, `boot_fixed_t_anchor`); the

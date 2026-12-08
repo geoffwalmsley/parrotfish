@@ -435,8 +435,9 @@ fn catch_curve_classes(
         let mut z = slope.abs();
         let mut se = se_slope.abs();
         // confi <- abs(se_slope_lm1) * qt(0.975, sum_lm1$df[2])
-        let df = u32::try_from(fit.df_residual).unwrap_or(u32::MAX);
-        let confi = se_slope.abs() * qt(0.975, df);
+        #[allow(clippy::cast_precision_loss)] // a count of points, far below 2^53
+        let df = fit.df_residual as f64;
+        let confi = se_slope.abs() * qt(0.975, df, true, false);
         let conf_int = [z + -confi, z + confi];
         if options.cumulative {
             z *= k;

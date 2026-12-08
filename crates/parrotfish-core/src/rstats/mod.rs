@@ -1,14 +1,20 @@
 //! R's statistics that the ported methods call: `lm()` for a straight line, with `summary()`
-//! of it ([`lm_line`]), and Student's t distribution ([`qt`], [`pt`]).
+//! of it ([`lm_line`]), Student's t distribution ([`pt`], [`qt`]) and the incomplete beta ratio
+//! it rests on ([`pbeta`]).
 //!
 //! `catchCurve` fits its regression lines with `lm()` and takes their confidence intervals from
-//! `qt()`. The fit follows R's arithmetic step by step (LINPACK's QR decomposition, the
-//! reference BLAS, LAPACK's `dpotri`), so it gives R's numbers to the last bit; `qt()` follows
-//! R's algorithm but not R's `pbeta`, so it can differ from R in the last bits.
+//! `qt()`. Both follow R's arithmetic step by step (LINPACK's QR decomposition, the reference
+//! BLAS, LAPACK's `dpotri`; TOMS 708's `bratio` for `pt()`, which `qt()` and `summary.lm()`'s
+//! p-values call), so they give R's numbers to the last bit where the maths library rounds as
+//! glibc's does.
 
 mod blas;
+mod gamma;
 pub mod lm;
+mod normal;
 pub mod t_dist;
+mod toms708;
 
 pub use lm::{LineFit, lm_line};
 pub use t_dist::{pt, qt};
+pub use toms708::pbeta;

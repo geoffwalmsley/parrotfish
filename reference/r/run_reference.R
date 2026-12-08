@@ -134,6 +134,9 @@
 #                  FALSE)
 #   boot.csv       the rest of ELEFAN_GA_boot's result (what,name,value): the rounded Rn_max,
 #                  maxDen, median, CI and multiCI
+# tdist (R's pt, qt and pbeta, on every combination of the arguments' values):
+#   values.csv     x, a, b and the result (x is q for pt and p for qt; a is df for pt and qt,
+#                  shape1 for pbeta; b is shape2 for pbeta, NA for pt and qt)
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -1276,6 +1279,28 @@ run_elefan_ga_boot <- function(case) {
               paste(sprintf("%.3f", raw[, nc]), collapse = " "), time))
 }
 
+# tdist: R's Student's t distribution function pt() and quantile qt() (src/nmath/pt.c, qt.c),
+# and pbeta() (pbeta.c, TOMS 708's bratio in toms708.c), which pt() calls. Every combination of
+# the values of x, a and b (expand.grid, x varying fastest).
+run_tdist <- function(case) {
+  dir <- case_dir("tdist", case$case)
+  lower <- as.logical(case$lower_tail)
+  log_p <- as.logical(case$log_p)
+  b <- if (nzchar(case$b)) eval_r(case$b) else NA_real_
+  g <- expand.grid(x = as.numeric(eval_r(case$x)), a = as.numeric(eval_r(case$a)),
+                   b = as.numeric(b))
+  res <- call_r(dir, case$case, function()
+    switch(case$fun,
+           pt = pt(g$x, g$a, lower.tail = lower, log.p = log_p),
+           qt = qt(g$x, g$a, lower.tail = lower, log.p = log_p),
+           pbeta = pbeta(g$x, g$a, g$b, lower.tail = lower, log.p = log_p),
+           stop("unknown function ", case$fun)))
+  if (is.null(res)) return(invisible())
+  writeLines(c("x,a,b,value", paste(num(g$x), num(g$a), num(g$b), num(res), sep = ",")),
+             file.path(dir, "values.csv"))
+  cat(sprintf("%-26s %s, %d values\n", case$case, case$fun, length(res)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1295,7 +1320,8 @@ RUNNERS <- list(
   gensa = run_gensa,
   elefansa = run_elefansa,
   lfqresample = run_lfqresample,
-  elefan_ga_boot = run_elefan_ga_boot
+  elefan_ga_boot = run_elefan_ga_boot,
+  tdist = run_tdist
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
