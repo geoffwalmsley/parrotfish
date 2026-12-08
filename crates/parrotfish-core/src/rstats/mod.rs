@@ -9,7 +9,7 @@
 //! glibc's does.
 
 mod blas;
-mod gamma;
+pub(crate) mod gamma;
 pub mod lm;
 mod normal;
 pub mod t_dist;

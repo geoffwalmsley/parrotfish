@@ -20,6 +20,7 @@ pub(crate) mod lbfgsb;
 
 use std::ops::ControlFlow;
 
+use crate::rstats::gamma::lgammafn;
 use crate::{Error, Result};
 use lbfgsb::{Lbfgsb, Task};
 
@@ -341,65 +342,6 @@ impl YyGas {
     }
 }
 
-/// R's `lgammafn(x)` for 0 < x <= 10 (R 4.6.1, `src/nmath/lgamma.c`): `log(fabs(gammafn(x)))`,
-/// with `gammafn` (`gamma.c`) for that range, through its Chebyshev series. GenSA calls it once
-/// per visit, at `2.5 - 1 / (q - 1)`, which is 1.88... for the visiting parameter 2.62.
-#[allow(clippy::excessive_precision, clippy::float_cmp)] // R's constants, as written
-fn r_lgammafn_small(x: f64) -> f64 {
-    debug_assert!(x > 0.0 && x <= 10.0 && x != x.trunc());
-    const GAMCS: [f64; 22] = [
-        0.8571195590989331421920062399942e-2,
-        0.4415381324841006757191315771652e-2,
-        0.5685043681599363378632664588789e-1,
-        -0.4219835396418560501012500186624e-2,
-        0.1326808181212460220584006796352e-2,
-        -0.1893024529798880432523947023886e-3,
-        0.3606925327441245256578082217225e-4,
-        -0.6056761904460864218485548290365e-5,
-        0.1055829546302283344731823509093e-5,
-        -0.1811967365542384048291855891166e-6,
-        0.3117724964715322277790254593169e-7,
-        -0.5354219639019687140874081024347e-8,
-        0.9193275519859588946887786825940e-9,
-        -0.1577941280288339761767423273953e-9,
-        0.2707980622934954543266540433089e-10,
-        -0.4646818653825730144081661058933e-11,
-        0.7973350192007419656460767175359e-12,
-        -0.1368078209830916025799499172309e-12,
-        0.2347319486563800657233471771688e-13,
-        -0.4027432614949066932766570534699e-14,
-        0.6910051747372100912138336975257e-15,
-        -0.1185584500221992907052387126192e-15,
-    ];
-    // chebyshev_eval(x, a, n), chebyshev.c
-    let chebyshev_eval = |x: f64| {
-        let twox = x * 2.0;
-        let (mut b0, mut b1, mut b2) = (0.0, 0.0, 0.0);
-        for i in 1..=GAMCS.len() {
-            b2 = b1;
-            b1 = b0;
-            b0 = twox * b1 - b2 + GAMCS[GAMCS.len() - i];
-        }
-        (b0 - b2) * 0.5
-    };
-    // gammafn, the branch y = |x| <= 10, x > 0
-    #[allow(clippy::cast_possible_truncation)] // 0 < x <= 10
-    let mut n = x as i32;
-    let y = x - f64::from(n);
-    n -= 1;
-    let mut value = chebyshev_eval(y * 2.0 - 1.0) + 0.9375;
-    if n < 0 {
-        for i in 0..-n {
-            value /= x + f64::from(i);
-        }
-    } else {
-        for i in 1..=n {
-            value *= y + f64::from(i);
-        }
-    }
-    value.abs().ln()
-}
-
 /// `Engine` (`Engine.h`, `Engine.cpp`), with the R function as a closure.
 struct Engine<'a, F> {
     f: F,
@@ -576,7 +518,7 @@ where
         let fator4 = pi.sqrt() * fator1 * fator2 / (fator3 * (3.0 - q));
         let fator5 = 1.0 / (q - 1.0) - 0.5;
         let d1 = 2.0 - fator5;
-        let fator6 = pi * (1.0 - fator5) / (pi * (1.0 - fator5)).sin() / r_lgammafn_small(d1).exp();
+        let fator6 = pi * (1.0 - fator5) / (pi * (1.0 - fator5)).sin() / lgammafn(d1).exp();
         let sigmax = (-(q - 1.0) * (fator6 / fator4).ln() / (3.0 - q)).exp();
         let x = sigmax * self.gas.next(&mut self.rng);
         let y = self.gas.next(&mut self.rng);
@@ -873,17 +815,6 @@ mod tests {
         // seed 0 is seed 1 (max(-idum, 1))
         let (mut a, mut b) = (Ran2::new(0), Ran2::new(1));
         assert_eq!(a.next(), b.next());
-    }
-
-    #[test]
-    fn lgamma_matches_known_values() {
-        // lgamma(1.5) = log(sqrt(pi) / 2)
-        let want = (std::f64::consts::PI.sqrt() / 2.0).ln();
-        assert!((r_lgammafn_small(1.5) - want).abs() < 1e-15);
-        // lgamma(0.5) = log(sqrt(pi)); lgamma(3.5) = log(15 sqrt(pi) / 8)
-        assert!((r_lgammafn_small(0.5) - std::f64::consts::PI.sqrt().ln()).abs() < 1e-15);
-        let want = (15.0 * std::f64::consts::PI.sqrt() / 8.0).ln();
-        assert!((r_lgammafn_small(3.5) - want).abs() < 1e-14);
     }
 
     #[test]
