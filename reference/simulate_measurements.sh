@@ -12,7 +12,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 COMMIT="$(tr -d '[:space:]' < "$HERE/TROPFISHR_COMMIT")"
 PLATFORM="${PLATFORM:-linux/amd64}"
-IMAGE="parrotfish-r-ref:${COMMIT:0:7}-${PLATFORM#linux/}"
+# The tag names the image's build context (reference/r/: the Dockerfile and the R scripts), so
+# checkouts with different R files (worktrees running reference cases at the same time) build and
+# run different images instead of retagging one another's.
+if command -v sha256sum >/dev/null; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+CONTEXT="$(cd "$HERE/r" && find . -type f -print | LC_ALL=C sort \
+  | while IFS= read -r f; do printf '%s\0' "$f"; cat "$f"; done | "${SHA[@]}" | cut -c1-12)"
+IMAGE="parrotfish-r-ref:${COMMIT:0:7}-${PLATFORM#linux/}-${CONTEXT}"
 
 docker build --platform "$PLATFORM" --build-arg TROPFISHR_COMMIT="$COMMIT" -t "$IMAGE" "$HERE/r"
 
