@@ -1,0 +1,13 @@
+name,value
+seed,99
+popSize,10
+lower,35
+lower,0.01
+lower,0
+lower,0
+lower,0
+upper,105
+upper,1
+upper,1
+upper,1
+upper,1

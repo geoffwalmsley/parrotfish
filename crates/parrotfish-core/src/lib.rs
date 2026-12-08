@@ -5,8 +5,9 @@
 //! with R's on the cases in `reference/cases/`, and TECHNICAL.md lists every difference.
 //!
 //! Methods live in a module per family ([`elefan`], [`mortality`]); what several families use
-//! ([`growth`], the von Bertalanffy growth function), the data they share ([`LfqData`]) and the
-//! crate's [`Error`] are at the root.
+//! ([`growth`], the von Bertalanffy growth function; [`rrandom`], R's random number generator;
+//! [`rnum`], R's arithmetic), the data they share ([`LfqData`]) and the crate's [`Error`] are at
+//! the root.
 //!
 //! ```
 //! use parrotfish_core::LfqData;
@@ -26,7 +27,8 @@ mod error;
 pub mod growth;
 pub mod lfq;
 pub mod mortality;
-mod rnum;
+pub mod rnum;
+pub mod rrandom;
 pub mod wide;
 
 pub use error::{Error, Result};

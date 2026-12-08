@@ -43,6 +43,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `vbgf` | [`cases/vbgf.csv`](cases/vbgf.csv) | `VBGF` (length at age) | `parrotfish_core::growth::length_at_age` |
 | `date2yeardec` | [`cases/date2yeardec.csv`](cases/date2yeardec.csv) | `date2yeardec` | `parrotfish_core::date_to_year_decimal` |
 | `mempirical` | [`cases/mempirical.csv`](cases/mempirical.csv) | `M_empirical` | `parrotfish_core::mortality::m_empirical` |
+| `rrandom` | [`cases/rrandom.csv`](cases/rrandom.csv) | R's `set.seed`, `runif`, `rnorm`, `sample`; GA 3.2.5's operators and `ga()` | `parrotfish_core::rrandom::RRng`; the test-only replay of `ga()` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -98,6 +99,29 @@ methods named out of R's order, duplicated methods, `schooling`, Gislason alone,
 length, with no body lengths and with other methods, NA, zero and negative inputs, no methods,
 and every way `M_empirical` stops.
 
+### rrandom
+
+Each case calls `set.seed(seed)`, then one function (`call`), and R writes what it returned and
+the generator's state after it.
+
+| Column | Meaning |
+| --- | --- |
+| `seed` | The seed of `set.seed` |
+| `call` | `set.seed` (nothing more), `runif`, `rnorm`, `sample` (`sample.int(n, size, replace)`), `sample_prob` (`sample.int(length(prob), size, replace, prob)`), the GA operators `ga_population`, `ga_crossover` (parents 3 and 7), `ga_mutation` (each parent), `ga_selection`, or a whole `ga` run |
+| `n`, `size`, `replace`, `min`, `max` | The arguments of `runif` (`n`, `min`, `max`; R's defaults when empty), `rnorm` (`n`) and `sample` |
+| `prob` | An R expression of the probabilities |
+| `fitness` | For `ga`, the name of a fitness function in `RRANDOM_FITNESS` of `r/run_reference.R`; for `ga_selection`, an R expression of the fitness values |
+| `lower`, `upper`, `popSize` | R expressions of the bounds, and the population size: the GA operators take the population of `ga(..., seed = 1, maxiter = 1)` with these |
+| `maxiter`, `run`, `pmutation` | The other arguments of a `ga` run; the rest are `ELEFAN_GA`'s (`pcrossover = 0.8`, `elitism = max(1, round(popSize * 0.05))`) |
+
+Cases cover `set.seed` for eight seeds (the whole state for 1111) and the seed R rejects, a
+2000-draw stream, `runif` with equal and reversed bounds, the draws of `rnorm(10)` that `ga()`
+hides, `sample` with replacement from 1 to 3e9 values (and 2^49 + 1, where R's `log2` rounds),
+without replacement (with the hash for `n > 1e7`), with `prob` (ties, a catch vector, Walker's
+alias method), the ways `sample` stops (bar a size above 2^31 - 1), GA's four C++ operators (ties, negative and equal
+fitness, Rcpp's Walker alias method at popSize 250), and four whole `ga()` runs: the `ELEFAN_GA`
+example's settings, its defaults (on plateaus, and smooth), and `ELEFAN_GA_boot`'s defaults.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -143,6 +167,17 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `Bl.csv` | The body lengths passed (column `Bl`), if any. The Rust test reads them |
 | `M.csv` | The matrix of estimates: its row names and values (`name,M`); `NA` for R's NA row names |
 | `Ml.csv` | Instead of `M.csv` when R returns Gislason's data frame: `Bl,Ml` |
+
+`output/rrandom/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The arguments R used, as `name,value` rows (a vector repeats its name). The Rust test reads them |
+| `state.csv` | `.Random.seed[-1]` after the call: the position, then the 624 words (column `state`) |
+| `values.csv` | The draws of `runif`, the sample, or the GA's selected rows (column `value`) |
+| `parents.csv` | `ga_crossover`, `ga_mutation`: the population they start from, a row per individual. The Rust test reads it |
+| `population.csv`, `children.csv`, `mutants.csv` | The GA operators' results, a row per individual |
+| `result.csv`, `summary_max.csv`, `fitness.csv`, `solution.csv`, `population.csv` | A `ga()` run: `iter` and `fitnessValue`, the best fitness of each generation, the final fitness, the solutions and the final population |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

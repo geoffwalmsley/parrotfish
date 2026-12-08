@@ -101,6 +101,61 @@ pub enum Error {
         /// What is wrong.
         message: String,
     },
+
+    /// The seed is -2^31, R's `NA_integer_`. R: `set.seed` stops with "supplied seed is not a
+    /// valid integer".
+    #[error("the seed {0} is R's missing integer (NA), not a valid seed")]
+    InvalidSeed(i32),
+
+    /// No values to sample from, but a sample was asked for, or more than R can sample from.
+    /// R: `sample` stops with "invalid first argument" (`n = 0` with `size > 0`, `n > 4.5e15`,
+    /// or more than 2^31 - 1 probabilities).
+    #[error("cannot draw a sample of {size} from {n} values")]
+    InvalidPopulationSize {
+        /// The number of values to sample from.
+        n: u64,
+        /// The sample size.
+        size: usize,
+    },
+
+    /// The sample size is more than R's integers hold (2^31 - 1), where R takes it as an
+    /// integer. R: `sample` stops with "invalid 'size' argument".
+    #[error("the sample size {size} is larger than 2^31 - 1")]
+    InvalidSampleSize {
+        /// The sample size.
+        size: usize,
+    },
+
+    /// More values than there are, without replacement. R: `sample` stops with "cannot take a
+    /// sample larger than the population when 'replace = FALSE'".
+    #[error("cannot take a sample of {size} from {n} values without replacement")]
+    SampleLargerThanPopulation {
+        /// The number of values to sample from.
+        n: u64,
+        /// The sample size.
+        size: usize,
+    },
+
+    /// A probability is NaN or infinite. R: `sample` stops with "NA in probability vector";
+    /// Rcpp's `sample` with "Probabilities must be finite and non-negative!".
+    #[error("probability {} is not finite", .index + 1)]
+    NonFiniteProbability {
+        /// Index of the probability (0-based).
+        index: usize,
+    },
+
+    /// A probability is negative. R: `sample` stops with "negative probability"; Rcpp's
+    /// `sample` with "Probabilities must be finite and non-negative!".
+    #[error("probability {} is negative", .index + 1)]
+    NegativeProbability {
+        /// Index of the probability (0-based).
+        index: usize,
+    },
+
+    /// No probability is positive. R: `sample` stops with "too few positive probabilities";
+    /// Rcpp's `sample` with "Too few positive probabilities!".
+    #[error("no probability is positive")]
+    TooFewPositiveProbabilities,
 }
 
 /// `Result` with [`Error`].

@@ -1,0 +1,17 @@
+name,value
+seed,1111
+popSize,40
+maxiter,50
+run,20
+pmutation,0.10000000000000001
+lower,70
+lower,0.25
+lower,0
+lower,0
+lower,0
+upper,90
+upper,0.69999999999999996
+upper,1
+upper,1
+upper,1
+fitness,fit_tie5
