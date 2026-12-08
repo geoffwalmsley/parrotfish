@@ -15,11 +15,13 @@ results or behaviour.
 | `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not age at length, weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R on x86_64 Linux, 21188/21221 on aarch64 macOS |
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
-| R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (replayed in the tests); every value and generator state bit-identical to R |
+| R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
-| `ELEFAN_GA`, `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
+| `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
+| `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
+| `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
 
 The Python package exposes `LfqData` and `lfqRestructure` (`parrotfish.elefan.restructure`), and
 runs `lfqRestructure`'s 18 reference cases through Python (see "Python API"). The WebAssembly
@@ -38,17 +40,19 @@ crates/
     src/long.rs               the long CSV layout of measurements (read_long_csv)
     src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
+    src/ga.rs                 ga: GA 3.2.5's genetic algorithm (ga.R and its C++ operators)
     src/error.rs              Error, the crate's error type
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
       fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R)
+      ga.rs                   elefan_ga (ELEFAN_GA.R)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
-    tests/parity/ga_replay.rs a test-only replay of GA::ga(), draw for draw
+    tests/parity/elefan_ga.rs the elefan_ga family's comparison
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
     src/lib.rs                the module _core and ParrotfishError
@@ -77,8 +81,10 @@ reference/                    R reference setup and committed outputs (reference
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan` and `mortality`
 now; selectivity and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
-all use) and `rrandom` (R's random numbers, which the GA, the bootstrap and any later
-stochastic method draw).
+all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
+stochastic method draw) and `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
+later `ELEFAN_GA_boot` (#30) run). `ga` is a port of a package TropFishR imports, not of a
+TropFishR method, and more than one method uses it, so it sits at the root, not in `elefan`.
 
 ## Data model
 
@@ -366,11 +372,12 @@ commit's.
 | Rcpp's `sample(x, size, TRUE)`: `EmpiricalSample` (`sugar/functions/sample.h`) | `RRng::rcpp_sample_index` | 0-based; `(int)(n * unif_rand())` |
 | Rcpp's `sample(x, size, TRUE, prob)`: `Normalize`, `SampleReplace`, `WalkerSample` | `RRng::rcpp_sample_prob` | 0-based; as R's, but Walker's alias method draws once per value |
 | `revsort` (`src/main/sort.c`) | `revsort` (private) | Heapsort into descending order, with the identities alongside |
+| `set.seed(NULL)` (none: R seeds from the clock) | `seed_from_random_bits` | A seed from 32 random bits the caller draws: the top 31 bits, 0 to 2^31 - 1 (see "ELEFAN_GA", "The seed") |
 
 Not ported: the values of `rnorm` (R's `qnorm`; `ga()` needs only its draws), `sample()` with
 `prob` and without replacement (`ProbSampleNoReplace`; nothing uses it yet), the other
 `RNGkind`s and `sample.kind = "Rounding"`, a hand-set `.Random.seed`, and `set.seed(NULL)` (R
-seeds from the clock; see "Notes for Phase 2" for the seed the ported methods will take).
+seeds from the clock; see "ELEFAN_GA", "The seed", for what the ported methods do instead).
 
 The generator uses integer arithmetic, IEEE `+ - * /` and `floor` only, apart from
 `R_unif_index`'s `log2` (reproduced behaviour 6), so it gives the same draws on every platform,
@@ -380,7 +387,7 @@ wasm32 included.
 
 1. **`ga()` draws 20 numbers before its first population.** `ga()` calls `rnorm(10)` after
    `set.seed(seed)`, only to name the columns of its summary (`GA/R/ga.R`, line 181), and each
-   normal value takes two uniforms with `"Inversion"` (`snorm.c`, line 268). The replay calls
+   normal value takes two uniforms with `"Inversion"` (`snorm.c`, line 268). `ga::ga` calls
    `skip_norm_rand(10)` (`rrandom_rnorm_10`, and every `ga()` case).
 2. **Rcpp's `sample()` is not R's.** It picks an index as `(int)(n * unif_rand())`, R's old
    `"Rounding"`, where R calls `R_unif_index` (at least one 16-bit chunk per draw, with
@@ -409,18 +416,85 @@ wasm32 included.
 8. **`FixupProb` sums the positive probabilities left to right in double**; Rcpp's `Normalize`
    sums all of them, zeros included, which gives the same double.
 
-### Replaying GA::ga()
+## GA::ga() (ga)
 
-`crates/parrotfish-core/tests/parity/ga_replay.rs` replays `ga(type = "real-valued")` with
-`ELEFAN_GA`'s settings (`pcrossover = 0.8`, `elitism = max(1, round(popSize * 0.05))`,
-`parallel = FALSE`), its default operators (in C++: `gareal_Population_Rcpp`,
-`gareal_lsSelection_Rcpp`, `gareal_laCrossover_Rcpp`, `gareal_raMutation_Rcpp`), and R's loop: the
-stable `order()`, `garun`, elitism with `duplicated()`, and the solution rounded to multiples of
-2^-26 when several individuals tie. It is test code: #11 ports `ELEFAN_GA` on it. Its fitness
-functions use `+ - * /` and `floor` only (`fit_tie3`, `fit_tie5`, `fit_smooth3` in
-`reference/r/run_reference.R`), so the fitness is bit-identical and the cases test the draws
-alone. The selection's mean is Rcpp's `mean()`, two passes in long double like R's, which is why
-`rnum::mean` is public.
+`parrotfish_core::ga` ports `ga(type = "real-valued")` of the R package GA 3.2.5 (the version
+in the R reference image; `R/ga.R`, `R/miscfun.R`, `R/gaControl.R` and `src/genope.cpp` of the
+CRAN tarball), with its default operators, which run in C++ (`gaControl("useRcpp")` is
+`TRUE`). It is not TropFishR code, so the sources are GA's, not the pinned commit's. It started
+as the test-only replay of #10's spike, and the `rrandom` family's four `ga()` runs now go
+through it.
+
+| GA 3.2.5 | Rust | What it does |
+| --- | --- | --- |
+| `ga(type = "real-valued", fitness, lower, upper, popSize, pcrossover, pmutation, elitism, maxiter, run, maxFitness, monitor, seed)` | `ga(fitness, lower, upper, &GaOptions, &mut RRng, &mut monitor)` | The loop below. `seed = s` is `RRng::set_seed(s)`; `seed = NULL` continues the generator passed |
+| `elitism = base::max(1, round(popSize*0.05))` | `default_elitism`, `GaOptions::elitism` | R's `round()`, halves to even |
+| `ga()`'s `stop()`s (lines 49-64, 97-98) | `GaOptions::check` | In R's order |
+| `gareal_Population_Rcpp` | `population` | `Rcpp::runif(popSize, lower[j], upper[j])`, column by column |
+| `gareal_lsSelection_Rcpp` | `ls_selection` | Linear scaling (factor 2), then Rcpp's `sample(prob)` with replacement. The mean is Rcpp's `mean()`, two passes in long double like R's (`rnum::mean`) |
+| `gareal_laCrossover_Rcpp` | `la_crossover` | `a = Rcpp::runif(n)`; children `a*x + (1-a)*y` and `a*y + (1-a)*x` |
+| `gareal_raMutation_Rcpp` | `ra_mutation` | One variable, picked by Rcpp's `sample()`, drawn anew between its bounds |
+| `gaSummary` (`max`, `mean`) | `GaSummary` | Over the fitness values that are not missing; `mean` is R's (`rnum::mean`) |
+| `garun` | `garun` (private) | Generations whose best fitness is within `gaControl("eps")` (2^-26) of the best so far |
+| `monitor(object)` | `GaMonitor` (`NoMonitor`, or any `FnMut(&GaGeneration) -> ControlFlow<()>`) | Sees each generation; Rust's monitor can also stop the run (`GaStop::Cancelled`) |
+| The `ga` object: `iter`, `fitnessValue`, `solution`, `population`, `fitness`, `summary` | `Ga` (and `stop`, why the run stopped) | |
+
+The loop, with the lines of `R/ga.R`:
+
+1. `set.seed(seed)` (177), then `rnorm(10)` (181), only to name the summary's columns: 20 draws.
+2. The first population (217).
+3. Each generation (221-373): evaluate the fitness where it is missing (228); the summary
+   (300); the monitor (304); stop when `run` generations had the best fitness so far, the best
+   fitness reaches `maxFitness`, or after `maxiter` generations (307-311); sort by fitness
+   (313); selection (318-331); crossover (334-347); mutation (350-361); elitism (364-371).
+4. The solution (415-422): the individuals with the best fitness; if more than one, rounded to
+   multiples of 2^-26 and made unique.
+
+Fitness evaluation is in one place (`evaluate`), between the draws: the fitness function draws
+nothing, so #14 can evaluate a generation in parallel without changing any draw. The fitness
+function is `Fn(&[f64]) -> Result<f64>`; its first error stops the run, as R stops at the first
+individual whose fitness function stops. A missing fitness (R's `NA`) is NaN.
+
+Not ported: the binary and permutation types, the other operators, `suggestions`, `optim`
+(local search), `keepBest`, `updatePop`, `postFitness`, a `pmutation` function
+(`GA::ga_pmutation`, used in one of the ELEFAN vignette's examples), `names`, and `parallel`.
+
+### R behaviour reproduced on purpose
+
+1. **The hidden `rnorm(10)`** (rrandom, reproduced behaviour 1): every case of `elefan_ga` and
+   every `ga` case of `rrandom`.
+2. **Only individuals whose fitness is missing are evaluated** (line 228). Selection copies the
+   fitness of the individuals it picks (`gareal_lsSelection_Rcpp` returns `fitness[sel]`),
+   crossover and mutation set their children's to NA, and elitism copies the elites'. An
+   individual whose fitness function returns NA is evaluated again at every generation.
+3. **Crossover reads the population as selection left it** (`object@population`, updated only
+   after the loop, line 345), and mutation as crossover left it.
+4. **`pcrossover = 0` skips the mating draws, and `pmutation = 0` the mutation draws**
+   (`is.function(crossover) & pcrossover > 0`, line 334; `pm > 0`, line 351); `elitism = 0`
+   skips elitism (`elefan_ga_no_crossover`, `elefan_ga_no_elitism_no_mutation`). With an odd
+   `popSize`, the last individual of `sample(1:(2*floor(popSize/2)))` never mates
+   (`elefan_ga_odd_popsize`).
+5. **`order()` is stable, with missing values last** (R's radix sort), in both sorts: the
+   population by decreasing fitness before selection, and by increasing fitness for elitism.
+   Ties are common, since ELEFAN's score has plateaus.
+6. **Elitism takes the best *distinct* individuals of the sorted population**
+   (`which(!duplicated(PopSorted, margin = 1))`, rows compared exactly), with their fitness,
+   and puts them where the worst fitness is, missing fitness last. With fewer distinct
+   individuals than `elitism`, R's `PopSorted[NA,]` puts rows of NA in, and so does Rust.
+7. **`garun` counts every generation within 2^-26 of the best so far, not the last ones in a
+   row**, and the count starts at 1 (`object@run`), so `run = 1` stops after the first
+   generation. With elitism the best fitness never falls, so in practice the two agree.
+8. **The stopping rules run after the summary and the monitor** (lines 300-311), in the order
+   `run`, `maxFitness`, `maxiter`.
+9. **The default elitism rounds halves to even**: `round(2.5)` is 2 for `popSize = 50`
+   (`elefan_ga_options`; `f64::round` gives 3 and fails it).
+10. **Several best individuals are rounded to multiples of 2^-26 and made unique** (lines
+    418-422): `round(solution/eps)*eps` with R's halves-to-even `round()`. A single best
+    individual is not rounded. Elitism usually leaves copies of the best individual, so most
+    runs reach this rounding even when one solution comes out (10 of the 21 `elefan_ga` cases
+    and three `rrandom` runs fail without it).
+11. **`max()` and `min()` keep the first of equal values** (`rmax`, Rcpp's `min()`): this
+    only shows for -0 and 0.
 
 ## lfqFitCurves
 
@@ -526,6 +600,83 @@ The steps, with R's line numbers:
 `ESP = 17/52 + 0 + 12/221 + 257/442 = 851/884` (the second sample scores 0 everywhere), and
 `fASP = 851/1735` (`ASP = 1735/884`). No peak is hit twice, so `flagging.out` changes nothing
 (`fitcurves_mock_noflag`). R's output and the unit test agree.
+
+## ELEFAN_GA
+
+`elefan_ga(lfq, &ElefanGaOptions, seed, &mut monitor)` ports `ELEFAN_GA(lfq, ..., seed)`
+(`R/ELEFAN_GA.R`, lines 165-319 at the pinned commit) with `parallel = FALSE`, without plots
+(`plot`, `plot.score`) or the console message. It runs `ga()` (see "GA::ga() (ga)") on
+`lfqFitCurves`'s score, so with the same data, settings and seed it gives TropFishR's estimates
+bit for bit (#10, option C). `elefan_ga_with_rng` is `ELEFAN_GA(seed = NULL)` after the generator
+has been set: it continues an `RRng`, as `ELEFAN_GA_boot` (#30) will after `lfqResample`.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `seasonalised` | `ElefanGaOptions::seasonalised` | Fit `C` and `ts` too; default `FALSE` |
+| `low_par`, `up_par` | `low_par`, `up_par` (`PartialGrowthParams`: an `Option` per parameter) | The bounds; a parameter left out takes its default |
+| `popSize`, `maxiter`, `run`, `pmutation`, `pcrossover`, `elitism` | `pop_size`, `maxiter`, `run`, `pmutation`, `pcrossover`, `elitism` | 100, 200, 50, 0.1, 0.8, `None` (`max(1, round(popSize*0.05))`) |
+| `MA`, `addl.sqrt`, `agemax`, `flagging.out` | `ma`, `addl_sqrt`, `agemax`, `flagging_out` | As `lfqRestructure` and `lfqFitCurves`: 5, `FALSE`, `NULL`, `TRUE` |
+| `seed` | `seed` (`i32`, required) | See "The seed" |
+| `monitor` | `monitor` (`GaMonitor`) | Progress and cancellation |
+| `min`, `max` (internal) | `ElefanGaOptions::bounds`; `ElefanGa::lower`, `upper` | The bounds searched |
+| `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`) | `ElefanGa::par` (`GrowthParams`; `C = ts = 0` when not seasonalised), `phi_l` | |
+| `Rn_max`, `fESP` | `rn_max` | `fit@fitnessValue` |
+| `ncohort`, `agemax` | `ncohort`, `agemax` | From `lfqFitCurves` at `par` |
+| `rcounts`, `peaks_mat`, `ASP` | `restructured` | |
+| `fit@summary` (plotted by `plot.score`) and the rest of `fit` | `ga` (`Ga`): `summary` (best and mean per generation), `solution`, `population`, `iter`, `stop` | R does not return `fit` |
+| (none) | `seed` (`Option<i32>`) | The seed the run started from; `None` from `elefan_ga_with_rng` |
+
+The steps, with R's line numbers:
+
+1. **Bounds** (185-231): each bound given, or its default: `Linf` 0.5 and 1.5 times the last
+   mid-length, `K` 0.01 and 1, `t_anchor`, `C` and `ts` 0 and 1. `ga()` searches `Linf`, `K`,
+   `t_anchor`, then `C` and `ts` when seasonalised (254-255, 271-272).
+2. **Restructure** (234): `lfqRestructure(lfq, MA, addl.sqrt)`.
+3. **Fit** (253-291): `ga()` maximising `lfqFitCurves(lfq, par = list(Linf = par[1], K = par[2],
+   t_anchor = par[3], C = par[4], ts = par[5]), agemax, flagging.out)$fESP` (`sofun`), or the
+   same with `C = 0, ts = 0` (`fun`). `FitCurvesData` is built once; the fitness is
+   `FitCurvesData::fit(..).fesp`.
+4. **Result** (268-312): `par` is the first solution, `fit@solution[1,]`; `lfqFitCurves` at
+   `par` gives `ncohort` and `agemax`; `phiL = log10(K) + 2 * log10(Linf)`; `Rn_max` is `ga()`'s
+   best fitness.
+
+### R behaviour reproduced on purpose
+
+1. **The default `Linf` bounds come from the last mid-length** (`classes[n_classes]`, line
+   187), not the largest count's (`elefan_ga_defaults_alba`, `elefan_ga_defaults_synLFQ5`).
+2. **`low_par == up_par` fixes a parameter and draws nothing for it** (`runif(a, a)`; rrandom,
+   reproduced behaviour 4), so every later draw shifts (`elefan_ga_fixed_ts`).
+3. **`Rn_max` is the fitness of the unrounded solutions, while `ncohort` and `agemax` come from
+   `lfqFitCurves` at the rounded `par`** (lines 298-312). Rounding to 2^-26 could in principle
+   move a curve across a bin limit, so `Rn_max` need not be the score of `par`; in the 17
+   cases that run, it is (checked by hand, 2026-12-09).
+4. **Without `seasonalised`, the fitness passes `C = 0, ts = 0` and `par` has no `C` or `ts`**
+   (lines 244-249, 290): `lfqFitCurves` then uses `VBGF`'s defaults, 0, the same. Rust's `par`
+   has `c = ts = 0`.
+5. **`ga()`'s checks run after `lfqRestructure`**: an even `MA` stops before a bad `maxiter`,
+   and `ga()` checks its settings before `set.seed()`.
+
+### The seed
+
+R's `seed = NULL` seeds from the clock, so its run cannot be reproduced. #10 decided that the
+ported APIs take an optional seed and, without one, draw a seed and report it. `parrotfish-core`
+cannot draw entropy on `wasm32-unknown-unknown` without a wasm-specific dependency (`getrandom`
+with its JavaScript backend), so the core **requires** the seed (`elefan_ga`'s `seed: i32`)
+and reports it (`ElefanGa::seed`), and the bindings draw one when their caller gives none:
+32 random bits from the operating system in Python (#15, #17), from `crypto.getRandomValues`
+in the browser (#16, #18), turned into a seed by `rrandom::seed_from_random_bits` (0 to 2^31 -
+1, never R's NA), so both bindings make the same seed from the same bits.
+
+### Progress and cancellation
+
+`ga()` calls its monitor once per generation, after the fitness is evaluated and summarised
+and before the stopping rules, where R calls `monitor(object)`. The monitor gets a
+`GaGeneration`: the generation and `maxiter`, its best and mean fitness, the `run` count, the
+population and its fitness. Returning `ControlFlow::Break(())` stops the run there, with
+`GaStop::Cancelled`; the result is exactly that of a run with `maxiter` set to that generation
+(a unit test checks). A Web Worker (#18) posts the progress and checks a cancel flag in the
+monitor; Python (#17) calls a callback. A generation of `ELEFAN_GA` with `popSize = 100` takes
+milliseconds, so cancelling between generations is prompt.
 
 ## lfqCreate
 
@@ -741,7 +892,8 @@ one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`, `fitcurves`, `lfqcreate`, and `rrandom` for R's random numbers and `GA::ga()`'s draws): a cases
+`mempirical`, `fitcurves`, `lfqcreate`, `elefan_ga`, and `rrandom` for R's random numbers and
+`GA::ga()`'s draws): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
 R writes the inputs it used next to its results (the data, the `param` list, the ages, the
@@ -762,8 +914,8 @@ as the vignette does.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); whether R stops, and why | identical (`rrandom`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
@@ -781,12 +933,20 @@ without R's `+ 1e6` fails 3 of the 38 cases, right-closed bins 1, counting a rel
 as a curve point 1, and flagging out at the last cell of a peak instead of its highest 17. In
 `rrandom`, leaving out `ga()`'s hidden `rnorm(10)` fails all four `ga()` cases, a stable sort instead of `revsort` fails 10 cases,
 counting bits instead of R's `ceil(log2(n))` fails `rrandom_sample_replace_2p49p1`, and drawing
-for `runif(a, a)` fails `rrandom_runif_equal`.
+for `runif(a, a)` fails `rrandom_runif_equal`. In `ELEFAN_GA`, the estimates are `EXACT`
+because the GA's own arithmetic is `+ - * /` (#10): the score reaches the draws only through
+comparisons and the selection probabilities, so a last-bit difference in it changes no draw,
+while any change in the algorithm moves the estimates by far more than a bit. Rounding the
+default elitism with `f64::round` fails `elefan_ga_options`, drawing the mating pairs when
+`pcrossover = 0` fails `elefan_ga_no_crossover`, and leaving out the rounding of tied solutions
+fails 10 `elefan_ga` cases and three `rrandom` runs.
 
 Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` value and `rrandom` value is
-bit-identical to R, and so is every cell `lfqFitCurves` hits. The VBGF's lengths, and
+bit-identical to R, and so is every cell `lfqFitCurves` hits, and every `ELEFAN_GA` estimate,
+solution and population. The VBGF's lengths, and
 `lfqFitCurves`'s lengths, relative ages and scores, are all bit-identical on x86_64 Linux; on aarch64 macOS 21188 of 21221 VBGF
-lengths and 5321 of 5324 `lfqFitCurves` values are (see "Maths library"). The
+lengths, 5321 of 5324 `lfqFitCurves` values and 16631 of 16633 `ELEFAN_GA` values are (see
+"Maths library"). The
 summary reports the identical values per case and per family, the platform Rust ran on and, for
 the VBGF, the largest difference in units in the last place and as a share of `CLOSE`'s
 margin. A fall in an
@@ -850,6 +1010,17 @@ length falls within a maths-library rounding of a bin limit in these cases. One 
 move a whole score in or out of `ESP`; `log` could likewise move the default `agemax` only where
 `ceiling` meets a whole number.
 
+`ELEFAN_GA` adds C's `log10` (`phiL`) to `lfqFitCurves`'s. The GA itself calls no maths
+function (`+ - * /` only, as `rrandom`), and the fitness reaches its draws only through
+comparisons and the selection probabilities. Effect, measured 2026-12-09 on its 21 cases
+(16633 values): every value bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm`
+in Docker); on aarch64 macOS 16631/16633: `phiL` of `elefan_ga_no_crossover` (1 ulp, from
+`log10`) and one fitness value of `elefan_ga_example_seed42` (5.6e-17, from `pow`). The
+estimates, solutions, populations and draws are identical on both. A last-bit difference could
+change a run only by moving a growth curve across a bin limit or by changing which of two
+individuals scores higher; neither happens in these cases. If one does, the trace diverges from
+that generation, and #10's answer 2 applies: investigate, record it here, replace the seed.
+
 `rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
 behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
 integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
@@ -898,6 +1069,8 @@ warning. `runif(n, a, b)` with `b < a` warns "NAs produced", where `RRng::runif`
 and `set.seed(-2147483648)` warns "NAs introduced by coercion to integer range" before it stops.
 `lfqCreate` with no measurements left warns in `max()` ("no non-missing arguments to max;
 returning -Inf") before it stops (`lfqcreate_no_lengths`).
+`GA::ga()` warns "The population size is less than 10." for `popSize < 10` and runs on; Rust
+runs on without a warning (no case covers it).
 
 ### Input validation
 
@@ -918,6 +1091,11 @@ nonsense from:
 | A seed, `n` or `size` that is not a whole number, negative or NA | `set.seed` and `sample` truncate or stop | Not representable (`i32`, `u64`, `usize`) |
 | `Linf`, `K` or `t_anchor` left out of `lfqFitCurves`'s `par` | Stops ("Linf, K and t_anchor have to provided in par.") | Not representable: `GrowthParams` has all five |
 | Other entries of `lfqFitCurves`'s `par` (`D`, `t0`) | Passed on to `VBGF` (`D` changes the curves; `t0` is replaced by the anchor) | Not representable: `D` is always 1, as ELEFAN sets it |
+| `ELEFAN_GA`'s `seed = NULL` | Seeds from the clock: the run cannot be reproduced | Not representable: the seed is required; the bindings draw one and report it (see "ELEFAN_GA", "The seed") |
+| `GA::ga()`'s `popSize = 0` (with `elitism = 0`), or no variables | Runs into undefined indexing | `InvalidGaSetting`: `EmptyPopulation`, `NoVariables` |
+| A generation whose fitness is all missing, as `ELEFAN_GA` on data without positive peaks (`ASP = 0`, so every `fESP` is NaN) | Goes on for one generation, then stops when `object@run` becomes NA (or, with `run = 1`, returns no solution) | `NoFitness` at the first such generation |
+| `GA::ga()`'s `pmutation` as a function (`ga_pmutation`) | Called each generation | Not representable: `f64` |
+| `ELEFAN_GA`'s `parallel = TRUE` | doParallel, and doRNG's streams if installed, so R's own results differ from `parallel = FALSE` | Not representable; #14 parallelises the fitness without changing the draws |
 | `rcounts` and `peaks_mat` of another shape than the catch matrix | Cannot happen: `lfqRestructure` adds them to the same `lfq` list | `FitCurvesData::new` takes them separately, and returns `ShapeMismatch` |
 | `lfqCreate`'s columns of different lengths | Not possible in a data frame | `MeasurementsMismatch` |
 | `bin_size` 0, negative, missing or infinite | `seq()` stops for 0, NA and most negative sizes; a negative size with `Lmin` above the largest length gives decreasing breaks | `InvalidBinSize` (both stop in `lfqcreate_bin_zero`, `lfqcreate_bin_negative`) |
@@ -961,10 +1139,20 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqFitCurves` (`seq`) | "'by' argument is much too small" (more than 2^31 - 1 cohorts, from a tiny `K`) | `InvalidCohortCount`, `CohortSeqError::TooMany` |
 | `lfqFitCurves` (`VBGF`) | "You have to provide either Linf or Winf." (`Linf` NA and `agemax` given) | `MissingLinf` |
 | `lfqFitCurves` (`findInterval`) | "'vec' must be sorted non-decreasingly and not contain NAs" (one length class) | `LengthBinsUnsorted` |
+| `GA::ga` | "The maximum number of iterations must be at least 1." | `InvalidGaSetting(MaxIterBelowOne)` |
+| `GA::ga` | "The elitism cannot be larger that population size." | `InvalidGaSetting(ElitismAbovePopSize)` |
+| `GA::ga` | "Probability of crossover must be between 0 and 1." (NaN: R's `if (NA)` stops with "missing value where TRUE/FALSE needed") | `InvalidGaSetting(CrossoverProbability)` |
+| `GA::ga` | "If numeric probability of mutation must be between 0 and 1." (NaN as above) | `InvalidGaSetting(MutationProbability)` |
+| `GA::ga` | "lower and upper must be vector of the same length!" (not reachable from `ELEFAN_GA`) | `InvalidGaSetting(BoundsLength)` |
+| `ELEFAN_GA` (in its fitness, `lfqFitCurves`) | `lfqFitCurves`'s errors at the first individual that fails (a `K` bound of 0: `agemax` is infinite) | The same variants, from `elefan_ga` |
 
 `sample` checks `n`, then `size`, then `size > n`, then the probabilities, and so do `sample_int`
 and `sample_int_prob`. No case reaches `InvalidSampleSize` (R would allocate 2^31 values to get
 there); a unit test does.
+
+`ELEFAN_GA` stops in R's order: `lfqRestructure`, then `ga()`'s settings, then `set.seed`
+(`InvalidSeed`), then the fitness; `ga()` checks `maxiter`, `elitism`, `pcrossover`,
+`pmutation`, then the bounds, and so does `GaOptions::check`.
 
 `VBGF` checks the ages before `Linf`, and so does `length_at_age`. `M_empirical` checks the
 methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`. `lfqFitCurves`
@@ -988,8 +1176,8 @@ is followed), and the decisions taken for the ports still to come.
   2. **A GA case that diverges from R** is a failure to investigate. If the cause is the maths
      library inside `lfqFitCurves` (a growth curve within about 1e-14 of a bin edge), record it
      under "Differences between Rust and R" and replace that case with another seed; don't
-     loosen the tier or add a statistical check for one case. `ELEFAN_GA`'s cases (#11):
-     `par` `EXACT`, `Rn_max` `CLOSE`.
+     loosen the tier or add a statistical check for one case. `ELEFAN_GA` (#11) is done: see
+     "ELEFAN_GA"; no case diverged.
   3. **`ELEFAN_SA` (#13)** is accepted against R runs limited by `maxit` (`SA_time = NULL`), 20
      seeds on `synLFQ5` and `alba`: Rust's median best `Rn` is at least R's median minus 0.01,
      and Rust's best `Linf` and `K` of each run lie within the range of R's runs, widened by
@@ -997,10 +1185,9 @@ is followed), and the decisions taken for the ports still to come.
      #13 may refine the numbers from what the R runs show, recording them here.
   4. **`ELEFAN_SA` keeps GenSA's algorithm** (visiting distribution, acceptance, temperature
      schedule, and its local search with L-BFGS-B on finite differences), without exact draws.
-  5. **`seed = NULL`:** R seeds from the clock. The Rust API takes an optional seed; without one
-     it draws a seed from the operating system (`crypto.getRandomValues` in the browser) and
-     reports the seed it used in the result, so every run can be reproduced. Python and the web
-     app do the same.
+  5. **`seed = NULL`:** R seeds from the clock. Every run reports the seed it used, so it can
+     be reproduced. The core requires the seed and the bindings draw one when none is given
+     (see "ELEFAN_GA", "The seed", for why).
 
   The bootstrap (#30): `ELEFAN_GA_boot` matches R resample by resample (`set.seed(seed + x)`,
   `lfqResample` through `sample_int_prob`, then `ELEFAN_GA` continuing the stream);

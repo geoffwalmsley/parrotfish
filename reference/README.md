@@ -44,9 +44,10 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `vbgf` | [`cases/vbgf.csv`](cases/vbgf.csv) | `VBGF` (length at age) | `parrotfish_core::growth::length_at_age` |
 | `date2yeardec` | [`cases/date2yeardec.csv`](cases/date2yeardec.csv) | `date2yeardec` | `parrotfish_core::date_to_year_decimal` |
 | `mempirical` | [`cases/mempirical.csv`](cases/mempirical.csv) | `M_empirical` | `parrotfish_core::mortality::m_empirical` |
-| `rrandom` | [`cases/rrandom.csv`](cases/rrandom.csv) | R's `set.seed`, `runif`, `rnorm`, `sample`; GA 3.2.5's operators and `ga()` | `parrotfish_core::rrandom::RRng`; the test-only replay of `ga()` |
+| `rrandom` | [`cases/rrandom.csv`](cases/rrandom.csv) | R's `set.seed`, `runif`, `rnorm`, `sample`; GA 3.2.5's operators and `ga()` | `parrotfish_core::rrandom::RRng`; `parrotfish_core::ga` |
 | `fitcurves` | [`cases/fitcurves.csv`](cases/fitcurves.csv) | `lfqFitCurves` (after `lfqRestructure`) | `parrotfish_core::elefan::FitCurvesData::fit` |
 | `lfqcreate` | [`cases/lfqcreate.csv`](cases/lfqcreate.csv) | `lfqCreate` | `parrotfish_core::lfq::lfq_create` |
+| `elefan_ga` | [`cases/elefan_ga.csv`](cases/elefan_ga.csv) | `ELEFAN_GA` (GA 3.2.5's `ga()`) | `parrotfish_core::elefan::elefan_ga`, on `parrotfish_core::ga::ga` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -166,6 +167,29 @@ sizes that are not exact in binary (0.1, 0.3, 0.7) with lengths on their breaks,
 and m, `seq()`'s fuzz, lengths and plus groups that R rounds to 15 significant digits, missing
 frequencies, and every way `lfqCreate` stops.
 
+### elefan_ga
+
+Each case calls `ELEFAN_GA(lfq, ..., parallel = FALSE, monitor = FALSE, plot = FALSE,
+plot.score = FALSE)` with the arguments given; an empty cell leaves the argument out, so R's
+default applies. A trace on exit reads `ga()`'s result (`fit`) and the bounds (`min`, `max`)
+from `ELEFAN_GA`'s frame; it draws nothing.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | The data, as for `restructure` |
+| `seasonalised`, `addl_sqrt`, `flagging_out` | `TRUE` or `FALSE` |
+| `low_par`, `up_par` | R expressions giving the bounds lists, evaluated with the data as `lfq` (so `powell_wetherall(lfq, ...)$confidenceInt_Linf[1]` works, as in the ELEFAN vignette) |
+| `popSize`, `maxiter`, `run`, `pmutation`, `pcrossover`, `elitism`, `MA`, `agemax`, `seed` | The numeric arguments |
+
+Cases cover the documented example (`synLFQ4`, seasonalised, seed 1111) and two more seeds, the
+ELEFAN vignette's runs (`alba` with `powell_wetherall`'s `Linf` bounds, not seasonalised and
+seasonalised, seeds 1 to 4; `synLFQ4` with `popSize = 60`), TropFishR's defaults on `alba` and
+`synLFQ5`, a parameter fixed by `low_par == up_par`, partial bounds with `addl.sqrt`, a given
+`agemax`, `flagging.out = FALSE` and `popSize = 50` (elitism `round(2.5) = 2`), an odd
+`popSize` with a given elitism and a negative seed, `elitism = 0` with `pmutation = 0`,
+`pcrossover = 0`, `maxiter = 1`, and four ways `ga()` stops. R takes about 55 s for all of them
+(emulated x86_64 on Apple Silicon), 22 s of it for the defaults on `synLFQ5`.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -239,6 +263,19 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `measurements.csv` | The measurements passed to R, in the long layout (`NA` kept). The Rust test reads them |
 | `options.csv` | The other arguments, R's defaults included, as `name,value` rows (`plus_group` is `FALSE` or the mid-length). The Rust test reads them |
 | `catch.csv` | The result: `midLengths`, `dates` and `catch` in the wide layout |
+
+`output/elefan_ga/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `ELEFAN_GA`, in the wide layout. The Rust test reads it |
+| `args.csv` | The arguments passed (`name,value`): `low_<par>` and `up_<par>` for the entries of `low_par` and `up_par`, then the others given. The Rust test reads them |
+| `bounds.csv` | The bounds `ga()` searched (`name,lower,upper`) |
+| `par.csv` | `output$par` (`name,value`): `Linf`, `K`, `t_anchor`, `C` and `ts` if seasonalised, `phiL` |
+| `result.csv` | `Rn_max`, `ncohort`, `agemax`, and `ga()`'s generations (`iter`) |
+| `summary.csv` | The best and mean fitness of each generation (`fit@summary`: `max,mean`) |
+| `solution.csv`, `population.csv`, `fitness.csv` | `fit@solution` (a row per solution), the last generation's population (a row per individual) and fitness |
+| `state.csv` | `.Random.seed[-1]` after the call |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

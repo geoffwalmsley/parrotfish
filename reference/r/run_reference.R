@@ -48,6 +48,17 @@
 #   measurements.csv  the measurements passed to lfqCreate (long format, NA kept)
 #   options.csv       its other arguments, R's defaults included (name,value)
 #   catch.csv         the lfq data it made (wide format: midLengths, dates, catch)
+# elefan_ga (ELEFAN_GA with GA 3.2.5; parallel, monitor, plot and plot.score off):
+#   input.csv      the length-frequency data passed to ELEFAN_GA (wide format, NA kept)
+#   args.csv       the arguments passed (name,value): low_<par> and up_<par> for the entries of
+#                  low_par and up_par, then the other arguments given; the rest are R's defaults
+#   bounds.csv     the bounds ga() searched (name,lower,upper), read from ELEFAN_GA's frame
+#   par.csv        output$par (name,value)
+#   result.csv     Rn_max, ncohort, agemax and ga()'s generations (iter)
+#   summary.csv    per generation: the best and mean fitness (fit@summary)
+#   solution.csv   fit@solution, a row per solution; population.csv, fitness.csv: the last
+#                  generation's population and fitness
+#   state.csv      .Random.seed[-1] after the call
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -489,6 +500,75 @@ run_lfqcreate <- function(case) {
               sum(res$catch)))
 }
 
+ELEFAN_GA_PARAMS <- c("Linf", "K", "t_anchor", "C", "ts")
+
+run_elefan_ga <- function(case) {
+  dir <- case_dir("elefan_ga", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  # low_par, up_par: R expressions, evaluated with the data as lfq (powell_wetherall's plot
+  # goes to a null device)
+  bounds_arg <- function(text) {
+    if (!nzchar(text)) return(NULL)
+    grDevices::pdf(NULL)
+    on.exit(grDevices::dev.off())
+    p <- eval(str2lang(text), list(lfq = lfq), globalenv())
+    stopifnot(all(names(p) %in% ELEFAN_GA_PARAMS))
+    lapply(p, as.numeric)
+  }
+  args <- list(low_par = bounds_arg(case$low_par), up_par = bounds_arg(case$up_par))
+  args <- args[!vapply(args, is.null, TRUE)]
+  for (name in c("seasonalised", "addl_sqrt", "flagging_out")) {
+    if (nzchar(case[[name]])) args[[sub("_", ".", name)]] <- as.logical(case[[name]])
+  }
+  for (name in c("popSize", "maxiter", "run", "pmutation", "pcrossover", "elitism", "MA",
+                 "agemax", "seed")) {
+    if (nzchar(case[[name]])) args[[name]] <- as.numeric(case[[name]])
+  }
+  arg_rows <- unlist(lapply(names(args), function(nm) {
+    v <- args[[nm]]
+    if (is.list(v)) paste0(sub("_par$", "", nm), "_", names(v), ",", num(unlist(v)))
+    else paste(nm, if (is.logical(v)) toupper(as.character(v)) else num(v), sep = ",")
+  }))
+  writeLines(c("name,value", arg_rows), file.path(dir, "args.csv"))
+
+  # ga()'s result and the bounds, read from ELEFAN_GA's frame by a trace on exit
+  if (exists(".parrotfish_ga", envir = globalenv())) rm(".parrotfish_ga", envir = globalenv())
+  capture.output(suppressMessages(trace("ELEFAN_GA", print = FALSE,
+        exit = quote(if (exists("fit", inherits = FALSE))
+          assign(".parrotfish_ga", list(fit = fit, lower = min, upper = max), envir = globalenv())))))
+  on.exit(suppressMessages(untrace("ELEFAN_GA")))
+  time <- system.time(res <- call_r(dir, case$case, function() {
+    out <- NULL
+    capture.output(out <- do.call(ELEFAN_GA, c(list(lfq = lfq), args,
+      list(parallel = FALSE, monitor = FALSE, plot = FALSE, plot.score = FALSE))))
+    list(out = out, state = .Random.seed[-1])
+  }))[["elapsed"]]
+  if (is.null(res)) return(invisible())
+  out <- res$out
+  ga <- get(".parrotfish_ga", envir = globalenv())
+  fit <- ga$fit
+
+  writeLines(c("state", sprintf("%d", res$state)), file.path(dir, "state.csv"))
+  nvars <- length(ga$lower)
+  writeLines(c("name,lower,upper", paste(ELEFAN_GA_PARAMS[seq_len(nvars)], num(ga$lower), num(ga$upper),
+                                         sep = ",")),
+             file.path(dir, "bounds.csv"))
+  writeLines(c("name,value", paste(names(out$par), num(unlist(out$par)), sep = ",")),
+             file.path(dir, "par.csv"))
+  writeLines(c("Rn_max,ncohort,agemax,iter",
+               paste(num(out$Rn_max), out$ncohort, num(out$agemax), fit@iter, sep = ",")),
+             file.path(dir, "result.csv"))
+  writeLines(c("max,mean", paste(num(fit@summary[, "max"]), num(fit@summary[, "mean"]), sep = ",")),
+             file.path(dir, "summary.csv"))
+  write_rows(file.path(dir, "solution.csv"), fit@solution)
+  write_rows(file.path(dir, "population.csv"), fit@population)
+  writeLines(c("fitness", num(fit@fitness)), file.path(dir, "fitness.csv"))
+  cat(sprintf("%-26s %d generations, %d solution(s), Rn_max %.6f, %.1f s\n", case$case, fit@iter,
+              nrow(fit@solution), out$Rn_max, time))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -497,7 +577,8 @@ RUNNERS <- list(
   mempirical = run_mempirical,
   rrandom = run_rrandom,
   fitcurves = run_fitcurves,
-  lfqcreate = run_lfqcreate
+  lfqcreate = run_lfqcreate,
+  elefan_ga = run_elefan_ga
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

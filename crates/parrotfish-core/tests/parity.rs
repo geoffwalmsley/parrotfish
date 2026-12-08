@@ -13,8 +13,10 @@
 //! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates, and
 //!   `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`:
 //!   `|rust - r| <= 1e-12 |r| + 1e-12`.
-//! - `EXACT`, bit for bit: every value of the `rrandom` family (`parity/rrandom.rs`), with the
-//!   test-only replay of `GA::ga()` in `parity/ga_replay.rs`.
+//! - `EXACT`, bit for bit: every value of the `rrandom` family (`parity/rrandom.rs`), whose
+//!   `GA::ga()` runs go through `parrotfish_core::ga`.
+//! - `ELEFAN_GA` (`parity/elefan_ga.rs`): the estimates, bounds, solutions, last population and
+//!   generator state `EXACT`, bit for bit; `Rn_max`, `phiL` and the fitness `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -35,10 +37,10 @@ use parrotfish_core::growth::{VbgfParams, length_at_age};
 use parrotfish_core::lfq::{CreateOptions, LengthUnit, Measurements, lfq_create};
 use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
-use parrotfish_core::{CohortSeqError, Error, LfqData, date_to_year_decimal};
+use parrotfish_core::{CohortSeqError, Error, GaSettingError, LfqData, date_to_year_decimal};
 
-#[path = "parity/ga_replay.rs"]
-mod ga_replay;
+#[path = "parity/elefan_ga.rs"]
+mod elefan_ga;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
 
@@ -94,7 +96,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 7] = [
+const FAMILIES: [Family; 8] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -129,6 +131,11 @@ const FAMILIES: [Family; 7] = [
         name: "lfqcreate",
         r_function: "lfqCreate",
         check: check_lfqcreate,
+    },
+    Family {
+        name: "elefan_ga",
+        r_function: "ELEFAN_GA",
+        check: elefan_ga::check_elefan_ga,
     },
 ];
 
@@ -243,6 +250,24 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         }
         Error::LengthBelowLmin { .. } => r_message.contains("arguments must have same length"),
         Error::PlusGroupNotMidLength(_) => r_message.contains("argument of length 0"),
+        Error::InvalidGaSetting(e) => r_message.contains(match e {
+            GaSettingError::MaxIterBelowOne => {
+                "The maximum number of iterations must be at least 1."
+            }
+            GaSettingError::ElitismAbovePopSize { .. } => {
+                "The elitism cannot be larger that population size."
+            }
+            GaSettingError::CrossoverProbability(_) => {
+                "Probability of crossover must be between 0 and 1."
+            }
+            GaSettingError::MutationProbability(_) => {
+                "If numeric probability of mutation must be between 0 and 1."
+            }
+            GaSettingError::BoundsLength { .. } => {
+                "lower and upper must be vector of the same length!"
+            }
+            GaSettingError::EmptyPopulation | GaSettingError::NoVariables => return false,
+        }),
         _ => false,
     }
 }

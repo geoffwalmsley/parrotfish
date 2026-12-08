@@ -1,0 +1,17 @@
+name,value
+low_Linf,70
+low_K,0.25
+low_t_anchor,0
+low_C,0
+low_ts,0
+up_Linf,90
+up_K,0.69999999999999996
+up_t_anchor,1
+up_C,1
+up_ts,1
+seasonalised,TRUE
+popSize,40
+maxiter,50
+run,20
+MA,11
+seed,42

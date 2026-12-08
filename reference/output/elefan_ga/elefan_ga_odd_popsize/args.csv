@@ -1,0 +1,8 @@
+name,value
+seasonalised,TRUE
+popSize,31
+maxiter,15
+run,15
+elitism,3
+MA,7
+seed,-5

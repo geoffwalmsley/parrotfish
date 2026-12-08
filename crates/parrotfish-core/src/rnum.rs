@@ -40,8 +40,8 @@ pub(crate) fn sum(xs: impl IntoIterator<Item = f64>) -> f64 {
 }
 
 /// R's `mean(x)` of doubles; NaN for an empty slice, as in R. Rcpp's sugar `mean()` (Rcpp
-/// 1.1.2, `sugar/functions/mean.h`) makes the same two passes in `long double`. Public for the
-/// replay of `GA::ga()` in the parity tests, whose selection takes Rcpp's `mean()`.
+/// 1.1.2, `sugar/functions/mean.h`) makes the same two passes in `long double`: GA's selection
+/// ([`crate::ga::ls_selection`]) takes Rcpp's `mean()`, and its summary R's.
 pub fn mean(xs: &[f64]) -> f64 {
     #[allow(clippy::cast_precision_loss)] // exact below 2^53 elements
     let n = xs.len() as f64;
