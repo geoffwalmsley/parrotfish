@@ -38,7 +38,9 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--import-mode=importlib", "-ra"]
+# The slow R parity cases (whole ELEFAN_GA runs) run with `pytest -m slow`, or `-m ""` for all.
+addopts = ["--import-mode=importlib", "-ra", "-m", "not slow"]
+markers = ["slow: R parity cases left out of the default run (and CI) for time"]
 xfail_strict = true
 filterwarnings = ["error"]
 

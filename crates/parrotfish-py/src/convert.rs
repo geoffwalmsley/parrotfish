@@ -7,11 +7,12 @@
 use chrono::NaiveDate;
 use ndarray::{Array2, ArrayViewD, Ix2};
 use numpy::{PyArray1, PyArray2, PyArrayDyn, PyArrayMethods, PyUntypedArrayMethods};
+use parrotfish_core::elefan::{GrowthParams, PartialGrowthParams};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{IntoPyDict, PyModule};
+use pyo3::types::{IntoPyDict, PyDict, PyMapping, PyModule};
 
 use crate::invalid;
 
@@ -155,4 +156,96 @@ pub(crate) fn matrix_array<'py, T: numpy::Element>(
     matrix: Array2<T>,
 ) -> Bound<'py, PyArray2<T>> {
     PyArray2::from_owned_array(py, matrix)
+}
+
+/// TropFishR's names of the growth parameters, in the order of `ELEFAN_GA`'s `par`.
+pub(crate) const GROWTH_PARAMS: [&str; 5] = ["Linf", "K", "t_anchor", "C", "ts"];
+
+/// Growth parameters from a mapping keyed by TropFishR's names (R's `list(Linf = , K = , ...)`):
+/// any of `Linf`, `K`, `t_anchor`, `C` and `ts`, each a number or `None` (left out). `phiL`
+/// is ignored where `allow_phil` (it is derived, and R's `par` lists carry it); any other key
+/// is an error, so a misspelt parameter cannot silently take its default.
+pub(crate) fn partial_growth_params(
+    name: &str,
+    value: &Bound<'_, PyAny>,
+    allow_phil: bool,
+) -> PyResult<PartialGrowthParams> {
+    let mapping = value.cast::<PyMapping>().map_err(|_| {
+        PyTypeError::new_err(format!(
+            "{name} must be a dict (a mapping), got {}",
+            value
+                .get_type()
+                .name()
+                .map_or_else(|_| "?".into(), |n| n.to_string())
+        ))
+    })?;
+    let mut par = PartialGrowthParams::default();
+    for item in mapping.items()?.iter() {
+        let (key, v): (Bound<'_, PyAny>, Bound<'_, PyAny>) = item.extract()?;
+        let key: String = key
+            .extract()
+            .map_err(|_| invalid(format!("{name}: keys must be strings, got {}", repr(&key))))?;
+        let slot = match key.as_str() {
+            "Linf" => &mut par.linf,
+            "K" => &mut par.k,
+            "t_anchor" => &mut par.t_anchor,
+            "C" => &mut par.c,
+            "ts" => &mut par.ts,
+            "phiL" if allow_phil => continue,
+            _ => {
+                return Err(invalid(format!(
+                    "{name}: unknown parameter '{key}'; the parameters are {}",
+                    GROWTH_PARAMS.join(", ")
+                )));
+            }
+        };
+        *slot = if v.is_none() {
+            None
+        } else {
+            Some(v.extract::<f64>().map_err(|_| {
+                invalid(format!("{name}: {key} must be a number, got {}", repr(&v)))
+            })?)
+        };
+    }
+    Ok(par)
+}
+
+/// The parameters `lfqFitCurves` scores, from its `par` (see [`partial_growth_params`]):
+/// `Linf`, `K` and `t_anchor` are required, as R stops without them; `C` and `ts` default to 0
+/// (`VBGF`'s defaults).
+pub(crate) fn growth_params(value: &Bound<'_, PyAny>) -> PyResult<GrowthParams> {
+    let par = partial_growth_params("par", value, true)?;
+    match (par.linf, par.k, par.t_anchor) {
+        (Some(linf), Some(k), Some(t_anchor)) => Ok(GrowthParams {
+            linf,
+            k,
+            t_anchor,
+            c: par.c.unwrap_or(0.0),
+            ts: par.ts.unwrap_or(0.0),
+        }),
+        _ => Err(invalid("Linf, K and t_anchor have to be provided in par")),
+    }
+}
+
+/// A dictionary of the first `values.len()` growth parameters, by TropFishR's names.
+pub(crate) fn growth_dict<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (name, v) in GROWTH_PARAMS.iter().zip(values) {
+        dict.set_item(name, v)?;
+    }
+    Ok(dict)
+}
+
+/// A count (`popSize`, `maxiter`, ...) from a Python integer, which must not be negative.
+pub(crate) fn count(name: &str, value: i64) -> PyResult<usize> {
+    usize::try_from(value).map_err(|_| {
+        invalid(format!(
+            "{name} must be a whole number of at least 0, got {value}"
+        ))
+    })
+}
+
+/// `repr(value)`, or `?` if that raises.
+fn repr(value: &Bound<'_, PyAny>) -> String {
+    value.repr().map_or_else(|_| "?".into(), |r| r.to_string())
 }

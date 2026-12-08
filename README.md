@@ -21,7 +21,7 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | Not started |
-| 3 | Python and WebAssembly APIs | `LfqData` and `lfqRestructure` in Python and in JavaScript, each matching R on the 18 `lfqRestructure` cases |
+| 3 | Python and WebAssembly APIs | Python: `LfqData`, `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA`, matching R on their reference cases. JavaScript: `LfqData` and `lfqRestructure` |
 | 4 | Web app (Vite, React, Plotly) | Not started |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
@@ -47,7 +47,7 @@ dev tools `uv.lock` pins; nothing is installed globally):
 
 ```sh
 uv run maturin develop                       # build the module into .venv (again after Rust changes or `uv sync`)
-uv run pytest                                # Python tests, R parity of restructure included
+uv run pytest                                # Python tests, R parity included (-m slow: the slow case)
 uv run ruff check && uv run ruff format --check
 uv run python -m mypy.stubtest parrotfish    # the type stubs match the module
 ```
@@ -88,6 +88,27 @@ lfq = parrotfish.LfqData.from_csv("reference/input/mock.csv")
 r = restructure(lfq, ma=3)
 print(r["asp"])   # 1.9626696832579185, as TropFishR
 ```
+
+Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
+
+```python
+from parrotfish.elefan import fit_curves, fit_ga
+
+lfq = parrotfish.LfqData.from_csv("reference/output/elefan_ga/elefan_ga_example/input.csv")
+fit = fit_ga(
+    lfq,
+    seasonalised=True,
+    low_par={"Linf": 70, "K": 0.25, "t_anchor": 0, "C": 0, "ts": 0},
+    up_par={"Linf": 90, "K": 0.7, "t_anchor": 1, "C": 1, "ts": 1},
+    pop_size=40, maxiter=50, run=20, ma=11, seed=1111,
+    progress=lambda p: print(p["iter"], p["best_fitness"]),  # optional; return False to stop
+)
+print(fit["Linf"], fit["K"], fit["Rn_max"])   # 75.54128182725051 0.589119498845828 0.4166137740137012, as TropFishR
+print(fit_curves(lfq, fit["par"], ma=11)["fESP"])   # the score of those parameters: 0.4166137740137012
+```
+
+Without `seed`, `fit_ga` draws one and returns it as `fit["seed"]`, so the run can be repeated.
+The fit runs without the GIL, and Ctrl-C stops it with `KeyboardInterrupt`.
 
 ## Licence
 
