@@ -25,6 +25,10 @@
 //! - `lfqResample` and `ELEFAN_GA_boot` (`parity/boot.rs`): the resampled counts, the generator's
 //!   state, and each resample's seed, estimates, `agemax`, data, generations, `ncohort` and
 //!   generator state `EXACT`, bit for bit; each resample's `phiL` and `Rn_max` `CLOSE`.
+//! - `catchCurve` with `boot` (`parity/catchcurve_boot.rs`): each resample's regression points,
+//!   skip reason, knife-edge selection and number of points, and the number of failed ogives
+//!   `EXACT`; each resample's Z, FM, `L50`, `L75`, intercept and points, the medians, the
+//!   confidence intervals and `regint` `CLOSE`. `maxDen` (univariate `ks::kde()`) is not ported.
 //! - R's `pt`, `qt` and `pbeta` (`tdist`, which `catchCurve` rests on): `CLOSE`; the summary
 //!   gives the largest difference in units in the last place.
 //! - `bootSummary` (`parity/boot_summary.rs`), for the `bootsummary` cases and the summaries of
@@ -66,6 +70,8 @@ use parrotfish_core::{
 mod boot;
 #[path = "parity/boot_summary.rs"]
 mod boot_summary;
+#[path = "parity/catchcurve_boot.rs"]
+mod catchcurve_boot;
 #[path = "parity/elefan.rs"]
 mod elefan;
 #[path = "parity/elefan_ga.rs"]
@@ -129,7 +135,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 20] = [
+const FAMILIES: [Family; 21] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -229,6 +235,11 @@ const FAMILIES: [Family; 20] = [
         name: "bootsummary",
         r_function: "bootSummary (ks::Hpi, ks::kde)",
         check: boot_summary::check_bootsummary,
+    },
+    Family {
+        name: "catchcurve_boot",
+        r_function: "catchCurve(boot = )",
+        check: catchcurve_boot::check_catchcurve_boot,
     },
 ];
 
@@ -473,6 +484,13 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         }
         // Rust rejects nresamp = 0; R fits nothing and stops in bootSummary
         Error::NoResamples => r_message.contains("undefined columns selected"),
+        Error::YearsNotInData(_) => r_message.contains("are not in the lfq data!"),
+        Error::SeveralYears => r_message.contains("The lfq data spans several years"),
+        Error::VectoriseCatchNotMatrix => r_message.contains("Catch is not of class matrix"),
+        Error::RobustRegressionNoPoints => {
+            r_message.contains("missing value where TRUE/FALSE needed")
+        }
+        Error::OgiveL75Missing { .. } => r_message.contains("replacement has length zero"),
         _ => false,
     }
 }

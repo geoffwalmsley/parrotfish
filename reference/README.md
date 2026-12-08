@@ -62,6 +62,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `elefan_ga_boot` | [`cases/elefan_ga_boot.csv`](cases/elefan_ga_boot.csv) | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`; its summary `ElefanGaBoot::summary` |
 | `tdist` | [`cases/tdist.csv`](cases/tdist.csv) | R's `pt`, `qt` and `pbeta` (stats), which `catchCurve` rests on | `parrotfish_core::rstats::pt`, `qt`, `pbeta` |
 | `bootsummary` | [`cases/bootsummary.csv`](cases/bootsummary.csv) | TropFishR's internal `bootSummary` (ks 1.15.3's `Hpi` and `kde`) on given estimates | `parrotfish_core::elefan::boot_summary` |
+| `catchcurve_boot` | [`cases/catchcurve_boot.csv`](cases/catchcurve_boot.csv) | `catchCurve(param, boot = )` (`catchCurve_boot`, `ccAutoRegInt`) | `parrotfish_core::mortality::catch_curve_boot` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -428,6 +429,26 @@ estimation for more than 4 dimensions). R takes about
 1 s for all but the last (emulated x86_64 on Apple Silicon); the last computes `Hpi` on 1001
 rows before `kde` stops.
 
+### catchcurve_boot
+
+Each case runs `catchCurve(param, boot = boot, ..., plot = FALSE)`, which resamples the data
+again from each resample's seed: no growth fit is run, so any `lfqBoot` object will do.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | The data passed as `param`, as for `elefan_ga_boot` (`data:alba`, or `expr:` and an R expression of an `lfq` object) |
+| `boot` | An R expression of the `lfqBoot` object: `cc_boot(alba_boot, rows)` takes rows of TropFishR's `alba_boot` (all without `rows`); a `{...}` block can add columns (`M` for `natMort`, `C` and `ts`); `structure(list(bootRaw = data.frame(Linf, K), seed), class = 'lfqBoot')` makes one by hand |
+| `cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI` | `catchCurve`'s arguments (`reg_int`, `agerange` and `yearSel` as R expressions, `natMort` a column name); an empty cell leaves R's default |
+
+Cases cover `alba` with 3 to 40 resamples of `alba_boot` and all 200 with `robustReg` (which
+drops a point in 22 of them), `agerange`, `natMort` (FM at most 0 in 12 of 20; R warns) with
+`CI = 90`, `reg_int` from the first class (knife-edge selection), the cumulative catch curve with
+and without `reg_int` (never an estimate), `yearSel` of one year and of both with `yearCombine`,
+`binSize`, `C` and `ts` in `bootRaw`, a boot made by hand whose resamples are skipped for each
+reason, one-sample data with a failed selection ogive and with knife-edge selection, and the
+stops: several years without `yearCombine`, a `yearSel` not in the data, `calc_ogive` with
+`cumulative`, and `binSize` with one sample.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -619,6 +640,17 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `boot.csv` | `bootSummary`'s result besides `bootRaw` and `seed`, as for `elefan_ga_boot` |
 | `unwrapped.csv` | The estimates the density is of: `unwrapTimes()` of the parameters (`t_anchor` and `ts` unwrapped) |
 | `kde.csv` | When `bootKde` succeeds: the bandwidth matrix (`H`, by column) and the density at each resample (`estimate`), as `what,index,value` rows |
+
+`output/catchcurve_boot/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed as `param`, in the wide layout. The Rust test reads it |
+| `boot.csv` | The columns of `boot$bootRaw` `catchCurve_boot` reads, a row per resample: `x`, `seed`, `Linf`, `K`, `C` and `ts` (`NA` unless `bootRaw` has both), `M` (the `natMort` column). The Rust test reads it |
+| `options.csv` | The other arguments (`name,value`; `reg_int` and `agerange` as `a b`, `yearSel` repeated, an empty value R's default), and `seasonal` (whether `bootRaw` has `C` and `ts`). The Rust test reads them |
+| `resamples.csv` | A row per resample: `x`, `Z`, `FM`, `L50`, `L75`, `intercept` (`misc$intsCC`), `knifeEdge`, `skip` (the reason, read by a `trace()` on exit of `catchCurve_boot`) and `from`, `to`: the points of the regression (`ccAutoRegInt`'s result by a `trace()`, or `reg_int`), 1-based |
+| `datcc.csv` | `misc$datcc`: the points of each resample's regression (`x,i,px,py`) |
+| `summary.csv` | `what,name,value`: `median`, `CI_lo`, `CI_up` and `maxDen` (not compared, #75) of `Z`, `FM`, `L50` and `L75`; `regint` (`lo`, `up`); `noOgive` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

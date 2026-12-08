@@ -1,0 +1,16 @@
+what,name,value
+median,Z,1.3708232159943421
+median,L50,3.5
+median,L75,3.5
+CI_lo,Z,1.3201935850542807
+CI_lo,L50,3.5
+CI_lo,L75,3.5
+CI_up,Z,1.40366238484924
+CI_up,L50,3.5
+CI_up,L75,3.5
+maxDen,Z,1.3767947901994224
+maxDen,L50,3.5
+maxDen,L75,3.5
+regint,lo,0.40193676136148015
+regint,up,3.683264345273801
+noOgive,,0

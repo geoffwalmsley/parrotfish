@@ -669,6 +669,55 @@ pub enum Error {
         /// The number of parameters.
         d: usize,
     },
+
+    /// `catchCurve` with `boot`: `yearSel` selects no sample of the resampled data. R:
+    /// `bootLfq` stops with "The selected year(s) ... are not in the lfq data!".
+    #[error("the selected year(s) {0:?} are not in the lfq data")]
+    YearsNotInData(Vec<i32>),
+
+    /// `catchCurve` with `boot`: the data of a resample, summed per year, spans several years,
+    /// and neither `yearSel` picks one nor `yearCombine` sums them. R: `bootLfq` stops with
+    /// "The lfq data spans several years, please subset for one year (yearSel) at a time or
+    /// use yearCombine = TRUE!".
+    #[error(
+        "the lfq data spans several years: select one with yearSel, or sum them with yearCombine"
+    )]
+    SeveralYears,
+
+    /// `lfqModify(vectorise_catch = TRUE)` on a catch that is not a matrix: with `bin_size`,
+    /// the re-binned catch of a single sample (or of a single length class) drops to a vector.
+    /// R: "Catch is not of class matrix. To vectorise catch, it has to be a matrix."
+    #[error(
+        "the catch is not a matrix (one sample or one length class after re-binning), so it cannot be summed per year"
+    )]
+    VectoriseCatchNotMatrix,
+
+    /// `catchCurve` with `boot` and `natMort`: the natural mortality has another number of
+    /// values than there are resamples. Rust only: in R, `natMort` names a column of the
+    /// resamples' table.
+    #[error("natMort has {got} values, but there are {resamples} resamples")]
+    NatMortLength {
+        /// The number of resamples.
+        resamples: usize,
+        /// The number of natural mortality values.
+        got: usize,
+    },
+
+    /// `ccAutoRegInt(robustReg = TRUE)` with no finite point above 0.2: `which.max()` of
+    /// nothing makes `if()`'s condition NA. R stops with "missing value where TRUE/FALSE
+    /// needed".
+    #[error("robustReg needs a point of the catch curve above 0.2")]
+    RobustRegressionNoPoints,
+
+    /// `catchCurve` with `boot` and `calc_ogive`: the selection ogive's `L75` and `L95` are the
+    /// same to 15 significant digits, while `L50` differs, so R's renaming of the results
+    /// (`R/catchCurve.R`, lines 672-674) leaves no element named `L75`, and `L75[x] <-
+    /// cc$L75` stops with "replacement has length zero".
+    #[error("resample {}: L75 and L95 of the selection ogive are equal, which R cannot store", .resample + 1)]
+    OgiveL75Missing {
+        /// The resample (0-based).
+        resample: usize,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

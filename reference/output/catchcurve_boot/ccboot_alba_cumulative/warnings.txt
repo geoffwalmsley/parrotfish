@@ -1,0 +1,1 @@
+catchCurve: 20 of 20 resamples were skipped (estimates are NA): no descending limb found (20).

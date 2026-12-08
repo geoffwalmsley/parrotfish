@@ -1,0 +1,1 @@
+catchCurve: 2 of 9 resamples were skipped (estimates are NA): catch curve failed (1), no descending limb found (1).

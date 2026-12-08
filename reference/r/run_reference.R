@@ -149,6 +149,21 @@
 #   unwrapped.csv  the estimates the density is of (unwrapTimes: t_anchor and ts unwrapped)
 #   kde.csv        when bootKde succeeds: the bandwidth matrix (H, by column) and the density
 #                  at each resample (estimate), as what,index,value
+# catchcurve_boot (catchCurve with boot: catchCurve_boot and ccAutoRegInt; plot off):
+#   input.csv      the length-frequency data passed as param (wide format, NA kept)
+#   boot.csv       the columns of boot$bootRaw catchCurve_boot reads, a row per resample: x,
+#                  seed (boot$seed), Linf, K, C and ts (NA unless bootRaw has both), and M (the
+#                  natMort column, NA without natMort)
+#   options.csv    the other arguments (name,value; reg_int and agerange as "a b", yearSel
+#                  repeated, an empty value is R's default NULL or NA)
+#   resamples.csv  a row per resample: x, Z, FM, L50, L75 (bootRaw's new columns, NA when not
+#                  computed), intercept (misc$intsCC), knifeEdge, skip (the reason it was
+#                  skipped, NA if not; read by a trace on exit of catchCurve_boot), and from, to:
+#                  the points of the regression (ccAutoRegInt's result, read by a trace on its
+#                  exit, or reg_int; NA when the resample did not get there)
+#   datcc.csv      misc$datcc: per resample, the points of its regression (x,i,px,py)
+#   summary.csv    what,name,value: median and CI (lo, up) of Z, FM, L50 and L75 (maxDen too,
+#                  not compared yet), misc$regint (lo, up), and noOgive
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -1397,6 +1412,120 @@ run_bootsummary <- function(case) {
               if (is.null(fhat)) "no density" else "density", time))
 }
 
+# catchcurve_boot: catchCurve(param, boot = boot, ...), which calls catchCurve_boot. source is
+# the lfq data (as for elefan_ga_boot), boot an R expression giving the lfqBoot object (cc_boot
+# below helps); the other columns are catchCurve's arguments (empty: R's default).
+cc_boot <- function(boot, rows = NULL) {
+  if (!is.null(rows)) {
+    boot$bootRaw <- boot$bootRaw[rows, , drop = FALSE]
+    boot$seed <- boot$seed[rows]
+    boot$Rn_max <- boot$Rn_max[rows]
+  }
+  rownames(boot$bootRaw) <- NULL
+  boot
+}
+run_catchcurve_boot <- function(case) {
+  dir <- case_dir("catchcurve_boot", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+  boot <- eval_r(case$boot)
+  br <- boot$bootRaw
+  arg <- function(name, f = eval_r) if (nzchar(case[[name]])) f(case[[name]]) else NULL
+  natMort <- arg("natMort", identity)
+  seasonal <- all(c("C", "ts") %in% names(br))
+  col <- function(v) if (is.null(v)) rep(NA_real_, nrow(br)) else as.numeric(v)
+  writeLines(c("x,seed,Linf,K,C,ts,M", vapply(seq_len(nrow(br)), function(x)
+    paste(c(x, num(c(boot$seed[x], br$Linf[x], br$K[x],
+                     if (seasonal) c(br$C[x], br$ts[x]) else c(NA, NA),
+                     if (is.null(natMort)) NA else br[[natMort]][x]))), collapse = ","), "")),
+    file.path(dir, "boot.csv"))
+
+  args <- list(cumulative = as.logical(arg("cumulative", identity) %||% "FALSE"),
+               calc_ogive = as.logical(arg("calc_ogive", identity) %||% "FALSE"),
+               reg_int = arg("reg_int"), agerange = arg("agerange"), natMort = natMort,
+               robustReg = as.logical(arg("robustReg", identity) %||% "FALSE"),
+               yearSel = arg("yearSel") %||% NA,
+               yearCombine = as.logical(arg("yearCombine", identity) %||% "FALSE"),
+               binSize = arg("binSize") %||% NA, CI = arg("CI") %||% 95)
+  vals <- function(v) if (is.null(v)) "" else paste(num(v), collapse = " ")
+  writeLines(c("name,value",
+               paste0("cumulative,", toupper(args$cumulative)),
+               paste0("calc_ogive,", toupper(args$calc_ogive)),
+               paste0("reg_int,", vals(args$reg_int)),
+               paste0("agerange,", vals(args$agerange)),
+               paste0("natMort,", if (is.null(natMort)) "" else natMort),
+               paste0("robustReg,", toupper(args$robustReg)),
+               if (is.na(args$yearSel[1])) "yearSel," else paste0("yearSel,", num(args$yearSel)),
+               paste0("yearCombine,", toupper(args$yearCombine)),
+               paste0("binSize,", if (is.na(args$binSize)) "" else num(args$binSize)),
+               paste0("CI,", num(args$CI)),
+               paste0("seasonal,", toupper(seasonal))),
+             file.path(dir, "options.csv"))
+
+  # ccAutoRegInt's result per resample (x, from catchCurve_boot's frame), and catchCurve_boot's
+  # locals on exit (skip, noOgive)
+  for (v in c(".parrotfish_ri", ".parrotfish_ccb")) {
+    if (exists(v, envir = globalenv())) rm(list = v, envir = globalenv())
+  }
+  assign(".parrotfish_ri", list(), envir = globalenv())
+  ns <- asNamespace("TropFishR")
+  capture.output(suppressMessages({
+    trace("ccAutoRegInt", where = ns, print = FALSE, exit = quote({
+      fr <- Filter(function(e) exists("knifeEdge", envir = e, inherits = FALSE), sys.frames())
+      assign(".parrotfish_ri", c(get(".parrotfish_ri", envir = globalenv()),
+        list(c(get("x", envir = fr[[length(fr)]]), returnValue()))), envir = globalenv())
+    }))
+    trace("catchCurve_boot", where = ns, print = FALSE, exit = quote(if (exists("noOgive", inherits = FALSE))
+      assign(".parrotfish_ccb", list(skip = skip, noOgive = noOgive), envir = globalenv())))
+  }))
+  on.exit(suppressMessages({
+    untrace("ccAutoRegInt", where = ns)
+    untrace("catchCurve_boot", where = ns)
+  }))
+  res <- call_r(dir, case$case, function() suppressMessages(
+    do.call(catchCurve, c(list(param = lfq, boot = boot, plot = FALSE), args))))
+  if (is.null(res)) return(invisible())
+
+  n <- nrow(br)
+  ccb <- get(".parrotfish_ccb", envir = globalenv())
+  ri <- matrix(NA_real_, n, 2)
+  if (is.null(args$reg_int)) {
+    for (r in get(".parrotfish_ri", envir = globalenv())) ri[r[1], ] <- r[2:3]
+  } else {
+    # catchCurve_boot uses reg_int for every resample whose catch curve it gets
+    for (x in seq_len(n)) {
+      if (is.na(ccb$skip[x]) || ccb$skip[x] != "catch curve failed") ri[x, ] <- args$reg_int
+    }
+  }
+  rb <- res$bootRaw
+  get_col <- function(nm) if (nm %in% names(rb)) rb[[nm]] else rep(NA_real_, n)
+  ke <- if (is.null(res$misc$knifeEdge)) rep(FALSE, n) else res$misc$knifeEdge
+  writeLines(c("x,Z,FM,L50,L75,intercept,knifeEdge,skip,from,to", vapply(seq_len(n), function(x)
+    paste(x, num(get_col("Z")[x]), num(get_col("FM")[x]), num(get_col("L50")[x]),
+          num(get_col("L75")[x]), num(res$misc$intsCC[x]), toupper(ke[x]),
+          if (is.na(ccb$skip[x])) "NA" else ccb$skip[x], num(ri[x, 1]), num(ri[x, 2]),
+          sep = ","), "")),
+    file.path(dir, "resamples.csv"))
+  dat <- unlist(lapply(seq_len(n), function(x) {
+    d <- res$misc$datcc[[x]]
+    if (is.null(d)) character(0) else
+      paste(x, seq_len(nrow(d)), num(d$x), num(d$y), sep = ",")
+  }))
+  writeLines(c("x,i,px,py", dat), file.path(dir, "datcc.csv"))
+  pars <- intersect(c("Z", "FM", "L50", "L75"), names(rb))
+  writeLines(c("what,name,value",
+               paste("median", pars, num(res$median[pars]), sep = ","),
+               paste("CI_lo", pars, num(res$CI["lo", pars]), sep = ","),
+               paste("CI_up", pars, num(res$CI["up", pars]), sep = ","),
+               paste("maxDen", pars, num(res$maxDen[pars]), sep = ","),
+               paste0("regint,lo,", num(res$misc$regint[1])),
+               paste0("regint,up,", num(res$misc$regint[2])),
+               paste0("noOgive,,", ccb$noOgive)),
+             file.path(dir, "summary.csv"))
+  cat(sprintf("%-26s %d resamples, %d skipped, median Z %s\n", case$case, n,
+              sum(!is.na(ccb$skip)), format(res$median[["Z"]], digits = 6)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1418,7 +1547,8 @@ RUNNERS <- list(
   lfqresample = run_lfqresample,
   elefan_ga_boot = run_elefan_ga_boot,
   tdist = run_tdist,
-  bootsummary = run_bootsummary
+  bootsummary = run_bootsummary,
+  catchcurve_boot = run_catchcurve_boot
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

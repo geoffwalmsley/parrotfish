@@ -1,0 +1,12 @@
+name,value
+cumulative,FALSE
+calc_ogive,FALSE
+reg_int,
+agerange,
+natMort,M
+robustReg,FALSE
+yearSel,
+yearCombine,TRUE
+binSize,
+CI,90
+seasonal,FALSE

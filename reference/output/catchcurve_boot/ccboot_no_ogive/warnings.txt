@@ -1,0 +1,1 @@
+catchCurve: the selection ogive could not be estimated for 4 of 4 resamples (L50 and L75 are NA).

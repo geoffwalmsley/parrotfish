@@ -22,7 +22,8 @@ pub(crate) fn median(x: &[f64]) -> f64 {
 }
 
 /// R's `quantile(x, probs, type = 7)` (`quantile.default`): for each `p`, `index <- 1 + (n -
-/// 1) * p`, `lo <- floor(index)`, `hi <- ceiling(index)`, the sorted `x[lo]`, and where `index
+/// 1) * p`, `lo <- floor(index * (1 + fuzz))` (R's `floorF`, `fuzz = 4 * .Machine$double.eps`),
+/// `hi <- ceiling(index)`, the sorted `x[lo]`, and where `index
 /// > lo` and `x[hi] != x[lo]`, `(1 - h) * x[lo] + h * x[hi]` with `h <- index - lo`. `probs`
 /// are in `[0, 1]`; NaN for an empty `x`.
 pub(crate) fn quantile7(x: &[f64], probs: &[f64]) -> Vec<f64> {
@@ -40,7 +41,8 @@ pub(crate) fn quantile7(x: &[f64], probs: &[f64]) -> Vec<f64> {
             // probs <- pmax(0, pmin(1, probs)); index <- 1 + max(n - 1, 0) * probs
             let p = p.clamp(0.0, 1.0);
             let index = 1.0 + nm1 * p;
-            let lo = index.floor();
+            // lo <- floorF(index): floor(index * (1 + fuzz)), fuzz = 4 * .Machine$double.eps
+            let lo = (index * (1.0 + 4.0 * f64::EPSILON)).floor();
             let hi = index.ceil();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 1 <= lo, hi <= n
             let (qs, xhi) = (s[lo as usize - 1], s[hi as usize - 1]);
@@ -74,5 +76,9 @@ mod tests {
         assert_eq!((q[2], q[3]), (1.0, 4.0));
         // equal neighbours: no interpolation
         assert_eq!(quantile7(&[1.0, 1.0, 5.0], &[0.25]), [1.0]);
+        // floorF's fuzz: quantile(1:51, 0.58) has index 29.999999999999996, which R takes as
+        // 30, so x[30] = 30 (floor() alone would interpolate between 29 and 30)
+        let x: Vec<f64> = (1..=51).map(f64::from).collect();
+        assert_eq!(quantile7(&x, &[0.58]), [30.0]);
     }
 }
