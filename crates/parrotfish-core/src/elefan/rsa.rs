@@ -1,5 +1,5 @@
 //! ELEFAN's response surface analysis and K-scan: TropFishR's `ELEFAN` (`R/ELEFAN.R` at the
-//! pinned commit), without its plots and progress bar.
+//! pinned commit), without its plots; its progress bar is a hook ([`elefan_with_progress`]).
 //!
 //! `ELEFAN` scores a grid of `Linf` and `K` values (one `Linf` for a K-scan). In each cell it
 //! finds `t_anchor`, either with R's `optimise` on the score (`method = "optimise"`) or by
@@ -9,6 +9,7 @@
 //! behaviours reproduced on purpose.
 
 use std::f64::consts::PI;
+use std::ops::ControlFlow;
 
 use chrono::NaiveDate;
 use ndarray::Array2;
@@ -156,6 +157,9 @@ pub struct ElefanFit {
     pub ncohort: usize,
     /// `agemax` of the estimates' curves.
     pub agemax: f64,
+    /// Whether the progress hook of [`elefan_with_progress`] stopped the fit (R cannot): the
+    /// cells not reached are NaN, and the estimates are those of the best cell scored.
+    pub cancelled: bool,
 }
 
 /// One call of `lfqFitCurves` in [`elefan_with`]: an evaluation of the score in a cell, or the
@@ -170,6 +174,29 @@ pub struct ElefanEvaluation {
     pub agemax: f64,
     /// `ESP`, the score.
     pub esp: f64,
+}
+
+/// The state after a cell of the grid, passed to the progress hook of
+/// [`elefan_with_progress`]: where R moves its progress bar (`setTxtProgressBar(pb, counter)`,
+/// `R/ELEFAN.R`, line 325).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElefanProgress {
+    /// `counter`: the cells done, from 1.
+    pub cells_done: usize,
+    /// `nlk`: the cells of the grid, `length(Ks) * length(Linfs)`.
+    pub n_cells: usize,
+    /// The cell, `(row, column)` of the score matrix (0-based): `(ki, li)`.
+    pub cell: (usize, usize),
+    /// `Linfs[li]`.
+    pub linf: f64,
+    /// `Ks[ki]`.
+    pub k: f64,
+    /// The cell's `t_anchor` (`ESP_tanch_L[ki, li]`).
+    pub t_anchor: f64,
+    /// The cell's `ESP` (`ESP_list_L[ki, li]`).
+    pub esp: f64,
+    /// The cell's score as in `score_mat`, `round(10^(ESP/ASP)/10, 3)`.
+    pub score: f64,
 }
 
 /// R's default `K_range`: `exp(seq(log(0.1), log(10), length.out = 100))`, 100 values from 0.1
@@ -192,13 +219,39 @@ pub fn default_k_range() -> Vec<f64> {
 /// no score is finite (no positive peak, `ASP = 0`). Rejects an empty `Linf` or `K` grid
 /// ([`Error::EmptyElefanGrid`]), for which R has no defined result.
 pub fn elefan(lfq: &LfqData, options: &ElefanOptions) -> Result<ElefanFit> {
-    elefan_with(lfq, options, |_| {})
+    run(
+        lfq,
+        options,
+        |_| {},
+        |_| ControlFlow::Continue(()),
+        Evaluation::default(),
+    )
+}
+
+/// [`elefan`], calling `progress` after each cell of the grid, in R's order, as R moves its
+/// progress bar. Returning `ControlFlow::Break(())` stops the fit there: the result then has
+/// the cells scored so far (NaN elsewhere), the estimates of the best of them, and
+/// [`ElefanFit::cancelled`] set. A fit stopped after its last cell is the whole fit.
+///
+/// With the crate's `parallel` feature on a native target, `progress` sees each batch's cells
+/// once the batch is scored, in R's order, and a stop keeps the cells up to the one it was
+/// called for, as in the sequential run.
+///
+/// # Errors
+///
+/// As [`elefan`].
+pub fn elefan_with_progress(
+    lfq: &LfqData,
+    options: &ElefanOptions,
+    progress: impl FnMut(&ElefanProgress) -> ControlFlow<()>,
+) -> Result<ElefanFit> {
+    run(lfq, options, |_| {}, progress, Evaluation::default())
 }
 
 /// [`elefan`], calling `observer` after every call of `lfqFitCurves`: each evaluation of the
 /// score, cell by cell in R's order (`Linf` in the outer loop, `K` in the inner), then the final
-/// fit with the estimates. For progress reports, and for the parity tests, which compare every
-/// evaluation with R's.
+/// fit with the estimates. For the parity tests, which compare every evaluation with R's;
+/// [`elefan_with_progress`] reports progress per cell, and can stop the fit.
 ///
 /// With the crate's `parallel` feature on a native target, the cells are scored on rayon's
 /// thread pool, a batch at a time, and `observer` sees each batch's evaluations afterwards, in
@@ -208,15 +261,23 @@ pub fn elefan_with(
     options: &ElefanOptions,
     observer: impl FnMut(&ElefanEvaluation),
 ) -> Result<ElefanFit> {
-    run(lfq, options, observer, Evaluation::default())
+    run(
+        lfq,
+        options,
+        observer,
+        |_| ControlFlow::Continue(()),
+        Evaluation::default(),
+    )
 }
 
-/// [`elefan_with`], with the cells scored in order or in parallel batches.
+/// [`elefan`] with both hooks, `observer` after each call of `lfqFitCurves` and `progress` after
+/// each cell, and the cells scored in order or in parallel batches.
 #[allow(clippy::too_many_lines)] // one R function, kept in one piece to read beside the R
 fn run(
     lfq: &LfqData,
     options: &ElefanOptions,
     mut observer: impl FnMut(&ElefanEvaluation),
+    mut progress: impl FnMut(&ElefanProgress) -> ControlFlow<()>,
     evaluation: Evaluation,
 ) -> Result<ElefanFit> {
     let ElefanOptions {
@@ -329,39 +390,65 @@ fn run(
     let cells: Vec<(usize, usize)> = (0..linfs.len())
         .flat_map(|li| (0..ks.len()).map(move |ki| (li, ki)))
         .collect();
+    let asp = restructured.asp;
+    // nlk <- prod(dim(ESP_list_L)); counter <- 1
+    let n_cells = cells.len();
+    let mut counter = 0;
+    // Keeps a cell's ESP and t_anchor, then reports it where R moves its progress bar
+    // (setTxtProgressBar(pb, counter); counter <- counter + 1). True when the hook stops the fit
+    // before the last cell.
+    let mut keep = |(li, ki): (usize, usize), (cell_esp, cell_t_anchor): (f64, f64)| {
+        esp[[ki, li]] = cell_esp;
+        t_anchor_mat[[ki, li]] = cell_t_anchor;
+        counter += 1;
+        let step = progress(&ElefanProgress {
+            cells_done: counter,
+            n_cells,
+            cell: (ki, li),
+            linf: linfs[li],
+            k: ks[ki],
+            t_anchor: cell_t_anchor,
+            esp: cell_esp,
+            score: score(cell_esp, asp),
+        });
+        step.is_break() && counter < n_cells
+    };
+    let mut cancelled = false;
     match evaluation {
         Evaluation::Sequential => {
-            for &(li, ki) in &cells {
-                let (cell_esp, cell_t_anchor) = score_cell((li, ki), &mut observer)?;
-                esp[[ki, li]] = cell_esp;
-                t_anchor_mat[[ki, li]] = cell_t_anchor;
+            for &cell in &cells {
+                if keep(cell, score_cell(cell, &mut observer)?) {
+                    cancelled = true;
+                    break;
+                }
             }
         }
         Evaluation::Parallel => {
             // A batch of cells at a time on rayon's pool; then, in R's order, the observer sees
             // each cell's evaluations, and the first cell that fails stops the fit, after the
-            // evaluations before its error, as in the sequential run.
-            for batch in cells.chunks(par::batch_size()) {
+            // evaluations before its error, as in the sequential run. The progress hook sees the
+            // cells in that order too, and a stop drops the rest of the batch.
+            'batches: for batch in cells.chunks(par::batch_size()) {
                 let results = par::map(batch, |&cell| {
                     let mut evaluations = Vec::new();
                     let result = score_cell(cell, &mut |e| evaluations.push(*e));
                     (evaluations, result)
                 });
-                for (&(li, ki), (evaluations, result)) in batch.iter().zip(results) {
+                for (&cell, (evaluations, result)) in batch.iter().zip(results) {
                     for evaluation in &evaluations {
                         observer(evaluation);
                     }
-                    let (cell_esp, cell_t_anchor) = result?;
-                    esp[[ki, li]] = cell_esp;
-                    t_anchor_mat[[ki, li]] = cell_t_anchor;
+                    if keep(cell, result?) {
+                        cancelled = true;
+                        break 'batches;
+                    }
                 }
             }
         }
     }
 
     // score_mat <- round((10^(ESP_list_L/ASP)) /10,digits = 3)
-    let asp = restructured.asp;
-    let score_mat = esp.mapv(|e| rnum::round(rnum::pow(10.0, e / asp) / 10.0, 3.0));
+    let score_mat = esp.mapv(|e| score(e, asp));
     // dimnames(ESP_list_L) <- list(Ks,Linfs), then
     // rownames(score_mat) <- round(as.numeric(rownames(score_mat)), digits = 2)
     let linf_names: Vec<String> = linfs.iter().map(|&v| as_character(v)).collect();
@@ -426,7 +513,13 @@ fn run(
         rn_max,
         ncohort: final_res.ncohort(),
         agemax: final_res.agemax,
+        cancelled,
     })
+}
+
+/// A cell's score in `score_mat`: `round((10^(ESP/ASP)) / 10, digits = 3)` (line 333).
+fn score(esp: f64, asp: f64) -> f64 {
+    rnum::round(rnum::pow(10.0, esp / asp) / 10.0, 3.0)
 }
 
 /// `as.numeric()` of a string [`as_character`] wrote, which always reads back.
@@ -757,6 +850,66 @@ mod tests {
         assert_eq!(elefan(&lfq, &options), Err(Error::NoElefanScore));
     }
 
+    /// The progress hook sees every cell in R's order, with its `score_mat` value; stopping it
+    /// keeps the cells scored, and the best of them; stopping at the last cell is the whole fit.
+    #[test]
+    fn progress_sees_each_cell_and_can_stop_the_fit() {
+        let options = ElefanOptions {
+            linf_range: Some(vec![18.0, 20.0, 22.0]),
+            k_range: Some(vec![0.8, 1.0]),
+            restructure: RestructureOptions {
+                ma: 3,
+                addl_sqrt: false,
+            },
+            ..ElefanOptions::default()
+        };
+        let whole = elefan(&mock(), &options).unwrap();
+        assert!(!whole.cancelled);
+        let mut seen = Vec::new();
+        let fit = elefan_with_progress(&mock(), &options, |p| {
+            seen.push(*p);
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(fit, whole);
+        let cells: Vec<(usize, usize)> = seen.iter().map(|p| p.cell).collect();
+        assert_eq!(cells, [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]);
+        for (i, p) in seen.iter().enumerate() {
+            assert_eq!((p.cells_done, p.n_cells), (i + 1, 6));
+            assert_eq!((p.linf, p.k), (whole.linfs[p.cell.1], whole.ks[p.cell.0]));
+            assert_eq!(p.esp.to_bits(), whole.esp[p.cell].to_bits());
+            assert_eq!(p.t_anchor.to_bits(), whole.t_anchor[p.cell].to_bits());
+            assert_eq!(p.score.to_bits(), whole.score_mat[p.cell].to_bits());
+        }
+
+        let stop_after = |n: usize| {
+            elefan_with_progress(&mock(), &options, |p| {
+                if p.cells_done == n {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .unwrap()
+        };
+        let stopped = stop_after(3);
+        assert!(stopped.cancelled);
+        for (cell, &v) in stopped.score_mat.indexed_iter() {
+            // column-major: the first three cells are (0, 0), (1, 0), (0, 1)
+            let reached = cell.1 * 2 + cell.0 < 3;
+            assert_eq!(v.is_nan(), !reached, "{cell:?}");
+            if reached {
+                assert_eq!(v.to_bits(), whole.score_mat[cell].to_bits());
+            }
+        }
+        let best = [(0, 0), (1, 0), (0, 1)]
+            .into_iter()
+            .map(|c| whole.score_mat[c])
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!(stopped.rn_max, best);
+        assert_eq!(stop_after(6), whole);
+    }
+
     /// The cross method's lookup: the anchor of the curve nearest the bin, to 0.01 years.
     #[test]
     fn cross_takes_the_nearest_anchor_on_the_grid() {
@@ -800,6 +953,7 @@ mod tests {
                     &synlfq5,
                     &options,
                     |e| evaluations.push(format!("{e:?}")),
+                    |_| ControlFlow::Continue(()),
                     evaluation,
                 );
                 (format!("{fit:?}"), evaluations)
