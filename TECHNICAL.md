@@ -27,9 +27,10 @@ results or behaviour.
 | R's `as.character` and `as.numeric` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` | Ported, with x86_64's `long double` arithmetic | 6/6 reference cases (2778 numbers); every string and number bit-identical to R |
 | `ELEFAN_SA` | none | Phase 2 | |
 
-The Python package exposes `LfqData` and `lfqRestructure` (`parrotfish.elefan.restructure`), and
-runs `lfqRestructure`'s 18 reference cases through Python (see "Python API"). The WebAssembly
-package does the same in JavaScript (`LfqData`, `lfqRestructure`; see "WebAssembly API").
+The Python package exposes `LfqData`, `lfqRestructure` (`parrotfish.elefan.restructure`),
+`lfqFitCurves` (`fit_curves`) and `ELEFAN_GA` (`fit_ga`), and runs their reference cases (18, 38
+and 21) through Python (see "Python API"); `ELEFAN` is not bound yet. The WebAssembly
+package exposes `LfqData` and `lfqRestructure` in JavaScript (see "WebAssembly API").
 
 ## Repository layout
 
@@ -67,9 +68,10 @@ crates/
     src/lib.rs                the module _core and ParrotfishError
     src/convert.rs            numpy and Python objects to and from parrotfish-core's types
     src/lfq.rs                LfqData
-    src/elefan.rs             restructure
+    src/elefan.rs             restructure, fit_curves, fit_ga
+    src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
     python/parrotfish/        the package: __init__.py, elefan.py, _core.pyi (types), py.typed
-    tests/                    pytest: conversions, errors, and R parity of restructure
+    tests/                    pytest: conversions, errors, fits, and R parity of each function
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
     src/lib.rs                the TypeScript types of the API, version()
@@ -673,8 +675,8 @@ ported APIs take an optional seed and, without one, draw a seed and report it. `
 cannot draw entropy on `wasm32-unknown-unknown` without a wasm-specific dependency (`getrandom`
 with its JavaScript backend), so the core **requires** the seed (`elefan_ga`'s `seed: i32`)
 and reports it (`ElefanGa::seed`), and the bindings draw one when their caller gives none:
-32 random bits from the operating system in Python (#15, #17), from `crypto.getRandomValues`
-in the browser (#16, #18), turned into a seed by `rrandom::seed_from_random_bits` (0 to 2^31 -
+32 random bits from the operating system in Python (`secrets.randbits`; #17, see "Python
+API"), from `crypto.getRandomValues` in the browser (#16, #18), turned into a seed by `rrandom::seed_from_random_bits` (0 to 2^31 -
 1, never R's NA), so both bindings make the same seed from the same bits.
 
 ### Progress and cancellation
@@ -685,7 +687,8 @@ and before the stopping rules, where R calls `monitor(object)`. The monitor gets
 population and its fitness. Returning `ControlFlow::Break(())` stops the run there, with
 `GaStop::Cancelled`; the result is exactly that of a run with `maxiter` set to that generation
 (a unit test checks). A Web Worker (#18) posts the progress and checks a cancel flag in the
-monitor; Python (#17) calls a callback. A generation of `ELEFAN_GA` with `popSize = 100` takes
+monitor; Python's `fit_ga` calls a `progress` callback and checks for Ctrl-C (see "Python API",
+"The seed, progress and Ctrl-C"). A generation of `ELEFAN_GA` with `popSize = 100` takes
 milliseconds, so cancelling between generations is prompt.
 
 ## lfqCreate
@@ -1032,11 +1035,40 @@ family. The binding converts and does no arithmetic: every number comes from `pa
 | a wide `data.frame` (no R counterpart) | `LfqData.from_pandas(frame)`: mid-lengths as the index, dates as the columns | `LfqData::new` |
 | `lfq$midLengths`, `lfq$dates`, `lfq$catch` | `.mid_lengths`, `.dates`, `.catch` (new numpy arrays) | `mid_lengths()`, `dates()`, `catch()` |
 | `lfqRestructure(lfq, MA = 5, addl.sqrt = FALSE)` | `parrotfish.elefan.restructure(lfq, ma=5, addl_sqrt=False)` | `elefan::lfq_restructure` |
+| `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax = NULL, flagging.out = TRUE)` | `parrotfish.elefan.fit_curves(lfq, par=None, *, agemax=None, flagging_out=True, ma=5, addl_sqrt=False)` | `lfq_restructure`, then `FitCurvesData::new(..).fit(..)` |
+| `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)` | `parrotfish.elefan.fit_ga(lfq, *, seasonalised=False, low_par=None, up_par=None, pop_size=100, maxiter=200, run=50, pmutation=0.1, pcrossover=0.8, elitism=None, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=None, progress=None)` | `elefan::elefan_ga` |
 | `stop()` | `parrotfish.ParrotfishError`, a `ValueError`, with the Rust message | `parrotfish_core::Error` |
 
-Names are Python's (`snake_case`); docstrings give TropFishR's. `restructure` returns a
-dictionary, as the project brief asks: `rcounts` (float64), `peaks_mat` (int64), `asp`, `ma`
-and `addl_sqrt`, a `TypedDict` (`parrotfish.elefan.Restructured`) for type checkers.
+Names are Python's (`snake_case`); docstrings give TropFishR's. Each function returns a
+dictionary, as the project brief asks, typed for type checkers by a `TypedDict` in
+`parrotfish.elefan`: `restructure` returns `Restructured` (`rcounts` (float64), `peaks_mat`
+(int64), `asp`, `ma` and `addl_sqrt`). The growth parameters and the scores keep TropFishR's
+names, as in R's `par` lists and the literature: `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`,
+`ESP`, `fASP`, `fESP`, `Rn_max`; everything else is `snake_case`.
+
+`fit_curves` (`CurveFit`) restructures the data with `ma` and `addl_sqrt` (R's `lfqFitCurves`
+takes an `lfq` already restructured), then scores `par`, a dict by TropFishR's names; `par`
+defaults to R's default, `Linf = 100, K = 0.1, t_anchor = 0.25`. It returns `ESP`, `fASP`,
+`fESP`, `Rn_max`, `agemax`, `ncohort`, the curve points (`curves`: arrays `t`, `Lt`, `cohort`
+and `rel_age`, R's `Lt` data frame, with `cohort` counted from 0, R's `ct` minus 1), and what R
+keeps internal but a plot needs: `anchors` (`tAs`) and `hit` (int64, shaped like the catch).
+
+`fit_ga` (`GaFit`) returns the estimates `Linf`, `K`, `t_anchor`, `C` and `ts` (0 when not
+seasonalised), `phiL` and `Rn_max`, flat; `par`, R's `par` list (`C` and `ts` only when
+seasonalised, then `phiL`), which `fit_curves` takes as it is (it ignores `phiL`); `ncohort`
+and `agemax`; `seasonalised`; `seed`; the bounds searched as `low_par` and `up_par`; and the
+genetic algorithm's run, which R does not return: `iter`, `stop` (`"run"`, `"max_fitness"`,
+`"maxiter"` or `"cancelled"`), `best_fitness` and `mean_fitness` per generation (R's
+`fit@summary`, which `plot.score` draws), `solution`, `population` and `fitness`. It leaves
+out `rcounts`, `peaks_mat` and `ASP`, which R's result carries: `restructure` gives them.
+`parallel`, `monitor`, `plot` and `plot.score` are not taken. The arguments after `lfq` are
+keyword-only (R's are positional too), so that a long list of numbers cannot be passed in the
+wrong order; `fit_curves` takes `par` by position, as R's second argument.
+
+`fit_rsa` (`ELEFAN`, #12) and `fit_sa` (`ELEFAN_SA`, #13) will follow the same pattern: an
+`LfqData`, TropFishR's arguments in `snake_case` after `*`, `par` dicts by TropFishR's names, a
+`TypedDict` result with the estimates flat and `par`, and, for `fit_sa`, `seed` and `progress`
+as `fit_ga` has them (`src/progress.rs` is not specific to the GA).
 
 ### Conversions
 
@@ -1056,14 +1088,53 @@ and `addl_sqrt`, a `TypedDict` (`parrotfish.elefan.Restructured`) for type check
   `from_pandas` of a list); `OSError` (such as `FileNotFoundError`) when a file cannot be read.
   A negative `ma`, which Rust cannot represent (`usize`), raises `ParrotfishError` with the
   message of an even one.
-- `restructure` releases the GIL while it computes.
+- **Growth parameters** (`par`, `low_par`, `up_par`) are any mapping (a `dict`) keyed by
+  TropFishR's names, `Linf`, `K`, `t_anchor`, `C` and `ts`, with numbers (anything `float()`
+  takes, numpy scalars too) or `None`, which leaves the parameter out as an absent element of
+  R's list does. Any other key raises `ParrotfishError`, so a misspelt parameter (`linf`)
+  cannot silently take its default, where R ignores it; `par` also takes `phiL`, and ignores
+  it. `fit_curves` raises `ParrotfishError` without `Linf`, `K` or `t_anchor`, as R stops.
+- **Counts** (`pop_size`, `maxiter`, `run`, `elitism`) are Python integers; a negative one
+  raises `ParrotfishError`, since Rust cannot represent it (`usize`).
+- `restructure`, `fit_curves` and `fit_ga` release the GIL while they compute.
+
+### The seed, progress and Ctrl-C
+
+**The seed.** `fit_ga(seed=s)` runs `ELEFAN_GA(seed = s)`; `s` must fit R's integer
+(`ParrotfishError` otherwise), and -2^31, R's `NA`, raises the core's `InvalidSeed`. With
+`seed=None` (the default, as R's), the binding draws 32 bits with Python's
+`secrets.randbits(32)` (the operating system's generator), turns them into a seed with
+`rrandom::seed_from_random_bits`, and returns it as `seed`, so any run can be repeated (see
+"ELEFAN_GA", "The seed"). Drawing in Python needs no new Rust dependency.
+
+**Progress.** `fit_ga` runs `elefan_ga` without the GIL (`Python::detach`). Its monitor
+(`progress::Progress::report`) takes the GIL back once per generation (`Python::attach`), runs
+Python's signal handlers (`check_signals`), and calls `progress`, if given, with a dict
+(`GaProgress`): `iter`, `maxiter`, `best_fitness`, `mean_fitness` and `run` (`object@run`).
+What the callback returns decides:
+
+| `progress` | The fit |
+| --- | --- |
+| returns `False` (exactly; `is False`) | Stops after this generation and returns its result, with `stop = "cancelled"`: the result of `maxiter` set to this generation (a test checks) |
+| returns anything else (`None`, `True`, ...) | Goes on |
+| raises | Stops; the exception propagates from `fit_ga`, and the result is dropped |
+
+**Ctrl-C** (`SIGINT`) during a fit makes the next `check_signals` raise `KeyboardInterrupt`,
+which stops the fit and propagates like an exception from the callback; generations take
+milliseconds, so the stop is prompt. The fit raises rather than returning what it has: a
+script interrupted mid-fit should not go on with an estimate that did not converge, as it
+would if Ctrl-C returned a result. A caller that wants a partial result stops the fit itself
+with a callback that returns `False` (on a time budget, say). Signal handlers run only on the
+main thread, so in a fit on another thread Ctrl-C is not seen until the fit returns; a callback
+can stop it.
+
+While a fit runs, other Python threads run (a test counts a thread's loop during a fit).
 
 ### Layout for later slices
 
-`_core` is flat (`LfqData`, `ParrotfishError`, `restructure`); each family of methods is a
+`_core` is flat (`LfqData`, `ParrotfishError`, `restructure`, `fit_curves`, `fit_ga`); each family of methods is a
 Python module that re-exports its functions, as `parrotfish-core` has a module per family:
-`parrotfish.elefan` now, `parrotfish.mortality` for `M_empirical` later. The fitting functions
-(#17) take an `LfqData` and return dictionaries in the same way. `_core.pyi` types `_core` and
+`parrotfish.elefan` now, `parrotfish.mortality` for `M_empirical` later. `_core.pyi` types `_core` and
 must change with it; CI checks it against the built module (mypy's `stubtest`).
 
 ### Tests
@@ -1073,7 +1144,25 @@ must change with it; CI checks it against the built module (mypy's `stubtest`).
 (`test_parity_restructure.py`, reading `reference/cases/restructure.csv` and
 `reference/output/restructure/`): `peaks_mat` and the scores' signs `EXACT`, `rcounts` and `ASP`
 `CLOSE`, and R's stops as `ParrotfishError` with the matching message. The same 18 inputs read
-through numpy arrays and `from_pandas` give the data `from_csv` reads. The wheel was also tested
+through numpy arrays and `from_pandas` give the data `from_csv` reads.
+
+`test_parity_fit_curves.py` runs the 38 `lfqFitCurves` cases (659 parameter sets, each a call
+of `fit_curves`) and `test_parity_fit_ga.py` the 21 `ELEFAN_GA` cases, at the tiers of the Rust
+comparisons (`tests/parity.rs`, `tests/parity/elefan_ga.rs`): in `fit_curves`, `agemax`,
+`ncohort`, the number of curve points, their times and cohorts and the cells hit `EXACT`, the
+scores, lengths and relative ages `CLOSE`; in `fit_ga`, the bounds, estimates, `ncohort`,
+`agemax`, generations, solutions and last population `EXACT` (bit for bit), `phiL`, `Rn_max`
+and the fitness `CLOSE`; and R's stops as `ParrotfishError`. The generator's state after the
+run, which the Rust test compares too, is not in the Python API. Each `fit_ga` case also
+checks that the progress callback saw every generation with the result's best and mean fitness.
+`test_fit.py` tests the arguments, results and errors of both, the seed, progress, cancelling,
+Ctrl-C (`_thread.interrupt_main` from a timer thread) and the GIL.
+
+The fits run in a debug build in CI. `elefan_ga_defaults_synLFQ5` (TropFishR's defaults: 90
+generations of 100 individuals on 1750 cells) takes 4 of the 7.5 seconds of every parity case
+(measured 2026-12-09, aarch64 macOS, debug build), so it is marked `slow` and left out by
+default (`addopts` in `pyproject.toml`); `uv run pytest -m slow` runs it, `uv run pytest -m ""`
+everything. `elefan_ga_defaults_alba` covers TropFishR's defaults in the default run. The wheel was also tested
 on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch64 macOS).
 
 ## WebAssembly API
@@ -1400,7 +1489,8 @@ nonsense from:
 | `M_empirical`'s `schooling` as NA | Stops (`if (NA)`) | Not representable: `bool` |
 | Rcpp's `sample()` of an empty vector, `size > 0` | Indexes past the end (undefined) | `RRng::rcpp_sample_index`: `InvalidPopulationSize` |
 | A seed, `n` or `size` that is not a whole number, negative or NA | `set.seed` and `sample` truncate or stop | Not representable (`i32`, `u64`, `usize`) |
-| `Linf`, `K` or `t_anchor` left out of `lfqFitCurves`'s `par` | Stops ("Linf, K and t_anchor have to provided in par.") | Not representable: `GrowthParams` has all five |
+| `Linf`, `K` or `t_anchor` left out of `lfqFitCurves`'s `par` | Stops ("Linf, K and t_anchor have to provided in par.") | Not representable: `GrowthParams` has all five; Python's `fit_curves` raises `ParrotfishError` with R's message |
+| An unknown name in `par`, `low_par` or `up_par` (a typo such as `linf`) | `ELEFAN_GA` ignores it, and the parameter takes its default bound | Not representable (`GrowthParams`, `PartialGrowthParams`); Python raises `ParrotfishError` (`par` ignores `phiL`) |
 | Other entries of `lfqFitCurves`'s `par` (`D`, `t0`) | Passed on to `VBGF` (`D` changes the curves; `t0` is replaced by the anchor) | Not representable: `D` is always 1, as ELEFAN sets it |
 | `ELEFAN_GA`'s `seed = NULL` | Seeds from the clock: the run cannot be reproduced | Not representable: the seed is required; the bindings draw one and report it (see "ELEFAN_GA", "The seed") |
 | `GA::ga()`'s `popSize = 0` (with `elitism = 0`), or no variables | Runs into undefined indexing | `InvalidGaSetting`: `EmptyPopulation`, `NoVariables` |
@@ -1468,6 +1558,7 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqFitCurves` (`seq`) | "'by' argument is much too small" (more than 2^31 - 1 cohorts, from a tiny `K`) | `InvalidCohortCount`, `CohortSeqError::TooMany` |
 | `lfqFitCurves` (`VBGF`) | "You have to provide either Linf or Winf." (`Linf` NA and `agemax` given) | `MissingLinf` |
 | `lfqFitCurves` (`findInterval`) | "'vec' must be sorted non-decreasingly and not contain NAs" (one length class) | `LengthBinsUnsorted` |
+| `lfqFitCurves` | "Linf, K and t_anchor have to provided in par." | Not representable in Rust (`GrowthParams`); Python's `fit_curves` raises `ParrotfishError`, "Linf, K and t_anchor have to be provided in par" |
 | `GA::ga` | "The maximum number of iterations must be at least 1." | `InvalidGaSetting(MaxIterBelowOne)` |
 | `GA::ga` | "The elitism cannot be larger that population size." | `InvalidGaSetting(ElitismAbovePopSize)` |
 | `GA::ga` | "Probability of crossover must be between 0 and 1." (NaN: R's `if (NA)` stops with "missing value where TRUE/FALSE needed") | `InvalidGaSetting(CrossoverProbability)` |
@@ -1544,7 +1635,8 @@ is followed), and the decisions taken for the ports still to come.
   --no-deps -p parrotfish-core -p parrotfish-wasm`; after a change to `parrotfish-wasm`, its
   Node tests and type check (below). CI runs the same checks (see below).
 - Python, from `crates/parrotfish-py`, through uv only (nothing installed globally):
-  `uv run maturin develop` builds the module (debug profile) into `.venv`; then `uv run pytest`,
+  `uv run maturin develop` builds the module (debug profile) into `.venv`; then `uv run pytest`
+  (`-m slow` for the slow parity case, `-m ""` for all),
   `uv run ruff check`, `uv run ruff format --check` and `uv run python -m mypy.stubtest
   parrotfish` (the stubs against the module). `uv.lock` pins the dev tools. The project sets
   `tool.uv.package = false`, so `uv run` never starts a (release) build of its own; `uv sync`,
@@ -1580,7 +1672,7 @@ as steps of this job, not as new jobs.
 | uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |
 | Python lint | `uv run --locked ruff check`, `uv run --locked ruff format --check` |
 | Python build | `uv run --locked maturin develop --locked` (debug profile, into `crates/parrotfish-py/.venv`) |
-| Python tests | `uv run --locked pytest`: conversions, errors, and `lfqRestructure`'s 18 cases |
+| Python tests | `uv run --locked pytest`: conversions, errors, fits, and the reference cases of `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA` but the one marked `slow` |
 | Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
 | wasm-pack | `taiki-e/install-action` installs the prebuilt wasm-pack 0.15.1 |
 | WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests) and `npm run typecheck`; Node.js is the runner's |

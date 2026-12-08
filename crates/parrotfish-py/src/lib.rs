@@ -14,6 +14,7 @@ use pyo3::prelude::*;
 mod convert;
 mod elefan;
 mod lfq;
+mod progress;
 
 create_exception!(
     parrotfish,
@@ -39,5 +40,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ParrotfishError", m.py().get_type::<ParrotfishError>())?;
     m.add_class::<lfq::LfqData>()?;
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::fit_ga, m)?)?;
     Ok(())
 }
