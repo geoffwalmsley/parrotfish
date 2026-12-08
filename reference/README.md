@@ -19,6 +19,7 @@ parity tests compare against (`crates/parrotfish-core/tests/parity.rs`).
 | BLAS and LAPACK | [`r/Dockerfile`](r/Dockerfile) | Ubuntu's reference (netlib) BLAS and LAPACK 3.12.0, in place of the image's OpenBLAS, so `lm()` gives the same bits on every machine (`TECHNICAL.md`, "Linear algebra") |
 | TropFishR's CRAN dependencies | [`r/Dockerfile`](r/Dockerfile) | Posit Package Manager snapshot of 2026-11-16 |
 | Platform | [`run_r_reference.sh`](run_r_reference.sh) | `linux/amd64` (80-bit long double), override with `PLATFORM` |
+| Image tag | [`run_r_reference.sh`](run_r_reference.sh) | `parrotfish-r-ref:<commit>-<platform>-<context>`, where `<context>` hashes `r/` (the Dockerfile and the R scripts): checkouts with different R files, such as worktrees running cases at the same time, build and run their own images |
 
 The port follows the development version, not CRAN's release, because it has fixes the port
 should have (for example `lfqRestructure`'s `addl.sqrt`, upstream commit `7ef59e4`). The image
