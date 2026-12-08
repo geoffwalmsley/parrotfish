@@ -1,6 +1,7 @@
-// The main-thread side of the ELEFAN_GA Web Worker: ElefanGaWorker posts a fit to a worker that
-// runs elefan-protocol.js, and resolves with its result (types: elefan-client.d.ts;
-// TECHNICAL.md, "Fitting in a Web Worker").
+// The main-thread side of the ELEFAN Web Worker: ElefanWorker posts a fit (elefanRsa, elefanGa
+// or elefanSa) to a worker that runs elefan-protocol.js, and resolves with its result;
+// ElefanGaWorker is an ElefanWorker with `fit` for elefanGa, as it was before the worker ran the
+// other two (types: elefan-client.d.ts; TECHNICAL.md, "Fitting in a Web Worker").
 //
 // Cancelling terminates the worker: a fit is one synchronous WebAssembly call, so the worker
 // reads no message until it ends. Stopping early (keeping the result so far) needs a flag the
@@ -24,7 +25,7 @@ function listen(worker, type, listener) {
 function workerError(event) {
   if (event instanceof Error) return event;
   if (event?.error instanceof Error) return event.error;
-  return new Error(event?.message || "the ELEFAN_GA worker failed");
+  return new Error(event?.message || "the ELEFAN worker failed");
 }
 
 /** A posted error back as an Error, a ParrotfishError keeping its kind. */
@@ -37,8 +38,8 @@ function postedError({ name, message, kind }) {
 
 const abortError = (message) => new DOMException(message, "AbortError");
 
-export class ElefanGaWorker {
-  /** Whether `fit`'s `stopSignal` can be used: needs SharedArrayBuffer (cross-origin isolation). */
+export class ElefanWorker {
+  /** Whether a fit's `stopSignal` can be used: needs SharedArrayBuffer (cross-origin isolation). */
   static get canStopEarly() {
     return canStopEarly();
   }
@@ -54,7 +55,7 @@ export class ElefanGaWorker {
    */
   constructor(createWorker) {
     if (typeof createWorker !== "function") {
-      throw new TypeError("ElefanGaWorker needs a function that makes the worker");
+      throw new TypeError(`${new.target.name} needs a function that makes the worker`);
     }
     this.#createWorker = createWorker;
   }
@@ -64,15 +65,30 @@ export class ElefanGaWorker {
     return this.#current !== undefined;
   }
 
+  /** Runs `elefanRsa(lfq, options)` in the worker; see `#run`. */
+  elefanRsa(lfq, options, control) {
+    return this.#run("rsa", lfq, options, control);
+  }
+
+  /** Runs `elefanGa(lfq, options)` in the worker; see `#run`. */
+  elefanGa(lfq, options, control) {
+    return this.#run("ga", lfq, options, control);
+  }
+
+  /** Runs `elefanSa(lfq, options)` in the worker; see `#run`. */
+  elefanSa(lfq, options, control) {
+    return this.#run("sa", lfq, options, control);
+  }
+
   /**
-   * Runs `elefanGa(lfq, options)` in the worker, one fit at a time.
+   * Runs a fit in the worker, one fit at a time.
    *
-   * `onProgress` is called with each generation. Aborting `signal` cancels the fit at once:
-   * the worker is terminated and the promise rejects with the signal's reason. Aborting
-   * `stopSignal` stops the fit after the current generation, and the promise resolves with
-   * the result so far (`stop` is `"cancelled"`); it needs `ElefanGaWorker.canStopEarly`.
+   * `onProgress` is called after each step (what the fit's `progress` gets). Aborting `signal`
+   * cancels the fit at once: the worker is terminated and the promise rejects with the
+   * signal's reason. Aborting `stopSignal` stops the fit after the current step, and the
+   * promise resolves with the result so far; it needs `ElefanWorker.canStopEarly`.
    */
-  fit(lfq, options = {}, { onProgress, signal, stopSignal } = {}) {
+  #run(method, lfq, options = {}, { onProgress, signal, stopSignal } = {}) {
     if (this.#current !== undefined) {
       return Promise.reject(
         new Error("a fit is already running in this worker: wait for it, or cancel it"),
@@ -112,7 +128,7 @@ export class ElefanGaWorker {
         reject: (error) => (cleanup(), reject(error)),
       };
       try {
-        this.#ensureWorker().postMessage({ type: "start", id, lfq: arrays, options, stop });
+        this.#ensureWorker().postMessage({ type: "start", id, method, lfq: arrays, options, stop });
       } catch (error) {
         this.#end(error, false);
       }
@@ -121,7 +137,7 @@ export class ElefanGaWorker {
 
   /** Terminates the worker; a running fit rejects with an AbortError. */
   terminate() {
-    this.#end(abortError("the ELEFAN_GA worker was terminated"), true);
+    this.#end(abortError("the ELEFAN worker was terminated"), true);
   }
 
   #ensureWorker() {
@@ -130,7 +146,7 @@ export class ElefanGaWorker {
       listen(worker, "message", (event) => this.#onMessage(worker, event.data));
       listen(worker, "error", (event) => this.#onFailure(worker, workerError(event)));
       listen(worker, "messageerror", () =>
-        this.#onFailure(worker, new Error("a message from the ELEFAN_GA worker could not be read")),
+        this.#onFailure(worker, new Error("a message from the ELEFAN worker could not be read")),
       );
       this.#worker = worker;
     }
@@ -141,7 +157,7 @@ export class ElefanGaWorker {
     const current = this.#current;
     if (worker !== this.#worker || current === undefined || message?.id !== current.id) return;
     if (message.type === "progress") {
-      current.onProgress?.(message.generation);
+      current.onProgress?.(message.progress);
     } else if (message.type === "result") {
       this.#current = undefined;
       current.resolve(message.result);
@@ -166,5 +182,23 @@ export class ElefanGaWorker {
       worker.terminate();
     }
     current?.reject(reason);
+  }
+}
+
+/**
+ * An ElefanWorker with `fit`, which runs `elefanGa`: the API of the worker before it ran
+ * `elefanRsa` and `elefanSa` too.
+ */
+export class ElefanGaWorker extends ElefanWorker {
+  /**
+   * Runs `elefanGa(lfq, options)` in the worker, one fit at a time.
+   *
+   * `onProgress` is called with each generation. Aborting `signal` cancels the fit at once:
+   * the worker is terminated and the promise rejects with the signal's reason. Aborting
+   * `stopSignal` stops the fit after the current generation, and the promise resolves with
+   * the result so far (`stop` is `"cancelled"`); it needs `ElefanGaWorker.canStopEarly`.
+   */
+  fit(lfq, options, control) {
+    return this.elefanGa(lfq, options, control);
   }
 }

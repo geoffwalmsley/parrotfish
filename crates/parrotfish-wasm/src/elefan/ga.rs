@@ -14,8 +14,9 @@ use wasm_bindgen::prelude::*;
 use crate::convert;
 use crate::elefan::fit_curves::read_fit_curves_options;
 use crate::elefan::params;
+use crate::elefan::progress::JsProgress;
 use crate::elefan::restructure::read_restructure_options;
-use crate::error::{core_error, invalid_argument};
+use crate::error::invalid_argument;
 use crate::lfq::LfqData;
 
 #[wasm_bindgen]
@@ -68,15 +69,9 @@ pub fn elefan_ga(lfq: &LfqData, options: Option<ElefanGaOptionsArg>) -> Result<J
         Some(seed) => seed,
         None => rrandom::seed_from_random_bits(random_bits()?),
     };
-    let mut monitor = JsProgress {
-        callback: args.progress,
-        thrown: None,
-    };
+    let mut monitor = GaProgress(args.progress);
     let result = elefan::elefan_ga(lfq.inner(), &args.options, seed, &mut monitor);
-    if let Some(thrown) = monitor.thrown {
-        return Err(thrown);
-    }
-    let fit = result.map_err(|e| core_error(&e))?;
+    let fit = monitor.0.finish(result)?;
     Ok(ga_fit(&fit, seed))
 }
 
@@ -84,7 +79,7 @@ pub fn elefan_ga(lfq: &LfqData, options: Option<ElefanGaOptionsArg>) -> Result<J
 struct Args {
     options: ElefanGaOptions,
     seed: Option<i32>,
-    progress: Option<Function>,
+    progress: JsProgress,
 }
 
 /// `elefanGa`'s options, with TropFishR's defaults for those left out.
@@ -93,7 +88,7 @@ fn read_options(value: &JsValue) -> Result<Args, JsValue> {
     let mut args = Args {
         options: ElefanGaOptions::default(),
         seed: None,
-        progress: None,
+        progress: JsProgress::none(),
     };
     let Some(object) = convert::options(value, &KEYS, WHAT)? else {
         return Ok(args);
@@ -134,14 +129,7 @@ fn read_options(value: &JsValue) -> Result<Args, JsValue> {
     if !(seed.is_undefined() || seed.is_null()) {
         args.seed = Some(convert::integer(&seed, "seed")?);
     }
-    let progress = get("progress")?;
-    if !(progress.is_undefined() || progress.is_null()) {
-        args.progress = Some(
-            progress
-                .dyn_into::<Function>()
-                .map_err(|_| invalid_argument("progress must be a function"))?,
-        );
-    }
+    args.progress = JsProgress::read(&object, WHAT)?;
     Ok(args)
 }
 
@@ -165,27 +153,12 @@ fn random_bits() -> Result<u32, JsValue> {
     Ok(bits.get_index(0))
 }
 
-/// The core's monitor, calling a JavaScript function, if any, once per generation.
-struct JsProgress {
-    callback: Option<Function>,
-    /// The exception the callback threw, which stopped the run.
-    thrown: Option<JsValue>,
-}
+/// The core's monitor, calling `progress`, if any, once per generation.
+struct GaProgress(JsProgress);
 
-impl GaMonitor for JsProgress {
+impl GaMonitor for GaProgress {
     fn generation(&mut self, generation: &GaGeneration<'_>) -> ControlFlow<()> {
-        let Some(callback) = &self.callback else {
-            return ControlFlow::Continue(());
-        };
-        match callback.call1(&JsValue::UNDEFINED, &generation_object(generation)) {
-            // Only false stops, as the Python API's `progress` (`is False`).
-            Ok(stop) if stop.as_bool() == Some(false) => ControlFlow::Break(()),
-            Ok(_) => ControlFlow::Continue(()),
-            Err(thrown) => {
-                self.thrown = Some(thrown);
-                ControlFlow::Break(())
-            }
-        }
+        self.0.report(|| generation_object(generation))
     }
 }
 

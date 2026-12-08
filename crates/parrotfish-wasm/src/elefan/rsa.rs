@@ -1,0 +1,182 @@
+//! `ELEFAN`: growth parameters by response surface analysis, or a K-scan, with progress after
+//! each cell of the grid (R's progress bar) through a JavaScript callback, which can stop the
+//! fit. The result has the keys of the Python API's `fit_rsa`, in camelCase.
+
+use js_sys::{Array, Object};
+use parrotfish_core::elefan::{
+    self, CrossBin, ElefanFit, ElefanOptions, ElefanProgress, TAnchorMethod,
+};
+use wasm_bindgen::prelude::*;
+
+use crate::convert;
+use crate::elefan::fit_curves::read_fit_curves_options;
+use crate::elefan::params;
+use crate::elefan::progress::JsProgress;
+use crate::elefan::restructure::read_restructure_options;
+use crate::error::invalid_argument;
+use crate::lfq::LfqData;
+
+#[wasm_bindgen]
+extern "C" {
+    /// `ElefanRsaOptions` in TypeScript (`lib.rs`), checked when converted.
+    #[wasm_bindgen(typescript_type = "ElefanRsaOptions")]
+    pub type ElefanRsaOptionsArg;
+}
+
+/// The options of `elefanRsa`: TropFishR's arguments of `ELEFAN`, in camelCase (`C` and `ts`
+/// keep their names, as growth parameters do), and `progress` (R's progress bar).
+const KEYS: [&str; 14] = [
+    "linfFix",
+    "linfRange",
+    "kRange",
+    "C",
+    "ts",
+    "ma",
+    "addlSqrt",
+    "agemax",
+    "flaggingOut",
+    "method",
+    "crossDate",
+    "crossMidLength",
+    "crossMax",
+    "progress",
+];
+
+/// Fits growth parameters by response surface analysis, or a K-scan: TropFishR's `ELEFAN(lfq,
+/// ...)`, ported in `parrotfish_core::elefan::elefan`, without plots.
+///
+/// `options` takes `ELEFAN`'s arguments in camelCase, with its defaults: `linfFix` (a K-scan
+/// at this `Linf`), `linfRange` and `kRange` (arrays: the grid), `C`, `ts`, `ma`, `addlSqrt`,
+/// `agemax`, `flaggingOut`, `method` (`"optimise"` or `"cross"`), `crossDate` (`YYYY-MM-DD`),
+/// `crossMidLength` and `crossMax`; and `progress`, a function called after each cell with `{
+/// cell, nCells, row, column, Linf, K, tAnchor, ESP, score }`. Returning `false` (exactly)
+/// stops the fit there, with the cells scored so far (`NaN` elsewhere) and the best of them
+/// (`cancelled` is `true`). An exception it throws stops the fit and is rethrown.
+///
+/// Returns `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, scoreMat, linfs, ks,
+/// linfNames, kNames, best, espMat, tAnchorMat, cancelled }` (TypeScript: `RsaFit`).
+#[wasm_bindgen(js_name = elefanRsa, unchecked_return_type = "RsaFit")]
+pub fn elefan_rsa(lfq: &LfqData, options: Option<ElefanRsaOptionsArg>) -> Result<JsValue, JsValue> {
+    let (options, mut progress) = read_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
+    let result = elefan::elefan_with_progress(lfq.inner(), &options, |p| {
+        progress.report(|| progress_object(p))
+    });
+    let fit = progress.finish(result)?;
+    Ok(rsa_fit(&fit))
+}
+
+/// `elefanRsa`'s options, with TropFishR's defaults for those left out.
+fn read_options(value: &JsValue) -> Result<(ElefanOptions, JsProgress), JsValue> {
+    const WHAT: &str = "elefanRsa's options";
+    let mut o = ElefanOptions::default();
+    let Some(object) = convert::options(value, &KEYS, WHAT)? else {
+        return Ok((o, JsProgress::none()));
+    };
+    o.restructure = read_restructure_options(&object, WHAT)?;
+    let fit = read_fit_curves_options(&object, WHAT)?;
+    (o.agemax, o.flagging_out) = (fit.agemax, fit.flagging_out);
+
+    let get = |key: &str| convert::get(&object, key, WHAT);
+    // given: not undefined; present: not undefined or null (R's NULL or NA, the default)
+    let given = |key: &str| get(key).map(|v| (!v.is_undefined()).then_some(v));
+    let present = |key: &str| get(key).map(|v| (!(v.is_undefined() || v.is_null())).then_some(v));
+    o.linf_fix = convert::optional_number(&get("linfFix")?, "linfFix")?;
+    if let Some(v) = present("linfRange")? {
+        o.linf_range = Some(convert::f64_vec(&v, "linfRange", false)?);
+    }
+    if let Some(v) = present("kRange")? {
+        o.k_range = Some(convert::f64_vec(&v, "kRange", false)?);
+    }
+    if let Some(v) = given("C")? {
+        o.c = convert::number_arg(&v, "C")?;
+    }
+    if let Some(v) = given("ts")? {
+        o.ts = convert::number_arg(&v, "ts")?;
+    }
+    let method = match given("method")? {
+        Some(v) => convert::string(&v, "method")?,
+        None => "optimise".to_owned(),
+    };
+    let cross_max = match given("crossMax")? {
+        Some(v) => convert::boolean(&v, "crossMax")?,
+        None => false,
+    };
+    o.method = match method.as_str() {
+        "optimise" => TAnchorMethod::Optimise,
+        "cross" if cross_max => TAnchorMethod::Cross(CrossBin::Max),
+        "cross" => match (present("crossDate")?, present("crossMidLength")?) {
+            (Some(date), Some(mid_length)) => {
+                let text = convert::string(&date, "crossDate")?;
+                TAnchorMethod::Cross(CrossBin::At {
+                    date: convert::parse_date(&text).ok_or_else(|| {
+                        invalid_argument(&format!(
+                            "crossDate must be a date as YYYY-MM-DD, got '{text}'"
+                        ))
+                    })?,
+                    mid_length: convert::number_arg(&mid_length, "crossMidLength")?,
+                })
+            }
+            // R's message
+            _ => {
+                return Err(invalid_argument(
+                    "Must define both 'cross.date' and 'cross.midLength' when 'cross.max' \
+                     equals FALSE",
+                ));
+            }
+        },
+        other => {
+            return Err(invalid_argument(&format!(
+                "method must be \"optimise\" or \"cross\", got \"{other}\""
+            )));
+        }
+    };
+    Ok((o, JsProgress::read(&object, WHAT)?))
+}
+
+/// `{ cell, nCells, row, column, Linf, K, tAnchor, ESP, score }` (TypeScript: `RsaProgress`).
+fn progress_object(p: &ElefanProgress) -> JsValue {
+    let object = Object::new();
+    convert::set(&object, "cell", &convert::number(p.cells_done));
+    convert::set(&object, "nCells", &convert::number(p.n_cells));
+    convert::set(&object, "row", &convert::number(p.cell.0));
+    convert::set(&object, "column", &convert::number(p.cell.1));
+    convert::set(&object, "Linf", &JsValue::from_f64(p.linf));
+    convert::set(&object, "K", &JsValue::from_f64(p.k));
+    convert::set(&object, "tAnchor", &JsValue::from_f64(p.t_anchor));
+    convert::set(&object, "ESP", &JsValue::from_f64(p.esp));
+    convert::set(&object, "score", &JsValue::from_f64(p.score));
+    object.into()
+}
+
+/// The result (TypeScript: `RsaFit`): the estimates flat, R's `par`, and the score surface.
+fn rsa_fit(fit: &ElefanFit) -> JsValue {
+    let p = &fit.par;
+    let estimates = [p.linf, p.k, p.t_anchor, p.c, p.ts];
+    let object = params::growth_params_object(&estimates);
+    convert::set(&object, "phiL", &JsValue::from_f64(p.phi_l));
+    convert::set(&object, "RnMax", &JsValue::from_f64(fit.rn_max));
+    // R's par: all five, then phiL
+    let par = params::growth_params_object(&estimates);
+    convert::set(&par, "phiL", &JsValue::from_f64(p.phi_l));
+    convert::set(&object, "par", &par.into());
+    convert::set(&object, "ncohort", &convert::number(fit.ncohort));
+    convert::set(&object, "agemax", &JsValue::from_f64(fit.agemax));
+    convert::set(&object, "scoreMat", &convert::matrix(fit.score_mat.view()));
+    convert::set(&object, "linfs", &convert::float64_array(&fit.linfs));
+    convert::set(&object, "ks", &convert::float64_array(&fit.ks));
+    let strings = |names: &[String]| -> JsValue {
+        names
+            .iter()
+            .map(|n| JsValue::from_str(n))
+            .collect::<Array>()
+            .into()
+    };
+    convert::set(&object, "linfNames", &strings(&fit.linf_names));
+    convert::set(&object, "kNames", &strings(&fit.k_names));
+    let best = Array::of2(&convert::number(fit.best.0), &convert::number(fit.best.1));
+    convert::set(&object, "best", &best.into());
+    convert::set(&object, "espMat", &convert::matrix(fit.esp.view()));
+    convert::set(&object, "tAnchorMat", &convert::matrix(fit.t_anchor.view()));
+    convert::set(&object, "cancelled", &JsValue::from_bool(fit.cancelled));
+    object.into()
+}

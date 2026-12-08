@@ -1,7 +1,9 @@
-// ELEFAN_GA in a worker: ElefanGaWorker (js/elefan-client.js) driving js/elefan-protocol.js in
-// a Node.js worker_threads Worker, as the web app drives js/elefan-worker.js in a Web Worker.
-// Progress, the result, the seed, errors, cancelling (terminating the worker) and stopping
-// early (the shared flag).
+// ELEFAN's fits in a worker: ElefanWorker and ElefanGaWorker (js/elefan-client.js) driving
+// js/elefan-protocol.js in a Node.js worker_threads Worker, as the web app drives
+// js/elefan-worker.js in a Web Worker. Progress, the result, the seed, errors, cancelling
+// (terminating the worker) and stopping early (the shared flag), for elefanGa (through
+// ElefanGaWorker's `fit`, its API before the worker ran the other fits), elefanRsa and
+// elefanSa.
 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
@@ -9,7 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Worker } from "node:worker_threads";
 
-import { ElefanGaWorker } from "../../js/elefan-client.js";
+import { ElefanGaWorker, ElefanWorker } from "../../js/elefan-client.js";
 import { pf, reference } from "./reference.mjs";
 
 const workerUrl = new URL("./elefan-worker.node.mjs", import.meta.url);
@@ -148,4 +150,101 @@ test("a worker that fails rejects the fit", async () => {
   );
   await assert.rejects(fits.fit(lfq, SHORT), /cannot load/);
   assert.equal(fits.busy, false);
+});
+
+// ---- ElefanWorker: elefanRsa and elefanSa, and elefanGa by name -------------------------------
+
+const GRID = { linfRange: [12, 13, 14], kRange: [0.5, 1, 1.5], ma: 7 };
+const SA = { maxit: 30, saTime: null, ma: 7 };
+
+test("ElefanGaWorker is an ElefanWorker, whose elefanGa is fit", async () => {
+  const fits = new ElefanGaWorker(() => new Worker(workerUrl));
+  assert.ok(fits instanceof ElefanWorker);
+  assert.deepEqual(await fits.elefanGa(lfq, SHORT), await fits.fit(lfq, SHORT));
+  fits.terminate();
+});
+
+test("elefanRsa and elefanSa in a worker report progress and give the main thread's result", async () => {
+  const fits = new ElefanWorker(() => new Worker(workerUrl));
+  const cells = [];
+  const rsa = await fits.elefanRsa(lfq, GRID, { onProgress: (p) => cells.push(p) });
+  assert.deepEqual(rsa, pf.elefanRsa(lfq, GRID));
+  assert.deepEqual(
+    cells.map((p) => p.cell),
+    Array.from({ length: 9 }, (_, i) => i + 1),
+  );
+  const steps = [];
+  const sa = await fits.elefanSa(lfq, SA, { onProgress: (p) => steps.push(p) });
+  assert.deepEqual(sa, pf.elefanSa(lfq, SA));
+  assert.deepEqual(
+    steps.map((s) => s.iter),
+    Array.from({ length: 29 }, (_, i) => i + 1),
+  );
+  assert.equal(steps.at(-1).RnMax, sa.RnMax);
+  // the three in turn, in the same worker
+  assert.deepEqual(await fits.elefanGa(lfq, SHORT), pf.elefanGa(lfq, SHORT));
+  // a time limit, on the worker's performance.now()
+  assert.equal((await fits.elefanSa(lfq, { ma: 7, saTime: 0.1 })).stop, "saTime");
+  await assert.rejects(fits.elefanRsa(lfq, { ...GRID, kRange: [] }), {
+    name: "ParrotfishError",
+    kind: "EmptyElefanGrid",
+  });
+  await assert.rejects(fits.elefanSa(lfq, { ...SA, seed: -1 }), { kind: "InvalidArgument" });
+  await assert.rejects(fits.elefanSa(lfq, { ...SA, progress: () => {} }), TypeError);
+  fits.terminate();
+});
+
+test("stopping elefanRsa and elefanSa early keeps the result so far", async () => {
+  const fits = new ElefanWorker(() => new Worker(workerUrl));
+  // A grid of 10^6 cells, and 10^9 steps: each runs until stopped.
+  const big = { ma: 7, linfRange: Array.from({ length: 1000 }, (_, i) => 10 + i / 100) };
+  big.kRange = Array.from({ length: 1000 }, (_, i) => 0.1 + i / 500);
+  let stop = new AbortController();
+  let progress = afterProgress(5, stop);
+  const rsa = await fits.elefanRsa(lfq, big, {
+    onProgress: progress.onProgress,
+    stopSignal: stop.signal,
+  });
+  assert.equal(rsa.cancelled, true);
+  const scored = rsa.scoreMat.data.filter((v) => !Number.isNaN(v)).length;
+  assert.ok(scored >= 5 && scored < 10 ** 6, `${scored} cells scored`);
+
+  stop = new AbortController();
+  progress = afterProgress(5, stop);
+  const sa = await fits.elefanSa(
+    lfq,
+    { ...SA, maxit: 1e9 },
+    { onProgress: progress.onProgress, stopSignal: stop.signal },
+  );
+  assert.equal(sa.stop, "cancelled");
+  assert.ok(sa.iter >= 5, `${sa.iter} steps`);
+  fits.terminate();
+});
+
+test("cancelling elefanSa terminates the worker", async () => {
+  const { made } = { made: [] };
+  const fits = new ElefanWorker(() => {
+    const worker = new Worker(workerUrl);
+    made.push(worker);
+    return worker;
+  });
+  const controller = new AbortController();
+  const { seen, reached, onProgress } = afterProgress(3, controller);
+  const fit = fits.elefanSa(lfq, { ...SA, maxit: 1e9 }, { onProgress, signal: controller.signal });
+  await reached;
+  await assert.rejects(fit, { name: "AbortError" });
+  assert.equal(seen.length, 3, "no progress after the cancel");
+  assert.equal((await fits.elefanRsa(lfq, GRID)).cancelled, false);
+  assert.equal(made.length, 2);
+  fits.terminate();
+});
+
+test("the worker rejects an unknown method", async () => {
+  const worker = new Worker(workerUrl);
+  const reply = new Promise((resolve) => worker.on("message", resolve));
+  worker.postMessage({ type: "start", id: 1, method: "vpa", lfq: lfq.toArrays(), options: {} });
+  const message = await reply;
+  assert.equal(message.type, "error");
+  assert.match(message.error.message, /unknown method 'vpa'/);
+  await worker.terminate();
 });

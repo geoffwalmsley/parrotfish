@@ -8,10 +8,14 @@
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
 //!   set of growth parameters (`lfqFitCurves`), with the curves' points for plotting.
+//! - `elefanRsa(lfq, options)` ([`elefan::rsa::elefan_rsa`]): `ELEFAN`, the response surface
+//!   analysis and K-scan, with a `progress` callback after each cell that can stop the fit.
 //! - `elefanGa(lfq, options)` ([`elefan::ga::elefan_ga`]): `ELEFAN_GA`, with a `progress`
 //!   callback that can stop the run, and a seed drawn when none is given.
+//! - `elefanSa(lfq, options)` ([`elefan::sa::elefan_sa`]): `ELEFAN_SA`, with a `progress`
+//!   callback that can stop the run, and `performance.now()` as the clock of its time limit.
 //!
-//! The package also ships a Web Worker that runs `elefanGa` off the main thread
+//! The package also ships a Web Worker that runs the three fits off the main thread
 //! (`js/elefan-worker.js`, `js/elefan-client.js`; TECHNICAL.md, "Fitting in a Web Worker").
 //!
 //! Results are plain objects of numbers and `Float64Array`s, matrices as `{ data, shape }` in
@@ -128,7 +132,10 @@ export interface ScoredPar extends GrowthPar {
   phiL?: number;
 }
 
-/** R's `par` of `ELEFAN_GA`: the parameters fitted (`C` and `ts` when seasonalised), and `phiL`. */
+/**
+ * R's `par` of `ELEFAN_GA` and `ELEFAN_SA`: the parameters fitted (`C` and `ts` when
+ * seasonalised), and `phiL`. `ELEFAN`'s has all five, and `phiL`.
+ */
 export interface FittedPar {
   Linf: number;
   K: number;
@@ -289,6 +296,208 @@ export interface GaFit {
   fitness: Float64Array;
 }
 
+/** A cell of `ELEFAN`'s grid, as `progress` sees it after scoring it (R's progress bar). */
+export interface RsaProgress {
+  /** The cells done, from 1. */
+  cell: number;
+  /** The cells of the grid. */
+  nCells: number;
+  /** The cell's row in `scoreMat` (its `K`), from 0. */
+  row: number;
+  /** The cell's column in `scoreMat` (its `Linf`), from 0. */
+  column: number;
+  /** The cell's `Linf`. */
+  Linf: number;
+  /** The cell's `K`. */
+  K: number;
+  /** The cell's `t_anchor`. */
+  tAnchor: number;
+  /** The cell's explained sum of peaks. */
+  ESP: number;
+  /** The cell's score, as in `scoreMat`. */
+  score: number;
+}
+
+/**
+ * Called after each cell of the grid. Returning `false` (exactly) stops the fit there, with the
+ * cells scored so far (`cancelled` is `true`); anything else goes on. An exception stops the
+ * fit and is rethrown.
+ */
+export type RsaProgressCallback = (cell: RsaProgress) => boolean | void;
+
+/** Options of `elefanRsa`: the arguments of TropFishR's `ELEFAN`, with its defaults. */
+export interface ElefanRsaOptions extends FitCurvesOptions {
+  /** `Linf_fix`: a K-scan at this `Linf`. Default `null` (R's `NA`; `NaN` is too). */
+  linfFix?: number | null;
+  /**
+   * `Linf_range`: the `Linf` values. Default: the largest mid-length plus or minus 5, by 1 (also
+   * when the first value is `NaN`). Ignored with `linfFix`.
+   */
+  linfRange?: Float64Array | readonly number[] | null;
+  /** `K_range`: the `K` values. Default `exp(seq(log(0.1), log(10), length.out = 100))`. */
+  kRange?: Float64Array | readonly number[] | null;
+  /** `C`: the amplitude of the seasonal oscillation, fixed. Default 0. */
+  C?: number;
+  /** `ts`: the onset of the seasonal oscillation, fixed. Default 0. */
+  ts?: number;
+  /**
+   * `method`: how `t_anchor` is found in each cell: by R's `optimise` (default), or that of the
+   * curve through a length bin (`"cross"`, as FiSAT II).
+   */
+  method?: "optimise" | "cross";
+  /** `cross.date`, as `YYYY-MM-DD`: the date of the bin; with `"cross"`. */
+  crossDate?: string | null;
+  /** `cross.midLength`: the length of the bin; with `"cross"`. */
+  crossMidLength?: number | null;
+  /** `cross.max`: through the bin with the highest restructured score instead. Default `false`. */
+  crossMax?: boolean;
+  /** Called after each cell; can stop the fit (R's progress bar can only watch). */
+  progress?: RsaProgressCallback | null;
+}
+
+/**
+ * What `elefanRsa` returns: TropFishR's `ELEFAN` estimates, flat and as R's `par`, and the score
+ * surface. The keys of the Python API's `fit_rsa`.
+ */
+export interface RsaFit {
+  /** `Linf`: the best cell's, as R reads it back from `linfNames`. */
+  Linf: number;
+  /** `K`: the best cell's, as R reads it back from `kNames` (2 decimals). */
+  K: number;
+  /** `t_anchor`: the best cell's, to 15 significant digits. */
+  tAnchor: number;
+  /** `C`, as given. */
+  C: number;
+  /** `ts`, as given. */
+  ts: number;
+  /** `phiL`: the growth performance index, `log10(K) + 2 * log10(Linf)`. */
+  phiL: number;
+  /** `Rn_max`: the best score in `scoreMat`. */
+  RnMax: number;
+  /** R's `par`: all five parameters and `phiL`. */
+  par: FittedPar & { C: number; ts: number };
+  /** `ncohort`, from `lfqFitCurves` at `par`. */
+  ncohort: number;
+  /** `agemax`, from `lfqFitCurves` at `par`. */
+  agemax: number;
+  /** `score_mat`: each cell's score, `round(10^(ESP/ASP) / 10, 3)`; a row per `K`, a column per `Linf`. */
+  scoreMat: Matrix;
+  /** The `Linf` of each column. */
+  linfs: Float64Array;
+  /** The `K` of each row. */
+  ks: Float64Array;
+  /** R's `colnames(score_mat)`: `as.character(Linfs)`. */
+  linfNames: string[];
+  /** R's `rownames(score_mat)`: the `K` values rounded to 2 decimals. */
+  kNames: string[];
+  /** The best cell, `[row, column]` from 0: the first in column-major order of the ties. */
+  best: [number, number];
+  /** Each cell's explained sum of peaks (R's internal `ESP_list_L`). */
+  espMat: Matrix;
+  /** Each cell's `t_anchor` (R's internal `ESP_tanch_L`). */
+  tAnchorMat: Matrix;
+  /** Whether `progress` stopped the fit: the cells not reached are `NaN`. */
+  cancelled: boolean;
+}
+
+/** A temperature step of the simulated annealing, as `progress` sees it. */
+export interface SaProgress {
+  /** GenSA's step, from 1. */
+  iter: number;
+  /** `maxit`. */
+  maxit: number;
+  /** The temperature of the step. */
+  temperature: number;
+  /** Evaluations of the score so far. */
+  evaluations: number;
+  /** The best score so far. */
+  RnMax: number;
+  /** Its parameters: `Linf`, `K`, `tAnchor`, and `C` and `ts` when seasonalised. */
+  par: GrowthPar;
+}
+
+/**
+ * Called after each temperature step. Returning `false` (exactly) stops the run there, with
+ * the best fit so far (`stop` is `"cancelled"`); anything else goes on. An exception stops the
+ * run and is rethrown.
+ */
+export type SaProgressCallback = (step: SaProgress) => boolean | void;
+
+/** Options of `elefanSa`: the arguments of TropFishR's `ELEFAN_SA`, with its defaults. */
+export interface ElefanSaOptions extends FitCurvesOptions {
+  /** `seasonalised`: fit `C` and `ts` too. Default `false`. */
+  seasonalised?: boolean;
+  /**
+   * `init_par`: the starting values. Left out, R's default `{ Linf: 50, K: 0.5, tAnchor: 0.5,
+   * C: 0, ts: 0 }`, whatever the data. A parameter left out of the object, and every parameter
+   * with `null` (R's `NULL`), starts at its default: `Linf` the last mid-length, `K` and
+   * `tAnchor` 0.5, `C` and `ts` 0.
+   */
+  initPar?: GrowthPar | null;
+  /** `low_par`: lower bounds. Defaults: `Linf` half the last mid-length, `K` 0.01, the rest 0. */
+  lowPar?: GrowthPar | null;
+  /** `up_par`: upper bounds. Defaults: `Linf` 1.5 times the last mid-length, the rest 1. */
+  upPar?: GrowthPar | null;
+  /**
+   * `SA_time`: stop after this many seconds, measured with `performance.now()` (R measures CPU
+   * time). Default 60; `null` for no limit.
+   */
+  saTime?: number | null;
+  /** `maxit`: the most temperature steps. Default GenSA's, 5000. */
+  maxit?: number | null;
+  /** `nb.stop.improvement`: stop after this many steps without a better score. Default: never. */
+  nbStopImprovement?: number | null;
+  /** `SA_temp`: the starting temperature. Default 1e5. */
+  saTemp?: number;
+  /**
+   * The seed of GenSA's generator, a whole number from 0 to 4294967295. Default 100377, the
+   * seed R's GenSA always uses (it ignores its `seed` control), so the default run is R's.
+   */
+  seed?: number | null;
+  /** Called after each temperature step; can stop the run (R's `verbose` can only watch). */
+  progress?: SaProgressCallback | null;
+}
+
+/** Why the simulated annealing stopped: the option that stopped it, or `progress`. */
+export type SaStop = "maxit" | "saTime" | "nbStopImprovement" | "maxCall" | "cancelled";
+
+/**
+ * What `elefanSa` returns: TropFishR's `ELEFAN_SA` estimates, flat and as R's `par`, and the
+ * run, which R does not return. The keys of the Python API's `fit_sa`.
+ */
+export interface SaFit {
+  /** `Linf`: the asymptotic length. */
+  Linf: number;
+  /** `K`: the growth coefficient, per year. */
+  K: number;
+  /** `t_anchor`. */
+  tAnchor: number;
+  /** `C`; 0 when not seasonalised. */
+  C: number;
+  /** `ts`; 0 when not seasonalised. */
+  ts: number;
+  /** `phiL`: the growth performance index, `log10(K) + 2 * log10(Linf)`. */
+  phiL: number;
+  /** `Rn_max`: the best score (`fESP`). */
+  RnMax: number;
+  /** R's `par`, which `lfqFitCurves` takes as it is. */
+  par: FittedPar;
+  /** `ncohort`, from `lfqFitCurves` at `par`. */
+  ncohort: number;
+  /** `agemax`, from `lfqFitCurves` at `par`. */
+  agemax: number;
+  /** Whether `C` and `ts` were fitted. */
+  seasonalised: boolean;
+  /** The seed of GenSA's generator. */
+  seed: number;
+  /** GenSA's step when the run stopped. */
+  iter: number;
+  /** Why the run stopped. */
+  stop: SaStop;
+  /** The score of every evaluation, in order: the data of R's score graph (`plot.score`). */
+  scoreTrace: Float64Array;
+}
+
 /**
  * What went wrong, by the name of the Rust error (`parrotfish_core::Error`), or
  * `"InvalidArgument"` for a JavaScript argument of the wrong type or out of range.
@@ -308,7 +517,13 @@ export type ParrotfishErrorKind =
   | "InvalidSeed"
   | "InvalidGaSetting"
   | "NoFitness"
-  | "TooFewPositiveProbabilities";
+  | "TooFewPositiveProbabilities"
+  | "InvalidCrossGrid"
+  | "EmptyElefanGrid"
+  | "NoElefanScore"
+  | "InconsistentBounds"
+  | "InfiniteBound"
+  | "NonFiniteStart";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`
