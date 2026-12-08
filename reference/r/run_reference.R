@@ -98,6 +98,21 @@
 #                  and the name R's result gives the value: lines 672-674 rename some)
 #   sobs.csv       with calc_ogive: Sobs and ln_1_S_1
 #   sest.csv       with calc_ogive: Sest
+# gensa (GenSA 1.1.15, which ELEFAN_SA calls, on test functions of + - * / and floor):
+#   input.csv      the arguments (name,value; par, lower and upper repeat their name)
+#   trace.csv      every evaluation of fn: the parameters passed (x1, x2, ...) and the value
+#   result.csv     GenSA's value and counts; par.csv its par
+# elefansa (ELEFAN_SA, with maxit and SA_time = NULL):
+#   input.csv      the length-frequency data passed to ELEFAN_SA (wide format, NA kept)
+#   options.csv    its other arguments (name,value; an empty value was not passed)
+#   par.csv        init_par, low_par and up_par as passed (which,Linf,K,t_anchor,C,ts; an empty
+#                  cell is not in the list; a list passed as NULL, or not passed, has no row:
+#                  the case's init_par column says which)
+#   runs.csv       a row per run: the start (the seed of a random start, or empty), the
+#                  starting values used, the parameters found, phiL, Rn_max, ncohort, agemax
+#                  and the number of evaluations of the score
+#   trace.csv      for a case with one run: every evaluation of the score in order
+#                  (Linf,K,t_anchor,C,ts,fESP), the score graph's data
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -930,6 +945,169 @@ run_catchcurve <- function(case) {
               paste(format(unlist(res_Z), digits = 6), collapse = " ")))
 }
 
+# gensa: GenSA::GenSA on test functions, to check the Rust port of GenSA's engine and its
+# L-BFGS-B. GenSA 1.1.15 ignores control$seed (Engine::initialize resets the seed to -100377),
+# so every run is deterministic. The functions use + - * / and floor only, so the Rust side
+# computes the same values bit for bit.
+GENSA_FN <- list(
+  quad2 = function(x) (x[1] - 0.3) * (x[1] - 0.3) + 2 * (x[2] + 1.2) * (x[2] + 1.2),
+  quad5 = function(x) {
+    s <- 0
+    for (i in 1:5) s <- s + i * (x[i] - i / 10) * (x[i] - i / 10)
+    s
+  },
+  rosen3 = function(x) {
+    100 * (x[2] - x[1] * x[1]) * (x[2] - x[1] * x[1]) + (1 - x[1]) * (1 - x[1]) +
+      100 * (x[3] - x[2] * x[2]) * (x[3] - x[2] * x[2]) + (1 - x[2]) * (1 - x[2])
+  },
+  # the minimum is outside the box: L-BFGS-B ends on the bounds
+  quad_out = function(x) (x[1] - 6) * (x[1] - 6) + (x[2] + 7) * (x[2] + 7) + x[1] * x[2],
+  # piecewise constant, like ELEFAN's score: the gradient is 0 almost everywhere
+  step2 = function(x) floor(3 * x[1]) * floor(3 * x[1]) / 9 + floor(2 * x[2] + 0.5) * floor(2 * x[2] + 0.5) / 4
+)
+
+run_gensa <- function(case) {
+  dir <- case_dir("gensa", case$case)
+  par <- as.numeric(eval_r(case$par))
+  lower <- as.numeric(eval_r(case$lower))
+  upper <- as.numeric(eval_r(case$upper))
+  control <- list(maxit = as.numeric(case$maxit))
+  for (name in c("temperature", "nb.stop.improvement", "max.call")) {
+    col <- gsub(".", "_", name, fixed = TRUE)
+    if (nzchar(case[[col]])) control[[name]] <- as.numeric(case[[col]])
+  }
+  writeLines(c("name,value", paste0("fn,", case$fn), paste0("par,", num(par)),
+               paste0("lower,", num(lower)), paste0("upper,", num(upper)),
+               paste0(names(control), ",", num(unlist(control)))),
+             file.path(dir, "input.csv"))
+  f <- GENSA_FN[[case$fn]]
+  calls <- new.env()
+  calls$rows <- list()
+  fn <- function(x) {
+    v <- f(x)
+    calls$rows[[length(calls$rows) + 1]] <- c(x, v)
+    v
+  }
+  res <- call_r(dir, case$case, function() GenSA::GenSA(par = par, fn = fn, lower = lower,
+                                                        upper = upper, control = control))
+  if (is.null(res)) return(invisible())
+  rows <- do.call(rbind, calls$rows)
+  writeLines(c(paste(c(paste0("x", seq_along(par)), "f"), collapse = ","),
+               apply(rows, 1, function(r) paste(num(r), collapse = ","))),
+             file.path(dir, "trace.csv"))
+  writeLines(c("value,counts", paste(num(res$value), res$counts, sep = ",")),
+             file.path(dir, "result.csv"))
+  writeLines(c("par", num(res$par)), file.path(dir, "par.csv"))
+  cat(sprintf("%-26s %d evaluations, value %.6g\n", case$case, res$counts, res$value))
+}
+
+# elefansa: ELEFAN_SA with maxit and SA_time = NULL, so that the run is reproducible (GenSA's
+# own seed is fixed, see gensa). A case with starts = "a:b" runs once per seed s in a:b from a
+# random start: set.seed(s), then each parameter drawn uniformly between its bounds (in the
+# order Linf, K, t_anchor, C, ts), passed as init_par. The evaluations of the score are read
+# by a trace on lfqFitCurves's exit (the last call, after GenSA, is ELEFAN_SA's final fit).
+SA_PARAMS <- c("Linf", "K", "t_anchor", "C", "ts")
+
+# ELEFAN_SA's bounds (lines 192-233): the list's entry, or the default.
+sa_bounds <- function(lfq, low_par, up_par) {
+  Linf_est <- lfq$midLengths[length(lfq$midLengths)]
+  low_all <- list(Linf = Linf_est * 0.5, K = 0.01, t_anchor = 0, C = 0, ts = 0)
+  up_all <- list(Linf = Linf_est * 1.5, K = 1, t_anchor = 1, C = 1, ts = 1)
+  pick <- function(l, all, p) if (p %in% names(l)) l[[p]] else all[[p]]
+  list(low = vapply(SA_PARAMS, function(p) pick(low_par, low_all, p), 0),
+       up = vapply(SA_PARAMS, function(p) pick(up_par, up_all, p), 0))
+}
+
+run_elefansa <- function(case) {
+  dir <- case_dir("elefansa", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  args <- list(lfq = lfq, MA = as.numeric(case$MA), addl.sqrt = as.logical(case$addl_sqrt),
+               seasonalised = as.logical(case$seasonalised), SA_time = NULL,
+               maxit = as.numeric(case$maxit), verbose = FALSE, plot.score = FALSE)
+  opt <- function(col, name, conv) if (nzchar(case[[col]])) args[[name]] <<- conv(case[[col]])
+  opt("nb_stop_improvement", "nb.stop.improvement", as.numeric)
+  opt("SA_temp", "SA_temp", as.numeric)
+  opt("agemax", "agemax", as.numeric)
+  opt("flagging_out", "flagging.out", as.logical)
+  lists <- list()
+  for (which in c("init_par", "low_par", "up_par")) {
+    if (nzchar(case[[which]])) {
+      lists[[which]] <- eval_r(case[[which]])
+      args[which] <- list(lists[[which]])
+    }
+  }
+  writeLines(c("name,value",
+               paste0("MA,", case$MA), paste0("addl_sqrt,", toupper(case$addl_sqrt)),
+               paste0("seasonalised,", toupper(case$seasonalised)), paste0("maxit,", case$maxit),
+               paste0("nb_stop_improvement,", case$nb_stop_improvement),
+               paste0("SA_temp,", case$SA_temp), paste0("agemax,", case$agemax),
+               paste0("flagging_out,", toupper(case$flagging_out))),
+             file.path(dir, "options.csv"))
+  par_row <- function(which) {
+    if (!which %in% names(lists)) return(NULL)
+    l <- lists[[which]]
+    if (is.null(l)) return(paste0(which, ",NULL,,,,"))
+    paste(c(which, vapply(SA_PARAMS, function(p) if (p %in% names(l)) num(l[[p]]) else "", "")),
+          collapse = ",")
+  }
+  writeLines(c(paste(c("which", SA_PARAMS), collapse = ","),
+               unlist(lapply(c("init_par", "low_par", "up_par"), par_row))),
+             file.path(dir, "par.csv"))
+
+  starts <- if (nzchar(case$starts)) eval_r(case$starts) else NA
+  bounds <- sa_bounds(lfq, lists$low_par, lists$up_par)
+  rows <- character(0)
+  rn <- numeric(0)
+  for (s in starts) {
+    run_args <- args
+    if (!is.na(s)) {
+      set.seed(s)
+      n <- if (as.logical(case$seasonalised)) 5 else 3
+      init <- vapply(seq_len(n), function(i) runif(1, bounds$low[i], bounds$up[i]), 0)
+      run_args$init_par <- as.list(setNames(init, SA_PARAMS[seq_len(n)]))
+    }
+    evals <- new.env()
+    evals$rows <- list()
+    rec <- function(par, fESP) {
+      v <- function(p) if (is.null(par[[p]])) NA_real_ else par[[p]]
+      evals$rows[[length(evals$rows) + 1]] <- c(vapply(SA_PARAMS, v, 0), fESP)
+    }
+    assign(".parrotfish_sa_rec", rec, envir = globalenv())
+    capture.output(suppressMessages(trace("lfqFitCurves", print = FALSE,
+          exit = quote(.parrotfish_sa_rec(par, fESP)), where = asNamespace("TropFishR"))))
+    res <- call_r(dir, case$case, function() {
+      capture.output(r <- do.call(ELEFAN_SA, run_args))
+      r
+    })
+    suppressMessages(untrace("lfqFitCurves", where = asNamespace("TropFishR")))
+    if (is.null(res)) return(invisible())
+    trace_rows <- evals$rows[-length(evals$rows)]  # the last call is ELEFAN_SA's final fit
+    # the starting values ELEFAN_SA used (lines 173-189): the list's entry, or the default
+    ip <- if ("init_par" %in% names(run_args)) run_args$init_par else eval(formals(ELEFAN_SA)$init_par)
+    init_all <- list(Linf = lfq$midLengths[length(lfq$midLengths)], K = 0.5, t_anchor = 0.5,
+                     C = 0, ts = 0)
+    init_used <- vapply(SA_PARAMS, function(p) if (p %in% names(ip)) ip[[p]] else init_all[[p]], 0)
+    pv <- function(p) if (is.null(res$par[[p]])) "" else num(res$par[[p]])
+    rn <- c(rn, res$Rn_max)
+    rows <- c(rows, paste(c(if (is.na(s)) "" else s, num(init_used),
+                            vapply(c(SA_PARAMS, "phiL"), pv, ""), num(res$Rn_max), res$ncohort,
+                            num(res$agemax), length(trace_rows)), collapse = ","))
+    if (is.na(s)) {
+      tr <- do.call(rbind, trace_rows)
+      writeLines(c(paste(c(SA_PARAMS, "fESP"), collapse = ","),
+                   apply(tr, 1, function(r) paste(num(r), collapse = ","))),
+                 file.path(dir, "trace.csv"))
+    }
+  }
+  writeLines(c(paste(c("start", paste0("init_", SA_PARAMS), SA_PARAMS, "phiL", "Rn_max", "ncohort",
+                       "agemax", "evaluations"), collapse = ","), rows),
+             file.path(dir, "runs.csv"))
+  cat(sprintf("%-26s %d run(s), Rn_max %s\n", case$case, length(rows),
+              paste(sprintf("%.4f", rn), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -945,7 +1123,9 @@ RUNNERS <- list(
   elefan = run_elefan,
   lfqmodify = run_lfqmodify,
   ageatlength = run_ageatlength,
-  catchcurve = run_catchcurve
+  catchcurve = run_catchcurve,
+  gensa = run_gensa,
+  elefansa = run_elefansa
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

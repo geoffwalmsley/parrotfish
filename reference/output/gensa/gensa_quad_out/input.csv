@@ -1,0 +1,9 @@
+name,value
+fn,quad_out
+par,0
+par,0
+lower,-5
+lower,-5
+upper,5
+upper,5
+maxit,15

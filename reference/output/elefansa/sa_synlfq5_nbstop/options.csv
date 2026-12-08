@@ -1,0 +1,9 @@
+name,value
+MA,11
+addl_sqrt,FALSE
+seasonalised,FALSE
+maxit,50
+nb_stop_improvement,7
+SA_temp,
+agemax,
+flagging_out,

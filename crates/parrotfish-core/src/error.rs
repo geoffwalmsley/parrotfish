@@ -507,6 +507,64 @@ pub enum Error {
         /// The values of `ln(1/Sobs - 1)`.
         y: usize,
     },
+
+    /// The starting values and the bounds of an optimisation differ in length. R: `GenSA`
+    /// stops with "Lower bounds vector size does not match with par size" (or the same for the
+    /// upper bounds, or "Lower and upper bounds vector do not have the same length").
+    #[error(
+        "{n_par} starting values but {n_lower} lower and {n_upper} upper bounds; they must have the same length"
+    )]
+    BoundsLengthMismatch {
+        /// Number of starting values.
+        n_par: usize,
+        /// Number of lower bounds.
+        n_lower: usize,
+        /// Number of upper bounds.
+        n_upper: usize,
+    },
+
+    /// A lower bound is not below its upper bound, or one is NaN. R: `GenSA` stops with "Lower
+    /// and upper bounds are not consistent (lower >= upper)".
+    #[error(
+        "lower and upper bounds are not consistent (lower >= upper): parameter {} has bounds {lower} and {upper}",
+        .index + 1
+    )]
+    InconsistentBounds {
+        /// Index of the parameter (0-based; for `ELEFAN_SA`: `Linf`, `K`, `t_anchor`, `C`, `ts`).
+        index: usize,
+        /// Its lower bound.
+        lower: f64,
+        /// Its upper bound.
+        upper: f64,
+    },
+
+    /// A bound is infinite. R accepts it, and then wraps every proposal into an infinite range,
+    /// which gives NaN parameters (TECHNICAL.md, "Input validation").
+    #[error("parameter {} has an infinite bound ({lower}, {upper}); bounds must be finite", .index + 1)]
+    InfiniteBound {
+        /// Index of the parameter (0-based).
+        index: usize,
+        /// Its lower bound.
+        lower: f64,
+        /// Its upper bound.
+        upper: f64,
+    },
+
+    /// A starting value is NaN or infinite. R: `GenSA` stops with "par contains NA, NAN or Inf".
+    #[error("the starting value of parameter {} is {value}; it must be finite", .index + 1)]
+    NonFiniteStart {
+        /// Index of the parameter (0-based).
+        index: usize,
+        /// The starting value.
+        value: f64,
+    },
+
+    /// A time limit was set, but no clock was given, and this platform has none (wasm32
+    /// without an operating system): pass a clock, or no time limit.
+    #[error(
+        "a time limit needs a clock, and this platform has none; pass a clock or no time limit"
+    )]
+    ClockRequired,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

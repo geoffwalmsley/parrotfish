@@ -1,0 +1,1 @@
+par contains NA, NAN or Inf

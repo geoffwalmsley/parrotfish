@@ -56,6 +56,8 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `lfqmodify` | [`cases/lfqmodify.csv`](cases/lfqmodify.csv) | `lfqModify` | `parrotfish_core::lfq::lfq_modify` |
 | `ageatlength` | [`cases/ageatlength.csv`](cases/ageatlength.csv) | `VBGF` (age at length, `L = `) | `parrotfish_core::growth::age_at_length` |
 | `catchcurve` | [`cases/catchcurve.csv`](cases/catchcurve.csv) | `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` |
+| `gensa` | [`cases/gensa.csv`](cases/gensa.csv) | GenSA 1.1.15's `GenSA()`, on test functions | `parrotfish_core::gensa::gensa` |
+| `elefansa` | [`cases/elefansa.csv`](cases/elefansa.csv) | `ELEFAN_SA` (GenSA 1.1.15's `GenSA()`) | `parrotfish_core::elefan::elefan_sa`, on `parrotfish_core::gensa::gensa` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -295,6 +297,40 @@ missing catches, two regression lines with the selection ogive (including `grep(
 in 13), the ogive from the first point, `M` in the data, `auto` with ties, downwards and with no
 residual degrees of freedom, mid-lengths R rounds to 15 digits or writes as `1e+05` (which it reads back as NA), and every way `catchCurve` stops
 for length data, in `lm()` and `seq()` included.
+### gensa
+
+| Column | Meaning |
+| --- | --- |
+| `fn` | A test function of `GENSA_FN` in `r/run_reference.R` (`quad2`, `quad5`, `rosen3`, `quad_out`, `step2`), written with `+ - * /` and `floor` only, so that Rust computes the same values |
+| `par`, `lower`, `upper` | R expressions |
+| `maxit`, `temperature`, `nb_stop_improvement`, `max_call` | GenSA's controls; an empty cell leaves GenSA's default |
+
+GenSA 1.1.15 ignores `control$seed` (its engine always starts from -100377), so every case is
+deterministic. Cases cover smooth functions in 2 and 5 dimensions, Rosenbrock, a minimum
+outside the box, a piecewise-constant function, re-annealing, `nb.stop.improvement`,
+`max.call`, a start outside the bounds and `maxit = 1`. R takes a second for all of them.
+
+### elefansa
+
+Each case calls `ELEFAN_SA(lfq, ..., SA_time = NULL, verbose = FALSE, plot.score = FALSE)` with
+`maxit` and the arguments given; an empty cell leaves the argument out, so R's default applies.
+A trace on `lfqFitCurves`'s exit records every evaluation of the score.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | The data, as for `restructure` |
+| `MA`, `maxit`, `nb_stop_improvement`, `SA_temp`, `agemax` | The numeric arguments |
+| `addl_sqrt`, `seasonalised`, `flagging_out` | `TRUE` or `FALSE` |
+| `init_par`, `low_par`, `up_par` | R expressions giving the lists; `NULL` passes `NULL` |
+| `starts` | Empty for one run; otherwise an R expression of seeds `s`, each a run from starting values drawn with `set.seed(s)` and `runif(1, low, up)` per parameter (Linf, K, t_anchor, then C and ts), within `ELEFAN_SA`'s bounds |
+
+Cases cover TropFishR's defaults on `synLFQ5` and `alba` (where the default `Linf = 50` starts
+outside the bounds), `init_par = NULL`, the documented example (`synLFQ4`, seasonalised,
+`MA = 11`), the test's bounds and `nb.stop.improvement`, `addl.sqrt`, `agemax` and
+`flagging.out = FALSE`, a low `SA_temp` (re-annealing), `maxit = 1` and three ways R stops; and
+20 runs from random starts at `maxit = 1000` on `synLFQ5`, `alba` and `synLFQ4`, for the
+statistical acceptance of #10 (TECHNICAL.md, "ELEFAN_SA"). R takes about 15 minutes for the
+60 runs (emulated x86_64 on Apple Silicon).
 
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
@@ -436,6 +472,25 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `lines.csv` | Per regression line: its first and last point, `summary.lm`'s `coefficients[1]`, `[2]` and `[4]`, `r.squared`, the residual degrees of freedom, `Z`, `se`, the confidence interval and `FM` |
 | `ogive.csv` | With `calc_ogive`: `intercept`, `T1`, `T2`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` (`name,value,r_name`; read by position, with the name R's result gives each, since lines 672-674 rename some) |
 | `sobs.csv`, `sest.csv` | With `calc_ogive`: `Sobs` and `ln_1_S_1`; `Sest` |
+
+`output/gensa/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | `fn`, `par`, `lower`, `upper` and the controls given (`name,value`; a vector repeats its name). The Rust test reads them |
+| `trace.csv` | Every evaluation of `fn`, in order: the point (`x1`, `x2`, ...) and the value (`f`) |
+| `result.csv` | GenSA's `value` and `counts` |
+| `par.csv` | GenSA's `par` |
+
+`output/elefansa/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `ELEFAN_SA`, in the wide layout. The Rust test reads it |
+| `options.csv` | The other arguments (`name,value`; an empty value was not passed). The Rust test reads them |
+| `par.csv` | `init_par`, `low_par` and `up_par` as passed (`which,Linf,K,t_anchor,C,ts`; an empty cell is not in the list). A list not passed, or passed as `NULL`, has no row: the case's `init_par` column says which |
+| `runs.csv` | A row per run: the start's seed (empty for one run), the starting values `ELEFAN_SA` used, `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`; empty when not fitted), `phiL`, `Rn_max`, `ncohort`, `agemax` and the number of evaluations of the score |
+| `trace.csv` | For a case of one run: every evaluation of the score in order (`Linf,K,t_anchor,C,ts,fESP`), which is `ELEFAN_SA`'s `scoreTrace` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

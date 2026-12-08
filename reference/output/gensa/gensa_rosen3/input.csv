@@ -1,0 +1,12 @@
+name,value
+fn,rosen3
+par,-1
+par,1.5
+par,0.5
+lower,-2
+lower,-2
+lower,-2
+upper,2
+upper,2
+upper,2
+maxit,15
