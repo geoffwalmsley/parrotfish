@@ -1,0 +1,5 @@
+name,value
+lower,-2
+upper,3
+tol,0.001
+maximum,TRUE

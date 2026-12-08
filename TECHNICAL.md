@@ -21,7 +21,10 @@ results or behaviour.
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
-| `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
+| `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with` | Ported, without plotting and the progress bar | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R on aarch64 macOS but 13 `K` values of the default grid (1 ulp, `exp`) and 2 `phiL` (1 ulp, `log10`) |
+| R's `optimize` (stats) | `parrotfish_core::roptim::optimize` | Ported (`Brent_fmin`) | 22/22 reference cases; every point evaluated and every result bit-identical to R |
+| R's `as.character` and `as.numeric` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` | Ported, with x86_64's `long double` arithmetic | 6/6 reference cases (2778 numbers); every string and number bit-identical to R |
+| `ELEFAN_SA` | none | Phase 2 | |
 
 The Python package exposes `LfqData` and `lfqRestructure` (`parrotfish.elefan.restructure`), and
 runs `lfqRestructure`'s 18 reference cases through Python (see "Python API"). The WebAssembly
@@ -41,6 +44,8 @@ crates/
     src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/ga.rs                 ga: GA 3.2.5's genetic algorithm (ga.R and its C++ operators)
+    src/roptim.rs             optimize: R's one-dimensional optimiser (Brent_fmin)
+    src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
     src/error.rs              Error, the crate's error type
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
@@ -48,11 +53,13 @@ crates/
       restructure.rs          lfq_restructure (lfqRestructure.R)
       fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R)
       ga.rs                   elefan_ga (ELEFAN_GA.R)
+      rsa.rs                  elefan: response surface analysis and K-scan (ELEFAN.R)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
+    tests/parity/elefan.rs    the elefan, optimise and ascharacter families' comparisons
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
     src/lib.rs                the module _core and ParrotfishError
@@ -82,8 +89,9 @@ Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan` an
 now; selectivity and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
-stochastic method draw) and `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
-later `ELEFAN_GA_boot` (#30) run). `ga` is a port of a package TropFishR imports, not of a
+stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
+later `ELEFAN_GA_boot` (#30) run), `roptim` (R's optimisers) and `rformat` (R's conversions
+between numbers and strings). `ga` is a port of a package TropFishR imports, not of a
 TropFishR method, and more than one method uses it, so it sits at the root, not in `elefan`.
 
 ## Data model
@@ -764,6 +772,158 @@ Lengths on a break (10, 11, 13, 14) are in the class above it. The class 13.5 of
 0, although 13 has 2 fish, because 13.5 has a missing frequency. With the plus group 13.5, the
 class 13.5 has 1 and 1 (`lfqcreate_boundaries_plus`).
 
+## ELEFAN
+
+`elefan(lfq, &ElefanOptions)` ports `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA,
+addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` (`R/ELEFAN.R`,
+lines 201-423 at the pinned commit): the response surface analysis over a grid of `Linf` and `K`,
+or the K-scan with `Linf_fix`. Not ported: the plots (`plot`, `contour`, `add.values`,
+`rsa.colors`, `plot_title`, `plot.score`) and the progress bar (`hide.progressbar`);
+`elefan_with` calls an observer after every fit instead, for progress reports. It draws no
+random numbers, and matches R exactly.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `Linf_fix` | `ElefanOptions::linf_fix` | K-scan at this `Linf`; `None` is R's `NA` (so is a NaN) |
+| `Linf_range` | `ElefanOptions::linf_range` | `None`: `seq(max(midLengths) - 5, max(midLengths) + 5, 1)` |
+| `K_range` | `ElefanOptions::k_range` | `None`: `default_k_range()`, `exp(seq(log(0.1), log(10), length.out = 100))` |
+| `C`, `ts` | `ElefanOptions::c`, `ts` | Seasonality, fixed; default 0 |
+| `MA`, `addl.sqrt` | `ElefanOptions::restructure` | Passed to `lfq_restructure` |
+| `agemax`, `flagging.out` | `ElefanOptions::agemax`, `flagging_out` | Passed to `lfqFitCurves` |
+| `method = "optimise"` | `TAnchorMethod::Optimise` | `t_anchor` by `optimise` in each cell (default) |
+| `method = "cross"`, `cross.date`, `cross.midLength` | `TAnchorMethod::Cross(CrossBin::At { date, mid_length })` | `t_anchor` of the curve through the bin |
+| `cross.max = TRUE` | `TAnchorMethod::Cross(CrossBin::Max)` | Through the bin with the highest score |
+| `Linfs`, `Ks` | `ElefanFit::linfs`, `ks` | The grid |
+| `ESP_list_L`, `ESP_tanch_L` | `ElefanFit::esp`, `t_anchor` | Each cell's `ESP` and `t_anchor` (internal in R), a row per `K` |
+| `score_mat` and its dimnames | `ElefanFit::score_mat`, `k_names`, `linf_names` | `round(10^(ESP/ASP)/10, 3)`; R's row and column names |
+| `idxs` | `ElefanFit::best` | The best cell, `(row, column)`, 0-based |
+| `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`) | `ElefanFit::par` (`ElefanPar`) | The estimates |
+| `Rn_max` (and `fESP`) | `ElefanFit::rn_max` | The best score |
+| `ncohort`, `agemax` | `ElefanFit::ncohort`, `agemax` | Of the estimates' curves |
+| `rcounts`, `peaks_mat`, `ASP` | `ElefanFit::restructured` | `lfqRestructure`'s result |
+
+The steps, with R's line numbers:
+
+1. **Grid** (223, 231-234): the default `Linf_range` when both `Linf_fix` and `Linf_range[1]`
+   are NA; `Linfs` is `Linf_fix` if given.
+2. **Restructure** (226): `lfqRestructure(lfq, MA, addl.sqrt)`.
+3. **Cross bin** (255-266): with `cross.max`, `which.max(rcounts)` through `expand.grid(midLengths,
+   dates)`.
+4. **Cells** (274-331), `Linf` in the outer loop and `K` in the inner. `agemax.i` (281-285) is
+   `agemax`, or `ceiling((1/-K) * log(1 - (Linf*0.95)/Linf))`.
+   - **cross** (288-304): anchors `t0s <- seq(floor(min(yeardec) - agemax.i),
+     ceiling(max(yeardec)), by = 0.01)`, the lengths at `cross.date` of the curves anchored there
+     (the seasonal VBGF written out, lines 292-296), the first anchor whose squared distance to
+     `cross.midLength` is least (`which.min`), `%% 1`, and its `ESP` (`sofun`, which calls
+     `lfqFitCurves`).
+   - **optimise** (307-321): `optimise(sofun, lower = 0, upper = 1, tol = 0.001, maximum =
+     TRUE)`: R's Brent search (below), then one more `sofun` at the point found for
+     `objective`.
+5. **Scores** (333-336): `score_mat <- round((10^(ESP_list_L/ASP)) /10, digits = 3)` (`rnum::pow`,
+   `rnum::round`), named by `as.character(Ks)` and `as.character(Linfs)`; the row names are then
+   rounded to 2 decimals and named again.
+6. **Best cell** (388-392): `Rn_max <- max(score_mat, na.rm = TRUE)`, the first cell equal to it
+   in column-major order, and `Linf`, `K` and `t_anchor` read back from the names and from
+   `as.character(ESP_tanch_L[...])`.
+7. **Estimates** (395-414): `phiL <- log10(K) + 2 * log10(Linf)`, and `lfqFitCurves` with them
+   and the given `agemax`, for `ncohort` and `agemax`.
+
+### R behaviour reproduced on purpose
+
+1. **The estimates are read back from the score matrix's names** (lines 333-335, 390-392), so
+   they are not the grid values. `Linf` keeps 15 significant digits (`11.1111111111111` for
+   `seq(10, 20, length.out = 10)[2]`, `elefan_example_optimise`), `K` is rounded to 2 decimals
+   (1.06, not 1.0569...), and `t_anchor` keeps 15 significant digits. `agemax`, `ncohort` and
+   `phiL` come from these values. Rust goes through R's `as.character` and `as.numeric`
+   (`rformat`, below).
+2. **Ties go to the first cell in column-major order** (line 389): the first `Linf`, then the
+   first `K`. The scores are rounded to 3 decimals first, so cells tie often (`elefan_mock_ties`,
+   `elefan_flat`), and a repeated `K` value ties with itself (`elefan_example_kscan`, whose
+   `K_range` is rounded to 2 decimals).
+3. **`optimise` evaluates the score once more** at the point found (R's `optimize`, `objective =
+   f(val)`), and maximises by minimising `-ESP`.
+4. **A flat score walks to the upper end.** Where no curve hits a peak for any `t_anchor`, every
+   comparison `fu <= fx` in Brent's method holds and the search moves up by golden-section steps:
+   `t_anchor` is 0.9996, not the middle (`elefan_flat`).
+5. **The cross method's anchors start `agemax` whole years before the first sample**, on a grid
+   of 0.01 years from `seq(by = 0.01)` (`from + i * by`, capped at `to`), so the anchor found is
+   one of these, `%% 1`, and `t_anchor` values such as `0.269999999999982` come from the grid's
+   rounding (`elefan_example_cross`).
+6. **The lookup's `exp()` and `sin()` are R's vector versions** (`rnum::exp`, `rnum::sin`; C's for a
+   single anchor), and the `cross.date` term takes C's `sin` (a scalar in byte code), as in the
+   VBGF (reproduced behaviours 6 and 7 there).
+7. **`(Ltlut - cross.midLength)^2` is `x * x`** (R's `^2`, `rnum::pow`), and `which.min` takes the
+   first minimum.
+8. **`cross.date` and `cross.midLength` need not be a sampling date or a mid-length**
+   (`elefan_seasonal_cross`).
+9. **`Linf_fix = NA` is no `Linf_fix`, and a `Linf_range` starting with NA takes the default**
+   (line 223); `Linf_fix` overrides `Linf_range` (`elefan_linf_fix_and_range`).
+10. **The default `K_range` uses R's vector `exp()`** on `seq(log(0.1), log(10), length.out =
+    100)`, R's `seq` with `length.out` (`from + (1:98) * ((to - from)/99)`, with `to` itself at
+    the end).
+11. **With no positive peak (`ASP = 0`) every score is NaN**, `max()` of none is -Inf (R warns)
+    and R stops on `[1, ]` (`elefan_no_peaks`).
+
+### R's optimize (roptim)
+
+`parrotfish_core::roptim::optimize(f, lower, upper, maximum, tol)` ports R 4.6.1's `optimize`
+(`src/library/stats/R/nlm.R`, lines 35-46) and its C, `do_fmin`, `fcn1` and `Brent_fmin`
+(`src/library/stats/src/optimize.c`, lines 86-284), line for line: Brent's golden-section search
+with parabolic interpolation, R's stopping rule (`tol1 = sqrt(DBL_EPSILON) * |x| + tol/3`), and its
+order of operations. It is not TropFishR code, so the source is R's. It lives at the crate root,
+like `rnum` and `rrandom`, because other TropFishR functions call the same optimiser
+(`optimise` in `VPA`, lines 442 and 665, and `growth_tagging`, line 137) and `optim`
+(`select_Millar`), which would join it (decided for #12, 2026-12-09).
+
+| R | Rust |
+| --- | --- |
+| `optimize(f, lower = , upper = , maximum = , tol = )` | `roptim::optimize`, returning `Optimum { x, objective }` |
+| `tol = .Machine$double.eps^0.25` | `roptim::DEFAULT_TOL` (2^-13) |
+| `maximum = TRUE`: minimise `function(arg) -f(arg)` | The same |
+| `fcn1`: NaN and Inf become `DBL_MAX`, -Inf `-DBL_MAX`, with a warning | `fcn1`, without the warning |
+| `do_fmin`'s checks | `Error::InvalidOptimizeInterval` with R's message |
+| An error in `f` | Returned from `optimize`, the search stopped |
+
+`f` is called at the same points as in R and the result is the same double: Brent's method uses
+`+ - * /`, `fabs` and one `sqrt(5)`, all exact or correctly rounded. `optimise_*` cases (22) cover
+smooth, kinked, stepped, flat and non-finite functions, both directions, three tolerances and the
+five cases where `do_fmin` stops.
+
+### R's as.character and as.numeric of doubles (rformat)
+
+`ELEFAN` goes through R's conversions of numbers to strings and back (reproduced behaviour 1).
+`parrotfish_core::rformat` ports them from R 4.6.1:
+
+| R | Rust | What it does |
+| --- | --- | --- |
+| `as.character(x)`: `coerceToString`, `StringFromReal`, `EncodeRealDrop0` (`printutils.c`), `formatReal`, `scientific` (`format.c`) at 15 digits | `rformat::as_character` | Up to 15 significant digits, trailing zeros dropped; fixed notation unless scientific is narrower (`1e+05`) |
+| `as.numeric(s)`: `String2Real`, `R_strtod5` (`util.c`) | `rformat::as_numeric` | Digits accumulated, then scaled by a power of ten |
+
+Both scale by powers of ten in `long double`, which on x86_64 is the x87 80-bit format, then round
+again to double. That double rounding is sometimes not the correctly rounded result:
+
+- `scientific` scales `|x|` by `10^(14 - floor(log10|x|))`, rounds that to an integer with
+  `nearbyintl`, and counts its trailing zeros as unneeded digits. When the scaled value rounds to
+  64 bits onto a half, the 15th digit is rounded the other way and can come out a 0, and R prints
+  14 digits: `as.character(0.7511218236759305)` is `"0.75112182367593"`, where the correctly
+  rounded 15 digits are `0.751121823675931`. R's table of powers, `tbl` (`format.c`, line 294), is written in double
+  literals, so `10^23` to `10^27` are the doubles nearest them, not exact.
+- `R_strtod` divides the digits by `10^k` in `long double`, then rounds to double:
+  `as.numeric("0.11044779419899")` is `0.11044779419899001`, one unit in the last place above the
+  nearest double.
+
+In 400000 numbers (uniform on 0 to 1 and 0 to 100, and log-uniform from `e^-30` to `e^30`), R
+printed 39 differently from the correctly rounded 15 digits and read 77 back differently from the
+correctly rounded double (measured 2026-12-09, R in the reference image). `rformat` emulates the
+x87 arithmetic with integers (`Ld`: a 64-bit mantissa, each operation rounded once, to nearest
+even), so it gives R's x86_64 results on every platform, wasm32 included; the
+`ascharacter_format_quirks` and `ascharacter_strtod_quirks` cases hold the 116 numbers found.
+Reading back with a correctly rounding parser instead fails 2 of the 6 `ascharacter` cases.
+`powl(10, k)`, which `scientific` calls beyond `|k| > 27`, is taken as correctly rounded, and
+computed exactly up to `|k| = 50` (magnitudes from about 1e-36 to 1e70); further out, and for
+strings with more than 19 digits or an exponent beyond 300 (which `as.character` never writes),
+`rformat` rounds correctly instead.
+
 ## Python API
 
 `crates/parrotfish-py` builds the `parrotfish` package: a native module, `parrotfish._core`
@@ -892,8 +1052,9 @@ one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`, `fitcurves`, `lfqcreate`, `elefan_ga`, and `rrandom` for R's random numbers and
-`GA::ga()`'s draws): a cases
+`mempirical`, `fitcurves`, `lfqcreate`, `elefan_ga`, `elefan`; `rrandom` for R's random numbers
+and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's `as.character()`
+and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
 R writes the inputs it used next to its results (the data, the `param` list, the ages, the
@@ -914,8 +1075,8 @@ as the vignette does.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
@@ -939,11 +1100,18 @@ comparisons and the selection probabilities, so a last-bit difference in it chan
 while any change in the algorithm moves the estimates by far more than a bit. Rounding the
 default elitism with `f64::round` fails `elefan_ga_options`, drawing the mating pairs when
 `pcrossover = 0` fails `elefan_ga_no_crossover`, and leaving out the rounding of tied solutions
-fails 10 `elefan_ga` cases and three `rrandom` runs.
+fails 10 `elefan_ga` cases and three `rrandom` runs. In `ELEFAN`, every fit is compared in R's
+order, so a change in the search shows up as a different number of fits or a different point:
+Brent's `fu < fx` instead of `fu <= fx` fails 4 of the 22 `optimise` cases and 12 of the 25
+`ELEFAN` cases, taking the last best cell instead of the first fails 4, and leaving `K`
+unrounded in the row names fails 5. `t_anchor` read back without R's 15 digits stays within
+`CLOSE` and lowers the identical count by 38.
 
-Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` value and `rrandom` value is
-bit-identical to R, and so is every cell `lfqFitCurves` hits, and every `ELEFAN_GA` estimate,
-solution and population. The VBGF's lengths, and
+Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` value, and
+`rrandom`, `optimise` and `ascharacter` value is bit-identical to R, and so is every cell
+`lfqFitCurves` hits, and every `ELEFAN_GA` estimate, solution and population. Every `ELEFAN`
+fit, score and estimate is bit-identical to R on aarch64 macOS but 13 `K` values of the default
+grid and 2 `phiL` (see "Maths library"). The VBGF's lengths, and
 `lfqFitCurves`'s lengths, relative ages and scores, are all bit-identical on x86_64 Linux; on aarch64 macOS 21188 of 21221 VBGF
 lengths, 5321 of 5324 `lfqFitCurves` values and 16631 of 16633 `ELEFAN_GA` values are (see
 "Maths library"). The
@@ -980,6 +1148,22 @@ R's extended accumulator does in almost every case.
 Effect: identical to R on x86_64 for all 18 cases. With plain double reductions instead (R's own
 two-pass mean, as R computes on macOS arm64), 64-100% of the scores per case were identical, the
 others differed by at most 8.9e-16, and `ASP` by at most 1.4e-14 (measured 2026-11-24).
+
+### Long double in as.character and as.numeric
+
+R's `as.character()` of a double (`scientific`, `format.c`) and `as.numeric()` of a string
+(`R_strtod5`, `util.c`) scale by powers of ten in `long double` and round twice (see "R's
+as.character and as.numeric of doubles"). `long double` is the x87 80-bit format on x86_64
+Linux and Windows, 128-bit on aarch64 Linux, and plain double on aarch64 macOS, so R's own
+strings and numbers differ between platforms in about 1 in 3000 values. `rformat` emulates
+x86_64's format with integer arithmetic, so Rust gives the reference platform's results on every
+platform. `lfqCreate` does not use `rformat` yet (see "Formatting doubles as text",
+and #38).
+
+Effect: every `ascharacter` value (2778 strings, 2778 numbers) and every `ELEFAN` name and
+estimate is bit-identical to R on x86_64. Against R on aarch64 macOS, about 1 in 3000 estimates
+of `Linf` or `t_anchor` would differ in the 15th digit or by one unit in the last place (not
+measured on an aarch64 R).
 
 ### Maths library
 
@@ -1021,6 +1205,15 @@ change a run only by moving a growth curve across a bin limit or by changing whi
 individuals scores higher; neither happens in these cases. If one does, the trace diverges from
 that generation, and #10's answer 2 applies: investigate, record it here, replace the seed.
 
+`ELEFAN` adds C's `exp` for its default `K` grid, `exp` and `sin` in the cross method's
+lookup, and `log10` for `phiL`, to `lfqFitCurves`'s. Effect, measured 2026-12-09 on its 25 cases
+(36598 values), all within `CLOSE`: on aarch64 macOS 36583 are bit-identical; 13 of the 1486 fits
+with a `K` of the default grid (one `K`, 6.579332246575685 against R's 6.579332246575686) and the
+`phiL` of the two seasonal cross cases (3.5282737771670436 against 3.528273777167044) differ. That `K` still gives the same `t_anchor`, `ESP` and
+estimates. A `K` one unit off could in principle move `optimise` to another point; none does in
+these cases. The cross method's anchor is chosen by comparing lengths, so a length within a
+rounding of a tie between two anchors could pick the other one.
+
 `rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
 behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
 integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
@@ -1051,6 +1244,9 @@ Two steps of R's are not reproduced:
 Effect: none in the reference cases. Lengths read from text with up to 15 significant digits,
 and the plus groups people type, are far from both.
 
+`rformat` (`ELEFAN`'s conversions; see "R's as.character and as.numeric of doubles (rformat)")
+reproduces both steps, as R computes them on x86_64; moving `lfqCreate` onto it is #38.
+
 ### Integer arithmetic
 
 R keeps whole-number columns read by `read.csv` as integers (the lengths of
@@ -1062,7 +1258,7 @@ below 2147483647 fish in one class; above that R's count is 0 and Rust's the sum
 ### Warnings
 
 R's `warning()`s are recorded by the reference script (`warnings.txt`) and shown in the parity
-summary; Rust has no warnings. Five cases warn. Two warn "NaNs produced": `VBGF` with infinite
+summary; Rust has no warnings. Seven cases warn. Two warn "NaNs produced": `VBGF` with infinite
 ages (`sin(Inf)`), and `M_empirical` with a negative temperature (`log10(-2)`,
 `mempirical_negative_temp`); `length_at_age` and `m_empirical` return the same NaN without a
 warning. `runif(n, a, b)` with `b < a` warns "NAs produced", where `RRng::runif` returns NaN;
@@ -1071,6 +1267,10 @@ and `set.seed(-2147483648)` warns "NAs introduced by coercion to integer range" 
 returning -Inf") before it stops (`lfqcreate_no_lengths`).
 `GA::ga()` warns "The population size is less than 10." for `popSize < 10` and runs on; Rust
 runs on without a warning (no case covers it).
+`optimize()` warns when the function is not finite ("Inf replaced by maximum positive value",
+`optimise_inf`; R's `fcn1` warns for NaN and -Inf too, but those cases never evaluate there),
+where `roptim::optimize` replaces the value silently. `ELEFAN` warns "no non-missing arguments to
+max; returning -Inf" before it stops on data without a positive peak (`elefan_no_peaks`).
 
 ### Input validation
 
@@ -1105,6 +1305,11 @@ nonsense from:
 | `length_unit` other than `"cm"`, `"mm"`, `"m"` | Taken as cm | Not representable (`LengthUnit`) |
 | Dates with a fraction of a day (`Date` is a double) | Separate samples that print as the same day | Not representable (`chrono::NaiveDate`) |
 | `plus_group = TRUE` without a mid-length | Asks for one on the console | Not ported |
+| An empty `K_range`, or no `Linf` (an empty `Linf_range` takes the default, as in R) | `1:length(Ks)` is `c(1, 0)`: R scores `K = NA` and stops in `seq()`, or later | `EmptyElefanGrid` |
+| `ELEFAN`'s `method` other than `"optimise"` or `"cross"` | Scores nothing: every score NA, then stops ("subscript out of bounds") | Not representable: `TAnchorMethod` |
+| `method = "cross"` without `cross.date` or `cross.midLength`, and `cross.max = FALSE` | Stops ("Must define both 'cross.date' and 'cross.midLength' when 'cross.max' equals FALSE") | Not representable: `CrossBin::At` has both |
+| `Linf_fix` with more than one value | Stops (`if` of a vector, R 4.2 and later) | Not representable: `Option<f64>` |
+| `cross.date` with more than one date | Recycled into the lookup | Not representable: `NaiveDate` |
 
 No reference case covers these, since R has no defined result for them, or Rust cannot express
 them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -1145,6 +1350,10 @@ The ported functions fail where R stops, with reworded messages:
 | `GA::ga` | "If numeric probability of mutation must be between 0 and 1." (NaN as above) | `InvalidGaSetting(MutationProbability)` |
 | `GA::ga` | "lower and upper must be vector of the same length!" (not reachable from `ELEFAN_GA`) | `InvalidGaSetting(BoundsLength)` |
 | `ELEFAN_GA` (in its fitness, `lfqFitCurves`) | `lfqFitCurves`'s errors at the first individual that fails (a `K` bound of 0: `agemax` is infinite) | The same variants, from `elefan_ga` |
+| `optimize` | "invalid 'xmin' value", "invalid 'xmax' value" (not finite), "'xmin' not less than 'xmax'", "invalid 'tol' value" (not finite and positive) | `InvalidOptimizeInterval`, with R's message |
+| `ELEFAN` (`lfqFitCurves`) | The anchors' `seq()` stops for a cell (`K = 0`) | `InvalidCohortCount` |
+| `ELEFAN` (cross, `seq`) | "'from' must be a finite number" (`K = 0`), "wrong sign in 'by' argument" (a negative `K`), "'by' argument is much too small" (a tiny `K`), for the lookup's anchors | `InvalidCrossGrid`, with `CohortSeqError` |
+| `ELEFAN` (`[1, ]`) | "subscript out of bounds" (no finite score: `ASP = 0`) | `NoElefanScore` |
 
 `sample` checks `n`, then `size`, then `size > n`, then the probabilities, and so do `sample_int`
 and `sample_int_prob`. No case reaches `InvalidSampleSize` (R would allocate 2^31 values to get
@@ -1159,6 +1368,11 @@ methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`. `l
 stops in R's order: the anchors (`seq`), then the curves (`VBGF`), then the bins
 (`findInterval`). `lfq_create` stops in R's order too: `seq()`'s checks,
 then the samples in date order, then the plus group, after its own input validation.
+(`findInterval`). `optimize` checks `lower`, `upper`, their order, then `tol`, as `do_fmin`.
+`ELEFAN` restructures first (`lfqRestructure`'s errors), then scores the cells in R's order, so it
+stops at the first cell R stops at. Where every length of the cross lookup is NaN (a NaN `Linf`
+or `K` with a given `agemax`), R stops later, storing an empty `t_anchor` ("replacement has length
+zero"), and Rust returns `NoElefanScore`; no case covers it.
 
 ## Notes for Phase 2
 

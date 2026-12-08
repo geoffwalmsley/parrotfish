@@ -48,6 +48,9 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `fitcurves` | [`cases/fitcurves.csv`](cases/fitcurves.csv) | `lfqFitCurves` (after `lfqRestructure`) | `parrotfish_core::elefan::FitCurvesData::fit` |
 | `lfqcreate` | [`cases/lfqcreate.csv`](cases/lfqcreate.csv) | `lfqCreate` | `parrotfish_core::lfq::lfq_create` |
 | `elefan_ga` | [`cases/elefan_ga.csv`](cases/elefan_ga.csv) | `ELEFAN_GA` (GA 3.2.5's `ga()`) | `parrotfish_core::elefan::elefan_ga`, on `parrotfish_core::ga::ga` |
+| `optimise` | [`cases/optimise.csv`](cases/optimise.csv) | R's `optimize()` (stats) | `parrotfish_core::roptim::optimize` |
+| `ascharacter` | [`cases/ascharacter.csv`](cases/ascharacter.csv) | R's `as.character()` and `as.numeric()` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` |
+| `elefan` | [`cases/elefan.csv`](cases/elefan.csv) | `ELEFAN` | `parrotfish_core::elefan::elefan_with` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -190,6 +193,49 @@ seasonalised, seeds 1 to 4; `synLFQ4` with `popSize = 60`), TropFishR's defaults
 `pcrossover = 0`, `maxiter = 1`, and four ways `ga()` stops. R takes about 55 s for all of them
 (emulated x86_64 on Apple Silicon), 22 s of it for the defaults on `synLFQ5`.
 
+### optimise
+
+| Column | Meaning |
+| --- | --- |
+| `f` | The name of a function in `OPTIMISE_FUNCTIONS` of `r/run_reference.R` (`+ - * /`, `abs` and `floor` only, so Rust computes the same values); the parity test has the same functions |
+| `lower`, `upper` | R expressions of the interval |
+| `maximum` | `TRUE` or `FALSE` |
+| `tol` | An R expression; empty for R's default, `.Machine$double.eps^0.25` |
+
+Cases cover ELEFAN's call (`maximum = TRUE`, `tol = 0.001`), smooth, kinked, stepped (ties, as
+ELEFAN's score has), flat and multi-modal functions, minima at the ends, non-finite values (which
+`optimize` replaces), a wide interval, and the five cases where `optimize` stops.
+
+### ascharacter
+
+| Column | Meaning |
+| --- | --- |
+| `x` | An R expression giving doubles |
+
+Cases cover 2000 uniform numbers (as `t_anchor` is), ELEFAN's grids, numbers whose 15-digit
+rounding or whose reading back R's `long double` arithmetic gets other than correctly rounded
+(found in 400000 numbers, and picked out of the same stream by index), powers of ten and of two
+in fixed and scientific notation, zeros, rounding up to the next power of ten, `Inf`, `NaN` and
+`NA`.
+
+### elefan
+
+| Column | Meaning |
+| --- | --- |
+| `source`, `MA`, `addl_sqrt` | The data and the `lfqRestructure` arguments, as for `restructure` |
+| `Linf_fix`, `Linf_range`, `K_range`, `C`, `ts`, `agemax` | R expressions, evaluated with the data as `lfq`; empty for R's default |
+| `flagging_out`, `cross_max` | `TRUE` or `FALSE` |
+| `method` | `optimise` or `cross` |
+| `cross_date`, `cross_midLength` | R expressions (`lfq$dates[3]`); empty for `NULL` |
+
+Cases cover the four examples of `ELEFAN.R`, TropFishR's tests (`test-ELEFAN.R`) and the
+vignette's response surface, the default `K_range` and `Linf_range`, seasonal curves with both
+methods (and a `cross.date` and `cross.midLength` off the samples and mid-lengths), a given
+`agemax` with `flagging.out = FALSE` and `addl.sqrt`, `Linf_fix` with `Linf_range`, ties on the
+hand-worked mock data, a flat score, a single cell, and the five ways it stops. Each runs in a
+few seconds in the image, so the default grid of 11 `Linf` by 100 `K` is covered by the default
+`K_range` in a K-scan and the default `Linf_range` with three `K`, not by one case of 1100 cells.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -276,6 +322,30 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `summary.csv` | The best and mean fitness of each generation (`fit@summary`: `max,mean`) |
 | `solution.csv`, `population.csv`, `fitness.csv` | `fit@solution` (a row per solution), the last generation's population (a row per individual) and fitness |
 | `state.csv` | `.Random.seed[-1]` after the call |
+
+`output/optimise/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | `lower`, `upper`, `tol` and `maximum` (`name,value`). The Rust test reads them |
+| `evals.csv` | Every point `optimize()` evaluated, in order (column `x`); the last is its extra call for `objective` |
+| `result.csv` | `minimum` (or `maximum`) and `objective` (`name,value`) |
+
+`output/ascharacter/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `values.csv` | `x`, `as.character(x)` and `as.numeric(as.character(x))` (`x,chr,num`) |
+
+`output/elefan/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `ELEFAN`, in the wide layout. The Rust test reads it |
+| `args.csv` | The arguments given, evaluated (`name,value`; a vector repeats its name; dates `YYYY-MM-DD`). The Rust test reads them |
+| `evals.csv` | Every call of `lfqFitCurves`, read by a trace on exit (`Linf,K,t_anchor,agemax,ESP`): each evaluation of the score, cell by cell, then the final fit with the estimates. The traced run must give the same results as the plain one |
+| `score_mat.csv` | `score_mat`, a row per `K`, with R's row and column names (`K`, then the `Linf` names) |
+| `result.csv` | `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`), `Rn_max`, `fESP`, `ncohort`, `agemax` and `ASP` (`name,value`) |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

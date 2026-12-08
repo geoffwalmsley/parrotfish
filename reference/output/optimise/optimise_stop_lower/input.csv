@@ -1,0 +1,5 @@
+name,value
+lower,-Inf
+upper,1
+tol,0.0001220703125
+maximum,FALSE
