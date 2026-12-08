@@ -11,8 +11,8 @@
 //    measured by the Rust test on x86_64 Linux, where Rust is R's algorithm bit for bit
 //    (CONTROL below), and is not recomputed here.
 //
-// 360 runs of 1000 steps per data set: minutes even in a release build, so it runs only with
-// PARROTFISH_SA_STATISTICS=1, on a release build for Node.js:
+// 360 runs of 1000 steps per data set: about a minute in a release build (62 s, measured
+// 2026-12-09), so it runs only with PARROTFISH_SA_STATISTICS=1, on a release build for Node.js:
 //
 //   wasm-pack build --release --target nodejs --out-dir pkg-node
 //   PARROTFISH_SA_STATISTICS=1 node --test tests/node/elefan_sa_statistics.test.mjs
