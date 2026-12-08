@@ -182,8 +182,9 @@ pub fn lfq_create(data: &Measurements, options: &CreateOptions) -> Result<LfqDat
 
     // Lines 95-99: data2 <- aggregate(list(freq=data$freq), by=list(date=data$samplings,
     // length=data$length), sum), then ordered by date. aggregate() groups the lengths by
-    // as.character(), so lengths equal to 15 significant digits are one group, which takes
-    // the length of its first measurement; the groups of a sample come in order of length.
+    // as.character() (R's long-double rounding included, rformat), so lengths equal to 15
+    // significant digits are one group, which takes the length of its first measurement; the
+    // groups of a sample come in order of length.
     let mut samples: Vec<(NaiveDate, Vec<Group>)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for &i in &rows {
@@ -226,7 +227,8 @@ pub fn lfq_create(data: &Measurements, options: &CreateOptions) -> Result<LfqDat
     let dates: Vec<NaiveDate> = samples.iter().map(|(d, _)| *d).collect();
 
     // Lines 128-160: the plus group. pg = as.numeric(as.character(plus_group[2])): R rounds
-    // it to 15 significant digits before it looks for it among the mid-lengths.
+    // it to 15 significant digits, and reads it back with R_strtod's long-double rounding
+    // (rformat), before it looks for it among the mid-lengths.
     if let Some(plus_group) = options.plus_group {
         let pg = rnum::as_numeric_as_character(plus_group);
         // pgi <- which(midLengths == pg); midLengths[1:pgi] stops when there is none

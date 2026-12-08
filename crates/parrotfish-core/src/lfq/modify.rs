@@ -436,7 +436,8 @@ fn add_plus_group(
     n_samples: usize,
     plus_group: f64,
 ) -> Result<(Catch, Vec<f64>)> {
-    // Line 405: pg = as.numeric(as.character(plus_group)), 15 significant digits.
+    // Line 405: pg = as.numeric(as.character(plus_group)), 15 significant digits read back
+    // with R_strtod's long-double rounding (rformat).
     let pg = rnum::as_numeric_as_character(plus_group);
     // Lines 415-417: if(!(pg %in% midLengths)) stop(...)
     let k = mid_lengths

@@ -18,8 +18,8 @@ results or behaviour.
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
-| `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
-| `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 72/72 reference cases (13194 values); every mid-length, date and count bit-identical to R |
+| `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
+| `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 73/73 reference cases (13200 values); every mid-length, date and count bit-identical to R |
 | `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM` (not `boot` #50, age data #51, `identify()`, the plot) | 58/58 reference cases (4301 values); every value bit-identical to R on x86_64 Linux, 4288/4301 on aarch64 macOS (the rest within 24 ulp) |
 | `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R on x86_64 Linux, 19080/19175 on aarch64 macOS (the rest within 3 ulp, 24 for one `pt` of 6.8e-10) |
@@ -841,7 +841,13 @@ ones too.
    equal to 15 significant digits are one length, the length of the group's first measurement in
    the order of the data, and are binned by it. 9.999999999999998 and 10 go to the class below
    10 in a sample where 9.999999999999998 comes first, to the class from 10 otherwise
-   (`lfqcreate_digits`). See "Formatting doubles as text".
+   (`lfqcreate_digits`). The text is R's, long-double rounding included
+   (`rnum::as_character_key`, on `rformat::as_character`): 7.395866935114495, just below the
+   15-digit tie, is `"7.3958669351145"` and groups with the length 7.3958669351145
+   (`lfqcreate_long_double_join`), and 6.909040758077305, just above one, is
+   `"6.9090407580773"` and does not group with 6.90904075807731 (`lfqcreate_long_double_split`),
+   where correctly rounded 15 digits would do the opposite. See "R's as.character and as.numeric
+   of doubles (rformat)".
 5. **A missing frequency makes its whole class 0 in that sample**, not just its measurement:
    `sum()` gives NA, and line 125 sets NA counts to 0 (`lfqcreate_boundaries`).
 6. **Class labels are grouped by `as.character()` too**, and `merge()` matches them exactly:
@@ -851,7 +857,10 @@ ones too.
    line 147) before it is compared exactly with the mid-lengths: 15.750000000000002 selects the
    class 15.75 (`lfqcreate_plus_group_digits`), and with `bin_size = 0.1` the mid-length
    15.750000000000002 can be selected by no plus group, so R stops with "argument of length 0"
-   (`lfqcreate_example_bin01_plus`).
+   (`lfqcreate_example_bin01_plus`). `as.numeric()` reads the text back in long double
+   (`rnum::as_numeric_as_character`, on `rformat::as_numeric`): `"2.05766728597088"` is
+   2.0576672859708802, one ulp above the nearest double, and selects the mid-length R reads from
+   the same text (`lfqcreate_long_double_plus`).
 
 ### The boundary data, worked by hand
 
@@ -907,8 +916,9 @@ The steps, with their lines in `lfqModify.R`, in R's order whatever the order of
 5. Lines 253-368: aggregate. `by(t(catch), <key>, FUN = colSums)` sums the samples of each year,
    quarter or month, in their order (`rnum::sum`, as `colSums()` sums in long double); then the
    empty classes at both ends are dropped.
-6. Lines 370-442: the plus group, rounded to 15 significant digits as in `lfqCreate`
-   (`rnum::as_numeric_as_character`), must be a mid-length; its class gets the counts of every
+6. Lines 370-442: the plus group, rounded to 15 significant digits and read back as in
+   `lfqCreate` (`rnum::as_numeric_as_character`, `lfqmodify_long_double_plus`), must be a
+   mid-length; its class gets the counts of every
    larger class, which are dropped.
 
 ### R behaviour reproduced on purpose
@@ -1115,6 +1125,23 @@ Reading back with a correctly rounding parser instead fails 2 of the 6 `ascharac
 computed exactly up to `|k| = 50` (magnitudes from about 1e-36 to 1e70); further out, and for
 strings with more than 19 digits or an exponent beyond 300 (which `as.character` never writes),
 `rformat` rounds correctly instead.
+
+Where R goes through this text: `ELEFAN`'s names and estimates (above); `lfqCreate`, whose
+`aggregate()` groups lengths and class labels with `factor()`, which matches `as.character(x)`,
+and whose plus group goes through `as.numeric(as.character(pg))` (`lfqCreate`, reproduced
+behaviours 4, 6 and 7); and `lfqModify`, which re-bins with the same `aggregate()` and rounds its
+plus group the same way. These use `rformat` through `rnum::as_character_key` and
+`rnum::as_numeric_as_character`. Their reference cases `lfqcreate_long_double_join`,
+`lfqcreate_long_double_split`, `lfqcreate_long_double_plus` and `lfqmodify_long_double_plus` hold
+lengths and plus groups found where R's long-double results differ from correct rounding (searched
+with `rformat`, then run in R): each fails with Rust's correctly rounded formatting and parsing.
+
+`catchCurve` rounds its mid-lengths through text (`as.numeric(as.character(midLengths))`,
+after `strsplit(.., "\\+")` to drop a plus-group sign; lines 272-275), and `catch_curve` does it
+with `rformat`, so it gives R's classes: mid-lengths that differ from their 15-digit decimal
+take the decimal (`catchcurve_rounded_midlengths`, `cumsum(rep(0.7, 25))`), and a mid-length R
+writes with a positive exponent (`1e+05`) splits at the `+` into `1e`, which is NA
+(`catchcurve_scientific_midlengths`).
 
 ## ELEFAN_SA
 
@@ -2118,11 +2145,12 @@ as.character and as.numeric of doubles"). `long double` is the x87 80-bit format
 Linux and Windows, 128-bit on aarch64 Linux, and plain double on aarch64 macOS, so R's own
 strings and numbers differ between platforms in about 1 in 3000 values. `rformat` emulates
 x86_64's format with integer arithmetic, so Rust gives the reference platform's results on every
-platform. `lfqCreate` does not use `rformat` yet (see "Formatting doubles as text",
-and #38).
+platform. `lfqCreate` and `lfqModify` use it too, through `rnum::as_character_key` and
+`rnum::as_numeric_as_character`.
 
-Effect: every `ascharacter` value (2778 strings, 2778 numbers) and every `ELEFAN` name and
-estimate is bit-identical to R on x86_64. Against R on aarch64 macOS, about 1 in 3000 estimates
+Effect: every `ascharacter` value (2778 strings, 2778 numbers), every `ELEFAN` name and
+estimate, and every `lfqCreate` and `lfqModify` count and mid-length (including the four
+`*_long_double*` cases, which fail with correctly rounded text) is bit-identical to R on x86_64. Against R on aarch64 macOS, about 1 in 3000 estimates
 of `Linf` or `t_anchor` would differ in the 15th digit or by one unit in the last place (not
 measured on an aarch64 R).
 
@@ -2264,44 +2292,6 @@ off.
 `t75`, ...) is called `L95` in the end (`catchcurve_two_lines_ogive_grep`). The values are
 unchanged; `SelectionOgive` has a field per value, so Rust has no such names. The reference
 script reads the values by position and records R's names.
-
-### Formatting doubles as text
-
-R groups doubles by their text in two places of `lfqCreate` (reproduced behaviours 4, 6 and 7):
-`aggregate()` groups lengths and class labels with `factor()`, which matches
-`as.character(x)`, and the plus group goes through `as.numeric(as.character(pg))`.
-`lfqModify` re-bins with the same `aggregate()` and rounds its plus group the same way
-(`lfqModify`, reproduced behaviour 7).
-`as.character()` of a double (R 4.6.1: `coerceToString` in `coerce.c`, `StringFromReal` in
-`printutils.c`) writes 15 significant digits with `sprintf` and drops trailing zeros.
-`rnum::as_character_key` rounds to 15 significant digits with Rust's formatting (`{:.14e}`),
-which rounds the exact binary value half to even, as glibc's `sprintf` does, and
-`rnum::as_numeric_as_character` parses that back, correctly rounded.
-
-Two steps of R's are not reproduced:
-
-- R first counts the significant digits it needs from `x` scaled by a power of ten in long
-  double (`scientific` in `format.c`), which rounds twice. For a double within about 2^-64
-  (relative) of halfway between two 15-digit decimals, R can write one digit fewer than the
-  correctly rounded 15, and so group it with other doubles than Rust does.
-- R parses text with `R_strtod` (`util.c`), which divides the digits by the power of ten
-  in long double and then rounds to double. For decimals with 5 or more digits after the
-  point, that can differ from the correctly rounded double in the last bit, and so decide
-  whether a plus group matches a mid-length.
-
-Effect: none in the reference cases. Lengths read from text with up to 15 significant digits,
-and the plus groups people type, are far from both.
-
-`rformat` (`ELEFAN`'s conversions; see "R's as.character and as.numeric of doubles (rformat)")
-reproduces both steps, as R computes them on x86_64; moving `lfqCreate` onto it, with
-`lfqModify`, which shares its code, is #38.
-
-`catchCurve` rounds its mid-lengths through text (`as.numeric(as.character(midLengths))`,
-after `strsplit(.., "\\+")` to drop a plus-group sign; lines 272-275), and `catch_curve` does it
-with `rformat`, so it gives R's classes: mid-lengths that differ from their 15-digit decimal
-take the decimal (`catchcurve_rounded_midlengths`, `cumsum(rep(0.7, 25))`), and a mid-length R
-writes with a positive exponent (`1e+05`) splits at the `+` into `1e`, which is NA
-(`catchcurve_scientific_midlengths`).
 
 ### Years before 1000 and after 9999
 

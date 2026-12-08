@@ -295,25 +295,24 @@ fn pow_di(mut x: f64, mut n: i32) -> f64 {
 /// A key for R's `as.character(x)` of a double: two doubles get the same key where R gives
 /// them the same string, as `factor()` and `aggregate()` group them.
 ///
-/// R 4.6.1 (`coerceToString` in `coerce.c`, which sets `R_print.digits` to
-/// `DBL_DIG`, and `StringFromReal` in `printutils.c`) writes `x` with 15 significant digits,
-/// rounded by `sprintf`, and drops trailing zeros; so `0.1 + 0.2` and `0.3` are both `"0.3"`.
-/// The key is `x` rounded to 15 significant digits (`{:.14e}`, rounded half to even on the
-/// exact binary value, like glibc's `sprintf`). R counts the digits it needs from a
-/// long-double scaling (`scientific` in `format.c`), which can round the wrong way where `x`
-/// is within about 2^-64 of halfway between two 15-digit decimals; there the key can group
-/// differently from R (TECHNICAL.md, "Formatting doubles as text").
+/// The key is R's string itself, [`crate::rformat::as_character`]: R 4.6.1 (`coerceToString` in
+/// `coerce.c`, which sets `R_print.digits` to `DBL_DIG`, and `StringFromReal` in
+/// `printutils.c`) writes `x` with up to 15 significant digits and drops trailing zeros, so
+/// `0.1 + 0.2` and `0.3` are both `"0.3"`. It counts the digits from `x` scaled by a power of
+/// ten in x87 long double (`scientific` in `format.c`), which rounds twice: within about 2^-64
+/// of halfway between two 15-digit decimals it writes 14 digits (`7.395866935114495` is
+/// `"7.3958669351145"`, not 7.39586693511449), and the key follows R.
 pub(crate) fn as_character_key(x: f64) -> String {
-    format!("{x:.14e}")
+    crate::rformat::as_character(x)
 }
 
-/// R's `as.numeric(as.character(x))` for a double: `x` rounded to 15 significant digits.
-///
-/// Rust parses the 15-digit decimal correctly rounded; R's `R_strtod` (`util.c`) divides by
-/// the power of ten in long double, which can round differently for decimals with 5 or more
-/// digits after the point (TECHNICAL.md, "Formatting doubles as text").
+/// R's `as.numeric(as.character(x))` for a double: `x` rounded to (at most) 15 significant
+/// digits by [`as_character_key`], read back by R's `R_strtod` ([`crate::rformat::as_numeric`]),
+/// which divides the digits by the power of ten in x87 long double and rounds again to double:
+/// `"2.05766728597088"` reads as 2.0576672859708802, one unit in the last place above the
+/// nearest double.
 pub(crate) fn as_numeric_as_character(x: f64) -> f64 {
-    as_character_key(x).parse().unwrap_or(f64::NAN)
+    crate::rformat::as_numeric(&as_character_key(x)).unwrap_or(f64::NAN)
 }
 
 #[cfg(test)]
@@ -497,5 +496,38 @@ mod tests {
         assert_eq!(as_numeric_as_character(15.750_000_000_000_002), 15.75);
         assert_eq!(as_numeric_as_character(f64::INFINITY), f64::INFINITY);
         assert!(as_numeric_as_character(f64::NAN).is_nan());
+        assert_eq!(as_character_key(-0.0), as_character_key(0.0));
+    }
+
+    /// R 4.6.1 on x86_64 (reference cases `lfqcreate_long_double_*`): `scientific` scales by
+    /// 10^14 in long double and rounds twice, so near a 15-digit tie R writes 14 digits where
+    /// correct rounding writes 15, and groups the double with other neighbours.
+    #[test]
+    fn as_character_key_rounds_twice_as_r() {
+        // Just below the tie 7.395866935114495: correctly rounded 7.39586693511449, but R
+        // writes "7.3958669351145", the text of 7.3958669351145.
+        let x = 7.395_866_935_114_495;
+        assert_eq!(format!("{x:.14e}"), "7.39586693511449e0");
+        assert_eq!(as_character_key(x), "7.3958669351145");
+        assert_eq!(as_character_key(x), as_character_key(7.395_866_935_114_5));
+        // Just above the tie 6.909040758077305: correctly rounded 6.90904075807731, the text
+        // of 6.90904075807731, but R writes "6.9090407580773".
+        let x = 6.909_040_758_077_305;
+        assert_eq!(format!("{x:.14e}"), "6.90904075807731e0");
+        assert_eq!(as_character_key(x), "6.9090407580773");
+        assert_ne!(as_character_key(x), as_character_key(6.909_040_758_077_31));
+    }
+
+    /// R 4.6.1 on x86_64 (`lfqcreate_long_double_plus`, `lfqmodify_long_double_plus`):
+    /// `R_strtod` divides the digits by 10^14 in long double and rounds again, one ulp above the
+    /// nearest double to the decimal; the plus group round-trips to that double.
+    #[test]
+    #[allow(clippy::excessive_precision)] // R's value, written with %.17g
+    fn as_numeric_as_character_reads_as_r() {
+        let pg = 2.057_667_285_970_880_2;
+        assert_ne!("2.05766728597088".parse::<f64>(), Ok(pg));
+        assert_eq!(as_character_key(pg), "2.05766728597088");
+        assert_eq!(as_numeric_as_character(pg), pg);
+        assert_eq!(as_numeric_as_character(2.057_667_285_970_88), pg);
     }
 }

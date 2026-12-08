@@ -71,3 +71,4 @@ lfqmodify_inexact_bin03,csv:lfqmodify_inexact.csv,0.3,,,,,,,,"bin_size 0.3: 0.9 
 lfqmodify_inexact_bin03_plus045,csv:lfqmodify_inexact.csv,0.3,,0.45,,,,,,"The mid-length 0.44999999999999996 is not 0.45, which no plus group can select"
 lfqmodify_inexact_bin03_plus075,csv:lfqmodify_inexact.csv,0.3,,0.75,,,,,,The plus group 0.75 of the re-binned classes
 lfqmodify_inexact_bin_width,csv:lfqmodify_inexact.csv,0.1,,,,,,,,"bin_size 0.1 is below the width 0.4 - 0.3 = 0.10000000000000003: R stops"
+lfqmodify_long_double_plus,csv:lfqmodify_long_double.csv,,,2.05766728597088,,,,,,"R_strtod reads ""2.05766728597088"" in long double as 2.0576672859708802 (one ulp above the nearest double), both the mid-length and the plus group, and as.numeric(as.character()) keeps it: the plus group is that mid-length"
