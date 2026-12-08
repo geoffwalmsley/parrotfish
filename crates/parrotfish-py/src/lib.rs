@@ -42,5 +42,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_ga, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::fit_rsa, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::fit_sa, m)?)?;
     Ok(())
 }
