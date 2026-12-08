@@ -1,0 +1,9 @@
+name,value
+bin_size,4
+aggregate,quarter
+plus_group,50
+minDate,2015-03-01
+maxDate,2016-10-31
+years,NA
+Lmin,15
+Lmax,70

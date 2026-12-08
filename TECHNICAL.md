@@ -18,6 +18,7 @@ results or behaviour.
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
+| `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 72/72 reference cases (13194 values); every mid-length, date and count bit-identical to R |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
@@ -39,6 +40,7 @@ crates/
   parrotfish-core/            pure Rust, compiles to wasm32; all the arithmetic lives here
     src/lfq.rs                LfqData (TropFishR's lfq object), date_to_year_decimal
     src/lfq/create.rs         lfq_create (lfqCreate.R), Measurements, CreateOptions
+    src/lfq/modify.rs         lfq_modify (lfqModify.R), ModifyOptions, Aggregate
     src/wide.rs               the wide CSV layout (read_wide_csv)
     src/long.rs               the long CSV layout of measurements (read_long_csv)
     src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
@@ -772,6 +774,99 @@ Lengths on a break (10, 11, 13, 14) are in the class above it. The class 13.5 of
 0, although 13 has 2 fish, because 13.5 has a missing frequency. With the plus group 13.5, the
 class 13.5 has 1 and 1 (`lfqcreate_boundaries_plus`).
 
+## lfqModify
+
+`lfq_modify(&LfqData, &ModifyOptions)` ports `lfqModify(lfq, bin_size, aggregate, plus_group,
+minDate, maxDate, years, Lmin, Lmax)` (`R/lfqModify.R`, lines 48-485 at the pinned commit): it
+subsets length-frequency data by date and length, re-bins it into wider length classes, sums its
+samples per year, quarter or month, and adds a plus group. Not ported: `par` (growth parameters
+carried along, and the `"Linf"` plus group they allow), `vectorise_catch` (the aggregation by
+year, with a check that the catch is a matrix), `lfq2` (combining two data sets) and the
+interactive plus group (`plus_group = TRUE`).
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `lfq` | `&LfqData` | The data |
+| `bin_size` | `ModifyOptions::bin_size` | Width of the new length classes, which start at 0; default `NA`, none |
+| `aggregate` | `ModifyOptions::aggregate` (`Aggregate::Year`, `Quarter`, `Month`) | Sum the samples per year (dated 1 January), quarter (the 15th of February, May, August, November) or month (the 15th); default `NA` |
+| `plus_group = pg` | `ModifyOptions::plus_group: Some(pg)` | The class with mid-length `pg` collects its own and every larger class; default `FALSE`, none |
+| `minDate`, `maxDate` | `ModifyOptions::min_date`, `max_date` | Keep the samples from, and up to, these dates; default `NA` |
+| `years` | `ModifyOptions::years` | Keep the samples of these years; default `NA`; empty keeps them all, as R does for `NA` and `numeric(0)` |
+| `Lmin`, `Lmax` | `ModifyOptions::lmin`, `lmax` | Keep the classes with mid-lengths from, and up to, these; default `NA` |
+| `res$midLengths`, `res$dates`, `res$catch` | `LfqData` | The result |
+
+`None` is R's `NA`; NaN in `bin_size`, `lmin` and `lmax` is too (R's `is.na(NaN)` is `TRUE`).
+The steps, with their lines in `lfqModify.R`, in R's order whatever the order of the options:
+
+1. Line 79: missing counts become 0.
+2. Lines 82-98: keep the samples from `minDate`, up to `maxDate`, and of `years` (`format(dates,
+   "%Y") %in% years`).
+3. Lines 100-110: keep the classes from `Lmin` and up to `Lmax`.
+4. Lines 180-247: re-bin. The breaks are `seq(0, max(midLengths) + bin_size, by = bin_size)` and
+   the new mid-lengths `breaks + bin_size/2`; each sample's mid-lengths are binned as `lfqCreate`
+   bins lengths (`create::bin_sample` and `create::seq_by`, shared: the same R code, with its
+   quirks, `lfqCreate`'s reproduced behaviours 1, 4 and 6); then the empty classes at both ends
+   are dropped.
+5. Lines 253-368: aggregate. `by(t(catch), <key>, FUN = colSums)` sums the samples of each year,
+   quarter or month, in their order (`rnum::sum`, as `colSums()` sums in long double); then the
+   empty classes at both ends are dropped.
+6. Lines 370-442: the plus group, rounded to 15 significant digits as in `lfqCreate`
+   (`rnum::as_numeric_as_character`), must be a mid-length; its class gets the counts of every
+   larger class, which are dropped.
+
+### R behaviour reproduced on purpose
+
+1. **`minDate` takes the missing counts back.** Line 83 subsets `lfq$catch`, not the `catch`
+   whose NAs line 79 set to 0, so with `minDate` the missing counts stay missing (the other
+   subsets keep line 79's zeros). Re-binning then counts a class with a missing count as 0
+   (`catch_mat[is.na(catch_mat)] <- 0`, as in `lfqCreate`); the aggregation and the plus group
+   give NA (`lfqmodify_fractions_mindate`, `_mindate_year`, `_mindate_bin2`, `_mindate_plus`;
+   `lfqmodify_fractions_maxdate` without `minDate`).
+2. **R drops the catch to a vector, and what it does next depends on it.** Subsetting a matrix to
+   one sample or one length class (`catch[, i]`, `catch[i, ]`, `catch[lowRow:upRow, ]`) drops it
+   to a vector, and the aggregation's data frame drops when it has one column. The Rust keeps
+   R's three shapes (`Catch::Matrix`, `Frame`, `Vector`) and takes R's path for each:
+   - a vector cannot be subset again: R stops with "incorrect number of dimensions"
+     (`lfqmodify_alba_one_sample_lmin`; `Error::CatchIsVector`);
+   - a vector is not aggregated (`is.matrix(catch)` is `FALSE`), so its date stays
+     (`lfqmodify_alba_one_sample_month`, `lfqmodify_one_sample_bin2_month`,
+     `lfqmodify_alba_one_class_year`), while a matrix of one sample is aggregated, and dropped to
+     a vector once its empty classes go (`lfqmodify_one_sample_year`);
+   - the plus group of a vector works (`lfqmodify_alba_one_sample_plus`,
+     `lfqmodify_one_sample_bin2_plus`), but that of a matrix fails where `catch[1:pg, ]` drops it
+     (one column, or the first class as the plus group) and `catch[pg, ]` then stops
+     (`lfqmodify_alba_plus_first`, `lfqmodify_one_sample_plus`, `lfqmodify_zero_year_plus`,
+     `lfqmodify_zero_year_plus_last`); a data frame of several columns does not drop, so its
+     first class can be the plus group (`lfqmodify_alba_month_plus_first`).
+3. **The aggregated dates are in the order of the samples, the columns in the order of the
+   groups.** `by()` sorts the groups (`as.factor()`), but the dates are `unique()` of the
+   samples' years, quarters or months. When the samples are out of order, the columns and the
+   dates disagree (`lfqmodify_fractions_year`, `_quarter`, `_month`).
+4. **Empty classes are dropped at both ends after re-binning and after aggregating** (lines
+   219-238 and their copies), but only when some count is not 0: data of zeros keeps every class
+   (`lfqmodify_zero_bin`, `lfqmodify_zero_year`). After `minDate`, a row whose only counts that
+   are not 0 are missing counts as empty (`rowSums(c_dat, na.rm = TRUE)`); counts that are all
+   0 or missing make `if(any(c_dat != 0))` an `if(NA)`, and R stops
+   (`lfqmodify_missing_year`; `Error::AggregatedCountsMissing`).
+5. **The plus group adds the sum of the larger classes to its own count**: `catch[pg] +
+   sum(catch[(pg+1):n])`, or `catch[pg] + catch[pg+1]` when one class is larger (lines
+   420-440). `lfqCreate` sums the plus group with its larger classes in one `colSums()`. With
+   fractions the two differ: `0.1 + (0.1 + 0.4)` is 0.6, `sum(0.1, 0.1, 0.4)`
+   0.6000000000000001 (`lfqmodify_fractions_plus`).
+6. **Re-binning starts the classes at 0**, so even a `bin_size` equal to the width of the classes
+   moves them when the mid-lengths are not on odd multiples of half the width: synLFQ7's
+   classes 8, 10, ... become 9, 11, ... (`lfqmodify_synlfq7_bin2`). Only the first two
+   mid-lengths give the width (line 183), and `bin_size` is compared with it exactly: 0.1 is
+   below `0.4 - 0.3 = 0.10000000000000003`, so R stops (`lfqmodify_inexact_bin_width`).
+7. **The re-binned mid-lengths are rounded to 15 significant digits only in the plus group's
+   value**: with `bin_size = 0.3` the mid-length near 0.45 is 0.44999999999999996, which no plus
+   group can select (`lfqmodify_inexact_bin03_plus045`), as in `lfqCreate`'s reproduced
+   behaviour 7.
+8. **Two samples of one date** are aggregated, or given a plus group, like any others
+   (`lfqmodify_duplicate_month`, `lfqmodify_duplicate_plus`), but cannot be re-binned:
+   `catch[, dates == sampli]` takes both columns, and `aggregate()` stops with "arguments must have
+   same length" (`lfqmodify_duplicate_bin`; `Error::DuplicateSampleDate`).
+
 ## ELEFAN
 
 `elefan(lfq, &ElefanOptions)` ports `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA,
@@ -1052,13 +1147,13 @@ one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`
 `reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
-`mempirical`, `fitcurves`, `lfqcreate`, `elefan_ga`, `elefan`; `rrandom` for R's random numbers
-and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's `as.character()`
-and `as.numeric()` of doubles): a cases
+`mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`; `rrandom` for R's
+random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
+`as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
 R writes the inputs it used next to its results (the data, the `param` list, the ages, the
-measurements and the arguments of `lfqCreate`), and
+measurements and the arguments of `lfqCreate` and `lfqModify`), and
 `crates/parrotfish-core/tests/parity.rs`, which has one comparison per family (`FAMILIES`),
 reads them, runs the port and compares at the family's tiers. One summary covers every family.
 The tests also check that the outputs come from the pinned commit, that every cases file has a
@@ -1075,7 +1170,7 @@ as the vignette does.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`: bit for bit, -0 apart from 0) |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`: bit for bit, -0 apart from 0) |
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
@@ -1105,9 +1200,12 @@ order, so a change in the search shows up as a different number of fits or a dif
 Brent's `fu < fx` instead of `fu <= fx` fails 4 of the 22 `optimise` cases and 12 of the 25
 `ELEFAN` cases, taking the last best cell instead of the first fails 4, and leaving `K`
 unrounded in the row names fails 5. `t_anchor` read back without R's 15 digits stays within
-`CLOSE` and lowers the identical count by 38.
+`CLOSE` and lowers the identical count by 38. In `lfqModify`, setting the missing counts to 0 also after
+`minDate` fails 5 of the 72 cases, summing the plus group with its larger classes in one go 1,
+dating the aggregated samples in the order of the groups 4, and aggregating a vector 2.
 
-Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` value, and
+Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` and `lfqModify`
+value, and
 `rrandom`, `optimise` and `ascharacter` value is bit-identical to R, and so is every cell
 `lfqFitCurves` hits, and every `ELEFAN_GA` estimate, solution and population. Every `ELEFAN`
 fit, score and estimate is bit-identical to R on aarch64 macOS but 13 `K` values of the default
@@ -1143,7 +1241,9 @@ R accumulates `sum()` and `mean()` of doubles in `long double` (80-bit on x86_64
 Windows, 128-bit on aarch64 Linux, 64-bit, so plain double, on macOS arm64), and `mean()` makes a
 second pass to correct the first (`real_mean`, R's `summary.c`). `parrotfish_core::rnum` computes both
 with compensated (double-double) arithmetic, which gives the double nearest the exact result, as
-R's extended accumulator does in almost every case.
+R's extended accumulator does in almost every case. `colSums()` (R's `do_colsum` in
+`array.c`) also sums each column in long double, and `lfqCreate` and `lfqModify` take
+`rnum::sum` for it.
 
 Effect: identical to R on x86_64 for all 18 cases. With plain double reductions instead (R's own
 two-pass mean, as R computes on macOS arm64), 64-100% of the scores per case were identical, the
@@ -1224,6 +1324,8 @@ integer, which needs `n` above about 2^48, beyond any population the ported meth
 R groups doubles by their text in two places of `lfqCreate` (reproduced behaviours 4, 6 and 7):
 `aggregate()` groups lengths and class labels with `factor()`, which matches
 `as.character(x)`, and the plus group goes through `as.numeric(as.character(pg))`.
+`lfqModify` re-bins with the same `aggregate()` and rounds its plus group the same way
+(`lfqModify`, reproduced behaviour 7).
 `as.character()` of a double (R 4.6.1: `coerceToString` in `coerce.c`, `StringFromReal` in
 `printutils.c`) writes 15 significant digits with `sprintf` and drops trailing zeros.
 `rnum::as_character_key` rounds to 15 significant digits with Rust's formatting (`{:.14e}`),
@@ -1245,7 +1347,16 @@ Effect: none in the reference cases. Lengths read from text with up to 15 signif
 and the plus groups people type, are far from both.
 
 `rformat` (`ELEFAN`'s conversions; see "R's as.character and as.numeric of doubles (rformat)")
-reproduces both steps, as R computes them on x86_64; moving `lfqCreate` onto it is #38.
+reproduces both steps, as R computes them on x86_64; moving `lfqCreate` onto it, with
+`lfqModify`, which shares its code, is #38.
+
+### Years before 1000 and after 9999
+
+`lfqModify` groups the samples per year and per month by text, `format(dates, "%Y")` and
+`format(dates, "%Y-%m")`, sorted as text, and `years` matches that text. R writes years before
+1000 without leading zeros ("999", which sorts after "2016") and years after 9999 as NA.
+`lfq_modify` sorts the groups by date and matches `years` against the year as a number. Effect:
+the same for years 1000 to 9999; no reference case has other years.
 
 ### Integer arithmetic
 
@@ -1310,9 +1421,13 @@ nonsense from:
 | `method = "cross"` without `cross.date` or `cross.midLength`, and `cross.max = FALSE` | Stops ("Must define both 'cross.date' and 'cross.midLength' when 'cross.max' equals FALSE") | Not representable: `CrossBin::At` has both |
 | `Linf_fix` with more than one value | Stops (`if` of a vector, R 4.2 and later) | Not representable: `Option<f64>` |
 | `cross.date` with more than one date | Recycled into the lookup | Not representable: `NaiveDate` |
+| `lfqModify`'s `aggregate` other than year, quarter or month | Stops ('aggregate has to be either NA, "year", "quarter", or "month"'), unless the catch is a vector | Not representable (`Aggregate`) |
+| `lfqModify`'s `years` that are not whole numbers, or NA after the first | Never match a year | Not representable (`i32`) |
+| `lfqModify`'s subsets leaving no sample or no length class | Returns data without samples or length classes (`lfqmodify_alba_years_none`, `lfqmodify_alba_lmin_all`, `lfqmodify_alba_max_before_min`), or stops in a later step (`lfqmodify_alba_lmin_all_bin`) | `EmptySelection` |
+| `lfqModify`'s plus group of one length class over several samples | Adds the samples' counts together, and returns one count with every sampling date (`lfqmodify_alba_one_class_plus`) | `PlusGroupAcrossSamples` |
 
-No reference case covers these, since R has no defined result for them, or Rust cannot express
-them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
+No reference case covers the others, since R has no defined result for them, or Rust cannot
+express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
 R computes a result from them, and so does Rust, with the same NaN or infinities.
 
 ### Errors
@@ -1339,6 +1454,15 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqCreate` | `seq()`: "'by' argument is much too small" (more than 2147483647 classes) | `TooManyLengthClasses` |
 | `lfqCreate` | `aggregate()`: "arguments must have same length" (a length below `Lmin`) | `LengthBelowLmin` (the first sample with one, and its smallest length) |
 | `lfqCreate` | "argument of length 0" (the plus group is not a mid-length) | `PlusGroupNotMidLength` |
+| `lfqModify` | "The specified bin_size is smaller than the bin size in your data. This is not possible!" | `BinSizeBelowClassWidth` |
+| `lfqModify` | "missing value where TRUE/FALSE needed" (`bin_size` with one length class: `midLengths[2]` is NA) | `SingleLengthClass` |
+| `lfqModify` (`seq`) | "'to' must be a finite number" (an infinite `bin_size`) | `InvalidBinSize` |
+| `lfqModify` (`seq`) | "'by' argument is much too small" (more than 2147483647 classes; Rust allows 1000000) | `TooManyLengthClasses` |
+| `lfqModify` (`aggregate()`, `seq`) | "arguments must have same length", or "wrong sign in 'by' argument" (`bin_size` with a negative mid-length) | `NegativeMidLength` |
+| `lfqModify` (`aggregate()`) | "arguments must have same length" (`bin_size` with two samples of one date) | `DuplicateSampleDate` |
+| `lfqModify` | "incorrect number of dimensions", or `colSums()`: "'x' must be an array of at least two dimensions" (a step on a catch R dropped to a vector) | `CatchIsVector` (with the step) |
+| `lfqModify` | "missing value where TRUE/FALSE needed" (aggregated counts all 0 or missing) | `AggregatedCountsMissing` |
+| `lfqModify` | "`<pg>` is not an element of midLengths. ..." | `PlusGroupNotMidLength` |
 | `lfqFitCurves` (`seq`) | "'from' must be a finite number" (`agemax` infinite or NaN, as from `K = 0`) | `InvalidCohortCount`, `CohortSeqError::NotFinite` |
 | `lfqFitCurves` (`seq`) | "wrong sign in 'by' argument" (fewer than 0 cohorts, from a negative `agemax`) | `InvalidCohortCount`, `CohortSeqError::WrongSign` |
 | `lfqFitCurves` (`seq`) | "'by' argument is much too small" (more than 2^31 - 1 cohorts, from a tiny `K`) | `InvalidCohortCount`, `CohortSeqError::TooMany` |
@@ -1373,6 +1497,8 @@ then the samples in date order, then the plus group, after its own input validat
 stops at the first cell R stops at. Where every length of the cross lookup is NaN (a NaN `Linf`
 or `K` with a given `agemax`), R stops later, storing an empty `t_anchor` ("replacement has length
 zero"), and Rust returns `NoElefanScore`; no case covers it.
+`lfq_modify` takes R's steps in R's order (subsets, re-binning, aggregation, plus group) and
+stops at the step where R stops, with an empty subset rejected at once.
 
 ## Notes for Phase 2
 

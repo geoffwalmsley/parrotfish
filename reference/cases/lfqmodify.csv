@@ -1,0 +1,73 @@
+case,source,bin_size,aggregate,plus_group,minDate,maxDate,years,Lmin,Lmax,covers
+lfqmodify_synlfq4_bin4,data:synLFQ4,4,,,,,,,,The example of lfqModify.R: bin_size = 4
+lfqmodify_synlfq4_plus,data:synLFQ4,,,85.5,,,,,,The example of lfqModify.R: plus_group = 85.5
+lfqmodify_synlfq7_bin4,data:synLFQ7,4,,,,,,,,test-lfq.R and test-bootstrap-assessment.R: re-binning keeps the total catch
+lfqmodify_synlfq7_bin2,data:synLFQ7,2,,,,,,,,bin_size equal to the width of the classes: the even mid-lengths move to odd ones
+lfqmodify_synlfq7_year,data:synLFQ7,,year,,,,,,,test-lfq.R: vectorise_catch's aggregation by year; one year so the catch drops to a vector
+lfqmodify_synlfq7_quarter,data:synLFQ7,,quarter,,,,,,,test-lfq.R: aggregates by quarter
+lfqmodify_synlfq7_dates,data:synLFQ7,,,,2016-03-01,2016-09-01,,,,test-lfq.R: filters by date
+lfqmodify_synlfq7_lengths,data:synLFQ7,,,,,,,20,100,test-lfq.R: filters by length
+lfqmodify_synlfq7_plus100,data:synLFQ7,,,100,,,,,,test-lfq.R: a numeric plus group
+lfqmodify_synlfq7_plus122,data:synLFQ7,,,122,,,,,,The vignette lfqData.Rmd: the plus group below Linf = 123
+lfqmodify_synlfq7_year_plus,data:synLFQ7,,year,110,,,,,,test-mortality.R: vectorise_catch and a plus group (on a vector)
+lfqmodify_synlfq5_lmin,data:synLFQ5,,,,,,,23.5,,test-lfq.R: the truncated synLFQ5 of lfqRestructure's test
+lfqmodify_synlfq8_years,data:synLFQ8,,,,,,"c(2015, 2017)",,,The vignette lfqData.Rmd: years selects samples
+lfqmodify_synlfq8_one_year,data:synLFQ8,,year,,,,2016,,,"years, then the aggregation by year: one column, so a vector"
+lfqmodify_synlfq8_year,data:synLFQ8,,year,,,,,,,Four years: a data frame; empty classes at the ends dropped
+lfqmodify_synlfq8_quarter,data:synLFQ8,,quarter,,,,,,,Sixteen quarters
+lfqmodify_synlfq8_month,data:synLFQ8,,month,,,,,,,Months: each sample dated the 15th of its month
+lfqmodify_synlfq8_bin3,data:synLFQ8,3,,,,,,,,A bin_size that is not a multiple of the width
+lfqmodify_synlfq8_year_bin_plus,data:synLFQ8,4,year,62,,,,,,"Re-binning, years and a plus group, as lfqBoot_internal.R and the catch curve use them"
+lfqmodify_synlfq8_combo,data:synLFQ8,4,quarter,50,2015-03-01,2016-10-31,,15,70,Every step at once
+lfqmodify_alba_bin2,data:alba,2,,,,,,,,alba re-binned
+lfqmodify_alba_bin13,data:alba,1.3,,,,,,,,"bin_size 1.3, not exact in binary: seq()'s breaks i * 1.3"
+lfqmodify_alba_year,data:alba,,year,,,,,,,Two years
+lfqmodify_alba_month,data:alba,,month,,,,,,,Months
+lfqmodify_alba_plus_first,data:alba,,,1.5,,,,,,"The first class as the plus group: catch[1:1,] drops to a vector, and R stops"
+lfqmodify_alba_plus_penultimate,data:alba,,,13.5,,,,,,The plus group gets the next class alone (catch[pg+1])
+lfqmodify_alba_plus_last,data:alba,,,14.5,,,,,,The last class as the plus group (addplus 0)
+lfqmodify_alba_plus_digits,data:alba,,,10.500000000000002,,,,,,The plus group is rounded to 15 significant digits
+lfqmodify_alba_plus_not_mid,data:alba,,,10,,,,,,The plus group is not a mid-length: R stops
+lfqmodify_alba_month_plus_first,data:alba,,month,1.5,,,,,,"The first class as the plus group of a data frame, which does not drop"
+lfqmodify_alba_one_sample_lmin,data:alba,,,,1977-06-01,,,3,,"minDate leaves one sample, a vector; Lmin then stops"
+lfqmodify_alba_one_sample_month,data:alba,,month,,1977-06-01,,,,,"minDate leaves one sample, a vector, which is not aggregated"
+lfqmodify_alba_one_sample_plus,data:alba,,,10.5,1977-06-01,,,,,"minDate leaves one sample, a vector, and its plus group"
+lfqmodify_alba_one_class,data:alba,,,,,,,14.5,,"Lmin leaves one length class, a vector"
+lfqmodify_alba_one_class_bin,data:alba,2,,,,,,14.5,,"One length class cannot be re-binned: midLengths[2] is NA"
+lfqmodify_alba_one_class_year,data:alba,,year,,,,,14.5,,"One length class, a vector, which is not aggregated"
+lfqmodify_alba_one_class_plus,data:alba,,,14.5,,,,14.5,,"One length class over seven samples: R sums the samples into one count"
+lfqmodify_alba_years_none,data:alba,,,,,,1990,,,No sample of the years: R returns no samples
+lfqmodify_alba_lmin_all,data:alba,,,,,,,99,,No class from Lmin: R returns no length classes
+lfqmodify_alba_lmin_all_bin,data:alba,2,,,,,,99,,"No class from Lmin, then re-binning: R stops"
+lfqmodify_alba_max_before_min,data:alba,,,,1977-01-01,1976-12-31,,,,maxDate before minDate: no samples
+lfqmodify_bin_smaller,data:synLFQ7,1,,,,,,,,bin_size below the width of the classes: R stops
+lfqmodify_bin_inf,data:synLFQ7,Inf,,,,,,,,An infinite bin_size: seq() stops
+lfqmodify_fractions_year,csv:lfqmodify_fractions.csv,,year,,,,,,,"Fractional counts summed per year; dates out of order, so the dates and the columns disagree"
+lfqmodify_fractions_quarter,csv:lfqmodify_fractions.csv,,quarter,,,,,,,"Per quarter, dates out of order"
+lfqmodify_fractions_month,csv:lfqmodify_fractions.csv,,month,,,,,,,"Per month, dates out of order"
+lfqmodify_fractions_plus,csv:lfqmodify_fractions.csv,,,13.5,,,,,,"The plus group adds the sum of the larger classes to its own: 0.1 + (0.1 + 0.4) is 0.6, the sum of all three 0.6000000000000001"
+lfqmodify_fractions_bin2,csv:lfqmodify_fractions.csv,2,,,,,,,,Fractional counts re-binned
+lfqmodify_fractions_mindate,csv:lfqmodify_fractions.csv,,,,2020-01-01,,,,,minDate takes the missing counts back from the data
+lfqmodify_fractions_maxdate,csv:lfqmodify_fractions.csv,,,,,2021-12-31,,,,maxDate alone: missing counts are 0
+lfqmodify_fractions_mindate_year,csv:lfqmodify_fractions.csv,,year,,2020-01-01,,,,,"Missing counts after minDate: their year's sum is NA"
+lfqmodify_fractions_mindate_bin2,csv:lfqmodify_fractions.csv,2,,,2020-01-01,,,,,"Missing counts after minDate, re-binned: their class is 0"
+lfqmodify_fractions_mindate_plus,csv:lfqmodify_fractions.csv,,,11.5,2020-01-01,,,,,"Missing counts after minDate, in the plus group: NA"
+lfqmodify_missing_year,csv:lfqmodify_missing.csv,,year,,2019-01-01,,,,,"Only zeros and a missing count, aggregated: if(any(c_dat != 0)) is if(NA), and R stops"
+lfqmodify_duplicate_bin,csv:lfqmodify_duplicate.csv,2,,,,,,,,Two samples of one date cannot be re-binned
+lfqmodify_duplicate_month,csv:lfqmodify_duplicate.csv,,month,,,,,,,Two samples of one date are aggregated
+lfqmodify_duplicate_plus,csv:lfqmodify_duplicate.csv,,,2.5,,,,,,Two samples of one date with a plus group
+lfqmodify_one_sample_bin2,csv:lfqmodify_one_sample.csv,2,,,,,,,,"One sample re-binned: a vector, without the empty classes at the ends"
+lfqmodify_one_sample_bin2_month,csv:lfqmodify_one_sample.csv,2,month,,,,,,,"One sample re-binned to a vector, which is not aggregated"
+lfqmodify_one_sample_year,csv:lfqmodify_one_sample.csv,,year,,,,,,,"One sample, a matrix, aggregated: a data frame of one column, which drops to a vector"
+lfqmodify_one_sample_plus,csv:lfqmodify_one_sample.csv,,,7.5,,,,,,"One sample, a matrix of one column: catch[1:pg,] drops to a vector, and R stops"
+lfqmodify_one_sample_bin2_plus,csv:lfqmodify_one_sample.csv,2,,7,,,,,,"One sample re-binned to a vector, and its plus group"
+lfqmodify_one_sample_lmin_plus,csv:lfqmodify_one_sample.csv,,,7.5,,,,5.5,,"One sample subset by length to a vector, and its plus group"
+lfqmodify_negative_bin,csv:lfqmodify_negative.csv,2,,,,,,,,A negative mid-length cannot be re-binned from 0
+lfqmodify_zero_bin,csv:lfqmodify_zero.csv,2,,,,,,,,"Only zeros, re-binned: no class dropped"
+lfqmodify_zero_year,csv:lfqmodify_zero.csv,,year,,,,,,,"Only zeros, aggregated: a data frame of one column, no class dropped"
+lfqmodify_zero_year_plus,csv:lfqmodify_zero.csv,,year,2.5,,,,,,"Only zeros, aggregated, with a plus group: colSums() of a vector stops"
+lfqmodify_zero_year_plus_last,csv:lfqmodify_zero.csv,,year,4.5,,,,,,"Only zeros, aggregated, with the last class as the plus group: catch[1:pg,] drops, and R stops"
+lfqmodify_inexact_bin03,csv:lfqmodify_inexact.csv,0.3,,,,,,,,"bin_size 0.3: 0.9 is above the break 3 * 0.3 = 0.8999999999999999"
+lfqmodify_inexact_bin03_plus045,csv:lfqmodify_inexact.csv,0.3,,0.45,,,,,,"The mid-length 0.44999999999999996 is not 0.45, which no plus group can select"
+lfqmodify_inexact_bin03_plus075,csv:lfqmodify_inexact.csv,0.3,,0.75,,,,,,The plus group 0.75 of the re-binned classes
+lfqmodify_inexact_bin_width,csv:lfqmodify_inexact.csv,0.1,,,,,,,,"bin_size 0.1 is below the width 0.4 - 0.3 = 0.10000000000000003: R stops"

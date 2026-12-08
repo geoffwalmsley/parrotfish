@@ -1,5 +1,6 @@
-//! Length-frequency data: TropFishR's `lfq` object, and [`lfq_create`], which makes it from
-//! individual length measurements.
+//! Length-frequency data: TropFishR's `lfq` object; [`lfq_create`], which makes it from
+//! individual length measurements; and [`lfq_modify`], which re-bins, subsets and aggregates
+//! it.
 
 use std::io::Read;
 
@@ -11,6 +12,8 @@ use crate::wide::read_wide_csv;
 
 mod create;
 pub use create::{CreateOptions, LengthUnit, MAX_LENGTH_CLASSES, Measurements, lfq_create};
+mod modify;
+pub use modify::{Aggregate, ModifyOptions, lfq_modify};
 
 /// Length-frequency (LFQ) data: counts per length class and sampling date.
 ///

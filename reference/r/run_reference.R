@@ -73,6 +73,13 @@
 #                  par$t_anchor, agemax, ESP (the last is the final fit with the estimates)
 #   score_mat.csv  score_mat, with R's dimnames (K down, Linf across)
 #   result.csv     par (Linf, K, t_anchor, C, ts, phiL), Rn_max, fESP, ncohort, agemax, ASP
+# lfqmodify (lfqModify):
+#   input.csv      the length-frequency data passed to lfqModify (wide format, NA kept)
+#   options.csv    its other arguments, R's defaults included (name,value; years repeats its name)
+#   catch.csv      the lfq data it returned (wide format; a vector catch as one column, or as
+#                  one row when one length class is left)
+#   shape.txt      instead of catch.csv, when the result has no samples or no length classes,
+#                  or a catch that fits neither: the number of counts, mid-lengths and dates
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -705,6 +712,57 @@ run_elefan <- function(case) {
               ncol(sm), nrow(sm), nrow(rows), plain$Rn_max, p$Linf, p$K))
 }
 
+# lfqModify's arguments are left out where the case's cell is empty, so R's defaults apply;
+# options.csv records the values R used. years is an R expression.
+run_lfqmodify <- function(case) {
+  dir <- case_dir("lfqmodify", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  args <- list(lfq = lfq)
+  if (nzchar(case$bin_size)) args$bin_size <- as.numeric(case$bin_size)
+  if (nzchar(case$aggregate)) args$aggregate <- case$aggregate
+  if (nzchar(case$plus_group)) args$plus_group <- as.numeric(case$plus_group)
+  if (nzchar(case$minDate)) args$minDate <- as.Date(case$minDate)
+  if (nzchar(case$maxDate)) args$maxDate <- as.Date(case$maxDate)
+  if (nzchar(case$years)) args$years <- eval_r(case$years)
+  if (nzchar(case$Lmin)) args$Lmin <- as.numeric(case$Lmin)
+  if (nzchar(case$Lmax)) args$Lmax <- as.numeric(case$Lmax)
+  used <- function(name) if (is.null(args[[name]])) eval(formals(lfqModify)[[name]]) else args[[name]]
+  date_or_na <- function(d) if (is.na(d)) "NA" else format(d, "%Y-%m-%d")
+  pg <- used("plus_group")
+  writeLines(c("name,value",
+               paste0("bin_size,", num(used("bin_size"))),
+               paste0("aggregate,", used("aggregate")),
+               paste0("plus_group,", if (isFALSE(pg)) "FALSE" else num(pg)),
+               paste0("minDate,", date_or_na(used("minDate"))),
+               paste0("maxDate,", date_or_na(used("maxDate"))),
+               paste0("years,", num(used("years"))),
+               paste0("Lmin,", num(used("Lmin"))),
+               paste0("Lmax,", num(used("Lmax")))),
+             file.path(dir, "options.csv"))
+
+  res <- call_r(dir, case$case, function() do.call(lfqModify, args))
+  if (is.null(res)) return(invisible())
+  stopifnot(inherits(res$dates, "Date"))
+  catch <- res$catch
+  nl <- length(res$midLengths)
+  nd <- length(res$dates)
+  if (!is.matrix(catch)) {
+    if (nd == 1 && length(catch) == nl) catch <- matrix(catch, ncol = 1)
+    else if (nl == 1 && length(catch) == nd) catch <- matrix(catch, nrow = 1)
+  }
+  if (nl == 0 || nd == 0 || !is.matrix(catch)) {
+    shape <- sprintf("%d counts, %d mid-lengths, %d dates", length(catch), nl, nd)
+    writeLines(shape, file.path(dir, "shape.txt"))
+    cat(sprintf("%-26s %s\n", case$case, shape))
+    return(invisible())
+  }
+  write_wide(file.path(dir, "catch.csv"), res$midLengths, res$dates, catch)
+  cat(sprintf("%-26s %d x %d (%s), %g fish\n", case$case, nrow(catch), ncol(catch),
+              class(res$catch)[1], sum(catch, na.rm = TRUE)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -717,7 +775,8 @@ RUNNERS <- list(
   elefan_ga = run_elefan_ga,
   optimise = run_optimise,
   ascharacter = run_ascharacter,
-  elefan = run_elefan
+  elefan = run_elefan,
+  lfqmodify = run_lfqmodify
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

@@ -268,11 +268,12 @@ fn bin_breaks(lmin: f64, max_length: f64, bin_size: f64, empty: bool) -> Result<
     seq_by(from, to, by)
 }
 
-/// R's `seq(from, to, by = by)` (`seq.default`, R 4.6.1) for finite doubles `from` and `to`
-/// and `by > 0`: `from + (0:n) * by` with `n = as.integer((to - from)/by + 1e-10)`, the
-/// overshoot of that fuzz cut back to `to` by `pmin(x, to)`.
+/// R's `seq(from, to, by = by)` (`seq.default`, R 4.6.1), as `lfqCreate` and `lfqModify` call
+/// it, for finite doubles `from` and `to` and `by > 0`: `from + (0:n) * by` with `n =
+/// as.integer((to - from)/by + 1e-10)`, the overshoot of that fuzz cut back to `to` by
+/// `pmin(x, to)`.
 #[allow(clippy::float_cmp)] // seq.default compares exactly
-fn seq_by(from: f64, to: f64, by: f64) -> Result<Vec<f64>> {
+pub(super) fn seq_by(from: f64, to: f64, by: f64) -> Result<Vec<f64>> {
     let del = to - from;
     // if (del == 0 && to == 0) return(to)
     if del == 0.0 && to == 0.0 {
@@ -333,8 +334,9 @@ fn seq_by(from: f64, to: f64, by: f64) -> Result<Vec<f64>> {
 /// One column of the catch matrix: the summed frequencies of one sample's length groups per
 /// length class (`lfqCreate.R`, lines 106-125). `lengthi` are the groups' lengths, in
 /// increasing order, and `freqi` their summed frequencies. Fails with the smallest length
-/// when a length is below the first break.
-fn bin_sample(
+/// when a length is below the first break. `lfqModify` re-bins with the same code
+/// (`lfqModify.R`, lines 190-214), the mid-lengths as the lengths.
+pub(super) fn bin_sample(
     breaks: &[f64],
     lengthi: &[f64],
     freqi: &[f64],

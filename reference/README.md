@@ -51,6 +51,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `optimise` | [`cases/optimise.csv`](cases/optimise.csv) | R's `optimize()` (stats) | `parrotfish_core::roptim::optimize` |
 | `ascharacter` | [`cases/ascharacter.csv`](cases/ascharacter.csv) | R's `as.character()` and `as.numeric()` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` |
 | `elefan` | [`cases/elefan.csv`](cases/elefan.csv) | `ELEFAN` | `parrotfish_core::elefan::elefan_with` |
+| `lfqmodify` | [`cases/lfqmodify.csv`](cases/lfqmodify.csv) | `lfqModify` | `parrotfish_core::lfq::lfq_modify` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -236,6 +237,28 @@ hand-worked mock data, a flat score, a single cell, and the five ways it stops. 
 few seconds in the image, so the default grid of 11 `Linf` by 100 `K` is covered by the default
 `K_range` in a K-scan and the default `Linf_range` with three `K`, not by one case of 1100 cells.
 
+### lfqmodify
+
+| Column | Meaning |
+| --- | --- |
+| `source` | The data, as for `restructure`: `data:<name>` or `csv:<file>` (the wide layout) |
+| `bin_size`, `aggregate`, `plus_group`, `minDate`, `maxDate`, `Lmin`, `Lmax` | The arguments (`minDate`, `maxDate` as `YYYY-MM-DD`; `plus_group` a mid-length); an empty cell leaves the argument out, so R's default applies |
+| `years` | An R expression, such as `c(2015, 2017)`; empty for R's default, `NA` |
+
+The `lfqmodify_*.csv` files in `input/` are written by hand: fractional counts with a missing
+one and samples out of order (`lfqmodify_fractions.csv`), one sample, two samples of one date,
+a negative mid-length, only zeros, only zeros and a missing count, and mid-lengths 0.1 apart
+(`lfqmodify_inexact.csv`).
+
+Cases cover the examples and tests of `lfqModify.R` and the calls of the vignettes (`synLFQ4`,
+`synLFQ5`, `synLFQ7`), `alba` and the four years of `synLFQ8`; each argument alone and in
+combinations; bin sizes equal to the width of the classes, not a multiple of it and not exact
+in binary; every branch of the plus group (the first, the next to last and the last class, a
+value R rounds to 15 significant digits, one that is not a mid-length); missing counts with and
+without `minDate`; samples out of order and of one date; the paths R takes once it has dropped
+the catch to a vector (one sample, one length class); subsets that leave nothing; and every
+way `lfqModify` stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -346,6 +369,15 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `evals.csv` | Every call of `lfqFitCurves`, read by a trace on exit (`Linf,K,t_anchor,agemax,ESP`): each evaluation of the score, cell by cell, then the final fit with the estimates. The traced run must give the same results as the plain one |
 | `score_mat.csv` | `score_mat`, a row per `K`, with R's row and column names (`K`, then the `Linf` names) |
 | `result.csv` | `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`), `Rn_max`, `fESP`, `ncohort`, `agemax` and `ASP` (`name,value`) |
+
+`output/lfqmodify/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed to `lfqModify`, in the wide layout (`NA` kept). The Rust test reads it |
+| `options.csv` | The other arguments, R's defaults included, as `name,value` rows (`NA` for R's `NA`; `plus_group` is `FALSE` or the mid-length; `years` repeats its name). The Rust test reads them |
+| `catch.csv` | The result: `midLengths`, `dates` and `catch` in the wide layout; a vector catch as one column (one sample) or one row (one length class) |
+| `shape.txt` | Instead of `catch.csv`, when R returns no samples or no length classes, or a catch that fits neither: its number of counts, mid-lengths and dates |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

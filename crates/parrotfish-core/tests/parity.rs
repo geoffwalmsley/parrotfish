@@ -8,8 +8,8 @@
 //!
 //! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`;
 //!   `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s
-//!   `agemax`, `ncohort`, curve times and cohorts, and the cells hit; `lfqCreate`'s
-//!   mid-lengths, dates and catch; R's errors.
+//!   `agemax`, `ncohort`, curve times and cohorts, and the cells hit; `lfqCreate`'s and
+//!   `lfqModify`'s mid-lengths, dates and catch; R's errors.
 //! - `CLOSE`: `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates, and
 //!   `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`:
 //!   `|rust - r| <= 1e-12 |r| + 1e-12`.
@@ -38,7 +38,9 @@ use parrotfish_core::elefan::{
     lfq_restructure,
 };
 use parrotfish_core::growth::{VbgfParams, length_at_age};
-use parrotfish_core::lfq::{CreateOptions, LengthUnit, Measurements, lfq_create};
+use parrotfish_core::lfq::{
+    Aggregate, CreateOptions, LengthUnit, Measurements, ModifyOptions, lfq_create, lfq_modify,
+};
 use parrotfish_core::mortality::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, m_empirical};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
 use parrotfish_core::{CohortSeqError, Error, GaSettingError, LfqData, date_to_year_decimal};
@@ -102,7 +104,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 11] = [
+const FAMILIES: [Family; 12] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -157,6 +159,11 @@ const FAMILIES: [Family; 11] = [
         name: "elefan",
         r_function: "ELEFAN",
         check: elefan::check_elefan,
+    },
+    Family {
+        name: "lfqmodify",
+        r_function: "lfqModify",
+        check: check_lfqmodify,
     },
 ];
 
@@ -268,9 +275,34 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::InvalidBinSize(_) => {
             r_message.contains("invalid '(to - from)/by'")
                 || r_message.contains("wrong sign in 'by' argument")
+                || r_message.contains("'to' must be a finite number")
         }
         Error::LengthBelowLmin { .. } => r_message.contains("arguments must have same length"),
-        Error::PlusGroupNotMidLength(_) => r_message.contains("argument of length 0"),
+        Error::PlusGroupNotMidLength(_) => {
+            r_message.contains("argument of length 0")
+                || r_message.contains(" is not an element of midLengths")
+        }
+        Error::BinSizeBelowClassWidth { .. } => {
+            r_message.contains("The specified bin_size is smaller than the bin size")
+        }
+        Error::SingleLengthClass | Error::AggregatedCountsMissing => {
+            r_message.contains("missing value where TRUE/FALSE needed")
+        }
+        Error::NegativeMidLength(_) => {
+            r_message.contains("arguments must have same length")
+                || r_message.contains("wrong sign in 'by' argument")
+        }
+        Error::DuplicateSampleDate(_) => r_message.contains("arguments must have same length"),
+        Error::CatchIsVector { .. } => {
+            r_message.contains("incorrect number of dimensions")
+                || r_message.contains("'x' must be an array of at least two dimensions")
+        }
+        // Rust rejects a subset that leaves nothing; R returns no samples or length classes
+        // (shape.txt), or stops in a later step: if(NA) of midLengths[2] when re-binning
+        Error::EmptySelection { .. } => {
+            r_message.contains("missing value where TRUE/FALSE needed")
+                || r_message.contains("no rows to aggregate")
+        }
         Error::InvalidGaSetting(e) => r_message.contains(match e {
             GaSettingError::MaxIterBelowOne => {
                 "The maximum number of iterations must be at least 1."
@@ -884,6 +916,11 @@ fn check_lfqcreate(_case: &Case, dir: &Path) -> Result<Checked, String> {
         });
     }
     let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    compare_lfq(&rust, dir, &warnings)
+}
+
+/// Compares length-frequency data with R's `catch.csv`: mid-lengths, dates and catch, `EXACT`.
+fn compare_lfq(rust: &LfqData, dir: &Path, warnings: &str) -> Result<Checked, String> {
     let r = read_table(&dir.join("catch.csv"))?;
     if rust.dates() != r.dates.as_slice() {
         return Err(format!("dates {:?}, R {:?}", rust.dates(), r.dates));
@@ -921,6 +958,84 @@ fn check_lfqcreate(_case: &Case, dir: &Path) -> Result<Checked, String> {
         problems.truncate(10);
         Err(problems.join("; "))
     }
+}
+
+// ---- lfqModify ---------------------------------------------------------------------------
+
+/// An option of `options.csv`, `NA` for none.
+fn r_option<T>(
+    value: &str,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    if value == "NA" {
+        Ok(None)
+    } else {
+        parse(value).map(Some)
+    }
+}
+
+/// lfqModify's arguments as R used them (`options.csv`, `name,value`; `years` repeats its
+/// name, and is `NA` for none).
+fn read_modify_options(dir: &Path) -> Result<ModifyOptions, String> {
+    let text = fs::read_to_string(dir.join("options.csv")).map_err(|e| e.to_string())?;
+    let date =
+        |v: &str| NaiveDate::parse_from_str(v, "%Y-%m-%d").map_err(|e| format!("date '{v}': {e}"));
+    let mut options = ModifyOptions::default();
+    for line in text.lines().skip(1) {
+        let (name, value) = line
+            .split_once(',')
+            .ok_or_else(|| format!("options.csv: '{line}'"))?;
+        match name {
+            "bin_size" => options.bin_size = r_option(value, parse_r_number)?,
+            "Lmin" => options.lmin = r_option(value, parse_r_number)?,
+            "Lmax" => options.lmax = r_option(value, parse_r_number)?,
+            "minDate" => options.min_date = r_option(value, date)?,
+            "maxDate" => options.max_date = r_option(value, date)?,
+            "plus_group" if value == "FALSE" => options.plus_group = None,
+            "plus_group" => options.plus_group = Some(parse_r_number(value)?),
+            "aggregate" => {
+                options.aggregate = match value {
+                    "NA" => None,
+                    "year" => Some(Aggregate::Year),
+                    "quarter" => Some(Aggregate::Quarter),
+                    "month" => Some(Aggregate::Month),
+                    other => return Err(format!("options.csv: aggregate {other}")),
+                }
+            }
+            // R skips years when years[1] is NA
+            "years" if value == "NA" && options.years.is_empty() => {}
+            "years" => options
+                .years
+                .push(value.parse().map_err(|e| format!("years '{value}': {e}"))?),
+            other => return Err(format!("options.csv: unknown argument {other}")),
+        }
+    }
+    Ok(options)
+}
+
+fn check_lfqmodify(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let input = fs::read_to_string(dir.join("input.csv")).map_err(|e| e.to_string())?;
+    let lfq = LfqData::from_csv_str(&input).map_err(|e| format!("input.csv: {e}"))?;
+    let result = lfq_modify(&lfq, &read_modify_options(dir)?);
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error);
+    }
+    // R returned no samples or length classes, or a catch that fits neither the dates nor
+    // the mid-lengths (TECHNICAL.md, "Input validation"); Rust rejects both.
+    if let Ok(shape) = fs::read_to_string(dir.join("shape.txt")) {
+        let shape = shape.trim();
+        return match result {
+            Err(e @ (Error::EmptySelection { .. } | Error::PlusGroupAcrossSamples { .. })) => Ok(
+                Checked::error(format!("R returns {shape}; Rust stops: {e}")),
+            ),
+            Err(e) => Err(format!("R returns {shape}, Rust stops with '{e}'")),
+            Ok(_) => Err(format!("R returns {shape}, Rust returns data")),
+        };
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    compare_lfq(&rust, dir, &warnings)
 }
 
 // ---- the tests ---------------------------------------------------------------------------

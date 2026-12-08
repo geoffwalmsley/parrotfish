@@ -1,0 +1,2 @@
+The specified bin_size is smaller than the bin size 
+in your data. This is not possible!
