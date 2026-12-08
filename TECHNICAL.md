@@ -20,7 +20,7 @@ results or behaviour.
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
 | `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 73/73 reference cases (13200 values); every mid-length, date and count bit-identical to R |
-| `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM` (not `boot` #50, age data #51, `identify()`, the plot) | 58/58 reference cases (4301 values); every value bit-identical to R on x86_64 Linux, 4288/4301 on aarch64 macOS (the rest within 24 ulp) |
+| `catchCurve` | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM`; the age-based, cumulative and constant-parameter-system catch curves of age data (#51) (not `boot` #50, `identify()`, the plot) | 82/82 reference cases (4643 values); every value bit-identical to R on x86_64 Linux, 4628/4643 on aarch64 macOS (the rest within 24 ulp) |
 | `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R on x86_64 Linux, 19080/19175 on aarch64 macOS (the rest within 3 ulp, 24 for one `pt` of 6.8e-10) |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
@@ -82,7 +82,7 @@ crates/
       boot.rs                 elefan_ga_boot: bootstrapped ELEFAN_GA (ELEFAN_GA_boot.R, bootFits)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
-      catch_curve.rs          catch_curve (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
+      catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
@@ -1152,7 +1152,8 @@ after `strsplit(.., "\\+")` to drop a plus-group sign; lines 272-275), and `catc
 with `rformat`, so it gives R's classes: mid-lengths that differ from their 15-digit decimal
 take the decimal (`catchcurve_rounded_midlengths`, `cumsum(rep(0.7, 25))`), and a mid-length R
 writes with a positive exponent (`1e+05`) splits at the `+` into `1e`, which is NA
-(`catchcurve_scientific_midlengths`).
+(`catchcurve_scientific_midlengths`). `catch_curve_age` reads numeric ages the same way, and age
+labels with `rformat::as_numeric` (`catchcurve_age_labels`).
 
 ## ELEFAN_SA
 
@@ -1810,15 +1811,17 @@ same way): `lfqFitCurves`, the VBGF, `ga()` and R's generator add 86 KB (36 KB g
 catch_columns, cumulative, calc_ogive, reg_int, reg_num, auto, binSize)` (`R/catchCurve.R`,
 lines 232-683 at the pinned commit, and its internal `rebinCatch`, lines 689-710) for
 length-frequency data: total mortality Z from the length-converted catch curve (Pauly 1983,
-1984) or its cumulative form (Jones and van Zalinge 1981), and the selection ogive. Not
-ported: `boot` and its arguments
-(`agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `CI`; #50), age-composition
-data (`param$age`, #51), choosing the points on a plot (`identify()`) and the plot.
+1984) or its cumulative form (Jones and van Zalinge 1981), and the selection ogive.
+`catch_curve_age(AgeClasses, Catch, &CatchCurveOptions)` ports the same function for age
+composition data (`param$age`; see "Age composition data" below). Not ported: `boot` and its
+arguments (`agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `CI`; #50), choosing
+the points on a plot (`identify()`) and the plot.
 
 | R | Rust | Meaning |
 | --- | --- | --- |
 | `param$midLengths` | `mid_lengths` | The length classes |
-| `param$catch` | `Catch::Vector(&[f64])`, `Catch::Matrix(ArrayView2)` | A catch per class, or a matrix with a column per sample |
+| `param$age` | `AgeClasses::Numeric(&[f64])`, `AgeClasses::Labels(&[&str])` (`catch_curve_age`) | The ages, numeric or as text (`"7+"`) |
+| `param$catch` | `Catch::Vector(&[f64])`, `Catch::Matrix(ArrayView2)`, `Catch::Frame(ArrayView2)` | A catch per class, or a matrix (or data frame) with a column per sample |
 | `param$par$Linf`, `K`, `t0`, `C`, `ts` (or the same in `param`) | `CatchCurveGrowth` (`new(linf, k)`: `t0`, `C`, `ts` 0, R's defaults) | Growth; `D` is 1 and `t_anchor` unused, as R passes only these to `VBGF` |
 | `param$M` (a single value) | `CatchCurveOptions::m` | Natural mortality, for `FM = Z - M` |
 | `catch_columns` | `CatchCurveOptions::catch_columns` (`Option<Vec<usize>>`, 0-based) | The columns to use; several are summed |
@@ -1827,7 +1830,7 @@ data (`param$age`, #51), choosing the points on a plot (`identify()`) and the pl
 | `auto = TRUE` | `RegressionPoints::Auto` | One line, chosen as R chooses it (also `CatchCurveOptions::default()`) |
 | `binSize` | `CatchCurveOptions::bin_size` (`Option<f64>`; `None` or NaN is R's `NA`) | Re-bin the classes first |
 | the result's `midLengths` and `catch`, with `binSize` | `CatchCurve::rebinned`: `Rebinned { mid_lengths, catch, vector }` | The re-binned classes (the catch as a matrix; `vector` says R's was a vector) |
-| `t_midL` or `ln_Linf_L`; `lnC_dt` or `lnC` | `CatchCurve::x`, `y` | The points |
+| `t_midL` or `ln_Linf_L`; `lnC_dt` or `lnC` (ages: `tplusdt_2` or `classes.num`; `lnC_dt` or `lnC`) | `CatchCurve::x`, `y` | The points |
 | `reg_int`, `linear_mod`, `Z`, `se`, `confidenceInt`, `FM` | `CatchCurve::lines`: `RegressionLine { points, fit, intercept, slope, se_slope, z, se, conf_int, fm }` | One per line |
 | `intercept`, `linear_mod_sel`, `Sobs`, `ln_1_S_1`, `Sest`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` | `CatchCurve::ogive`: `SelectionOgive` | With `calc_ogive` |
 
@@ -1944,12 +1947,74 @@ The steps, with their lines in `catchCurve.R`:
     break `3 * 0.3 = 0.8999999999999999` is below the mid-length 0.9, and the mid-length
     `0.1 + 2 * 0.1 = 0.30000000000000004` above the break 0.3 (`catchcurve_binsize_fuzz`).
 
-Measured on the 58 cases (4301 values: the re-binned classes and catch, points, lines, ogive),
+### Age composition data
+
+`catch_curve_age` follows the same lines of `catchCurve.R` for `param$age`, with these steps in
+place of 0 and 3 to 7:
+
+1. Lines 262-265: `binSize` stops ("binSize requires length-frequency data (midLengths).").
+2. Lines 272-275: the ages, as for mid-lengths: `as.character()` (numeric ages, to 15
+   significant digits) or the text as given, cut at the first `+`, then `as.numeric()`:
+   `"7+"` is 7, `" 1"` is 1, `"+6"` (`""` and `"6"`) is NA.
+3. Lines 277-318: `catch_columns` as for length data. A catch matrix (or data frame) without
+   `catch_columns` is the catch curve with constant parameter system (`constant_dt`).
+4. Lines 322-341: for the constant parameter system the catch is the cohort on the diagonal,
+   `diag(as.matrix(catch))` (row `i`, column `i`; `min(rows, columns)` values), followed by NA
+   up to the number of ages; `rep()` stops for a cohort longer than the ages ("invalid 'times'
+   argument"). Else the catch and the ages must have the same length.
+5. Lines 415-423: `dt` is the step to the next age (the last NA), or for the constant parameter
+   system the first step for every age.
+6. Lines 427-462: the points are (`t + dt/2`, `log(catch/dt)`); for `cumulative` (`t`,
+   `log(catch)`) of `rev(cumsum(rev(catch)))`; for the constant parameter system (`t`,
+   `log(catch)`) of the cohort.
+
+Then the regression lines and `FM` as for length data (steps 8-10), without `K`. The cases are
+`catchcurve_age_*`: the documented examples (`whiting` with `catch_columns = 1` and without,
+`synCAA2` with `cumulative = TRUE`, each with `auto = TRUE` for `identify()`), the same with
+`reg_int`, summed columns, the cumulative constant parameter system of a data frame and of a
+matrix, age labels, and every `stop()`.
+
+#### R behaviour reproduced on purpose (age data)
+
+1. **No `is.finite()` for ages**: `lnC_dt` keeps `-Inf` for an age without catch (the length
+   path makes it NA, reproduced behaviour 3), so `lm()` stops ("NA/NaN/Inf in 'y'";
+   `catchcurve_age_zero_catch`, and `catchcurve_age_cumulative_zero` for the cumulative catch).
+2. **Z is not multiplied by `K`** in the cumulative catch curve of ages (line 570 tests
+   `midLengths`); its x is the age, not `t + dt/2` (`catchcurve_age_synCAA2_cumulative_auto`).
+3. **The cumulative constant parameter system depends on how the catch is held** (line 309,
+   `rev(cumsum(rev(res$catch)))` of a matrix or data frame). `rev()` of a data frame reverses
+   its columns, `cumsum()` runs down each column (`Math.data.frame`), and `rev()` puts the
+   columns back, so the cohort is the diagonal of the column sums from the youngest age down
+   (`catchcurve_age_whiting_constant_cumulative`). `rev()` of a matrix is its values, column by
+   column, reversed: the catch becomes one vector, `as.matrix()` one column, and `diag()` its
+   first value, the sum of the whole matrix; the other ages are NA, so the line has one point
+   and Z is NaN (`catchcurve_age_matrix_constant_cumulative`). `Catch::Frame` and
+   `Catch::Matrix` tell the two apart; they behave alike everywhere else (also for length
+   data).
+4. **The constant parameter system pads a short cohort with NA** and takes no length check
+   (lines 326-335): a catch matrix with fewer rows than ages gives missing points
+   (`catchcurve_age_cohort_shorter`); `whiting`'s 8 ages and 7 years give 7 points and an NA
+   (`catchcurve_age_whiting_constant_auto`).
+5. **The selection ogive of age data always stops** (lines 613-653): R fits the ogive's
+   regression (so an `lm()` error comes first: `catchcurve_age_ogive_no_cases`), then
+   `!is.null(Linf)` looks up `Linf`, which only the length path assigns: "object 'Linf' not
+   found" (`OgiveWithoutLinf`; `catchcurve_age_ogive`, and `catchcurve_age_ogive_constant` for
+   the `catch.cohort` branch, which takes the same `catch[1:(cutter[1]-1)]` as the other).
+   R would find a `Linf` in the user's global environment; the reference script has none, and
+   Rust takes none.
+6. **A single age has no `dt`**: every point is NA, and `auto` stops ("NA/NaN argument";
+   `catchcurve_age_single`).
+
+### Parity
+
+Measured on the 82 cases (4643 values: the re-binned classes and catch, points, lines, ogive),
 all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm`
-in Docker), the confidence intervals included since `pt` is R's (#48); 4288 on aarch64
+in Docker), the confidence intervals included since `pt` is R's (#48); 4628 on aarch64
 macOS. The others are within 24 ulp: `log`, `exp` and `sin` of Apple's libm (the points, and
 through them the fits and `Sobs`, where `dt` cancels, and the confidence intervals through
-`qt`); every re-binned mid-length and catch is bit-identical.
+`qt`: 2 of them in the age cases, `catchcurve_age_labels`, whose one residual degree of freedom
+takes `tanpi`); every re-binned mid-length and catch, and every age point, coefficient,
+standard error, `r.squared`, Z and `FM`, is bit-identical.
 
 ## R's statistics (rstats)
 
@@ -2454,7 +2519,8 @@ where `roptim::optimize` replaces the value silently. `ELEFAN` warns "no non-mis
 max; returning -Inf" before it stops on data without a positive peak (`elefan_no_peaks`).
 `VBGF` warns "NaNs produced" for lengths above `Linf` in the closed form, and so `catchCurve`
 does for most data sets (lengths above `Linf`, and `log(1/Sobs - 1)` of `Sobs` above 1);
-`qt(0.975, 0)` warns too, and `catchcurve_auto_no_points` warns in `max()`. `pt`, `qt` and
+`qt(0.975, 0)` warns too, and `catchcurve_auto_no_points` and `catchcurve_age_single` warn in
+`min()` and `max()`. `pt`, `qt` and
 `pbeta` warn "NaNs produced" for `df <= 0` or a negative shape (`pt_edge`, `qt_edge`,
 `pbeta_edge`), and `pbeta(*, log.p = TRUE)` warns when `bpser` underflows to `-Inf`
 (`pbeta_grid_upper_log`); `rstats` returns the same values without a warning. `age_at_length` and
@@ -2520,8 +2586,11 @@ nonsense from:
 | `reg_num` other than the number of lines in `reg_int` | Fewer: the extra lines are ignored (but count for the ogive's `grep()`); more: "subscript out of bounds", or a single `reg_int` vector used for every line | Not representable: one line per pair; an empty list is `NoRegressionLine` |
 | `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable |
 | `catchCurve` with no mid-lengths | Stops in `strsplit` | `EmptyData` |
+| `catchCurve` with no ages | Stops in `strsplit` or later | `EmptyData` |
+| An empty age label (`""`) | `strsplit()` gives `character(0)`, which `rbind()` drops, so the ages no longer line up with the catch (R recycles one against the other) | `EmptyAgeLabel` (no case) |
+| `param` with both `midLengths` and `age` | Takes the ages as classes, and runs both the length and the age steps | Not representable: `catch_curve` or `catch_curve_age` |
+| A `catch` of integers (`integer` vector) | `inherits(catch, 'numeric')` is false, so the catch and the classes are not checked for length | Not representable: `f64` |
 | `catchCurve`'s `binSize` 0 or negative | 0: `seq()` stops ("invalid '(to - from)/by'"); negative: stops at the width check unless the mid-lengths decrease, then stops in `seq()` or `findInterval()`, or leaves a single empty class | `InvalidBinSize`, after the width check as R (no case) |
-| `catchCurve`'s `binSize` with age data | Stops ("binSize requires length-frequency data (midLengths).") | Not representable: `catch_curve` takes length data only |
 | `ELEFAN_SA`'s bounds infinite (`low_par = list(Linf = -Inf)`) | GenSA runs, and its visits wrap with `dMod` into an infinite range: NaN parameters | `InfiniteBound` |
 | `ELEFAN_SA`'s `init_par`, `low_par`, `up_par` with an unknown name (a typo such as `linf`) | Ignored: the default applies | Not representable (`SaParams`) |
 | `ELEFAN_SA`'s `SA_time` and GenSA's `max.time` | CPU time (`clock()`) | The clock in `SaHooks::clock`, or the system's monotonic (wall) clock; `ClockRequired` on wasm32 without one |
@@ -2596,6 +2665,9 @@ The ported functions fail where R stops, with reworded messages:
 | `catchCurve` | "catch_columns has to contain column numbers of the catch matrix (between 1 and n)." | `InvalidCatchColumn` |
 | `catchCurve` | "The catch curve with constant time interval is not applicable to length-frequency data. Please provide a catch vector." (a matrix without `catch_columns`) | `CatchMatrixWithoutColumns` |
 | `catchCurve` | "Age/length classes and catch vector do not have the same length!" | `CatchLengthMismatch` |
+| `catchCurve` | "binSize requires length-frequency data (midLengths)." | `BinSizeWithAges` |
+| `catchCurve` (`rep`) | "invalid 'times' argument" (the constant parameter system: a cohort longer than the ages) | `CohortLongerThanAges` |
+| `catchCurve` | "object 'Linf' not found" (the selection ogive of age data) | `OgiveWithoutLinf` |
 | `catchCurve` | "You need to assign values to Linf and K for the catch curve based on length-frequency data! ..." | `MissingGrowthParameters` |
 | `catchCurve` (`checkRegInt`) | "reg_int has to contain the numbers of the first and last point used for the regression line (whole numbers between 1 and n, ...)" | `InvalidRegressionPoints` |
 | `catchCurve` (`auto`) | `:`: "NA/NaN argument" (fewer than two points) | `AutoRegressionFailed` |

@@ -49,8 +49,8 @@ use parrotfish_core::lfq::{
     Aggregate, CreateOptions, LengthUnit, Measurements, ModifyOptions, lfq_create, lfq_modify,
 };
 use parrotfish_core::mortality::{
-    Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, EmpiricalInputs, EmpiricalM,
-    EmpiricalMethod, RegressionPoints, catch_curve, m_empirical,
+    AgeClasses, Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, EmpiricalInputs,
+    EmpiricalM, EmpiricalMethod, RegressionPoints, catch_curve, catch_curve_age, m_empirical,
 };
 use parrotfish_core::rstats::{pbeta, pt, qt};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
@@ -437,6 +437,11 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::OgiveWithCumulative => r_message
             .contains("It is not possible to estimate the selection ogive for the cumulative"),
         Error::OgiveLengthsDiffer { .. } => r_message.contains("variable lengths differ"),
+        Error::BinSizeWithAges => {
+            r_message.contains("binSize requires length-frequency data (midLengths).")
+        }
+        Error::CohortLongerThanAges { .. } => r_message.contains("invalid 'times' argument"),
+        Error::OgiveWithoutLinf => r_message.contains("object 'Linf' not found"),
         Error::InconsistentBounds { .. } => {
             r_message.contains("Lower and upper bounds are not consistent")
         }
@@ -1281,18 +1286,46 @@ fn r_index(s: &str) -> Result<usize, String> {
     }
 }
 
-/// The inputs of a catchCurve case: mid-lengths, the catch (a vector when its one column is
-/// named `catch`), the growth parameters and the options.
+/// The classes of a catchCurve case: mid-lengths (`midlengths.csv`), or ages (`ages.csv`),
+/// numeric (column `age`) or as text (column `label`).
+enum CatchCurveClasses {
+    MidLengths(Vec<f64>),
+    Ages(Vec<f64>),
+    AgeLabels(Vec<String>),
+}
+
+/// How R holds the catch of a catchCurve case (catch.csv's header): a vector (`catch`), a
+/// matrix (`catch1`, ...) or a data frame (`frame1`, ...).
+#[derive(Clone, Copy, PartialEq)]
+enum CatchKind {
+    Vector,
+    Matrix,
+    Frame,
+}
+
+/// The inputs of a catchCurve case: the classes, the catch, how R holds it, the growth
+/// parameters and the options.
 type CatchCurveInputs = (
-    Vec<f64>,
+    CatchCurveClasses,
     Array2<f64>,
-    bool,
+    CatchKind,
     CatchCurveGrowth,
     CatchCurveOptions,
 );
 
 fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
-    let mid_lengths = read_numbers(&dir.join("midlengths.csv"))?;
+    let ages = dir.join("ages.csv");
+    let classes = if ages.is_file() {
+        let text = fs::read_to_string(&ages).map_err(|e| e.to_string())?;
+        let mut lines = text.lines();
+        match lines.next() {
+            Some("age") => CatchCurveClasses::Ages(read_numbers(&ages)?),
+            Some("label") => CatchCurveClasses::AgeLabels(lines.map(str::to_owned).collect()),
+            other => return Err(format!("ages.csv: header {other:?}")),
+        }
+    } else {
+        CatchCurveClasses::MidLengths(read_numbers(&dir.join("midlengths.csv"))?)
+    };
     let text = fs::read_to_string(dir.join("catch.csv")).map_err(|e| e.to_string())?;
     let mut lines = text.lines();
     let header = lines.next().ok_or("catch.csv: empty")?;
@@ -1303,7 +1336,13 @@ fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
         .collect::<Result<Vec<f64>, _>>()?;
     let catch = Array2::from_shape_vec((values.len() / ncol, ncol), values)
         .map_err(|e| format!("catch.csv: {e}"))?;
-    let vector = header == "catch";
+    let kind = if header == "catch" {
+        CatchKind::Vector
+    } else if header.starts_with("frame") {
+        CatchKind::Frame
+    } else {
+        CatchKind::Matrix
+    };
 
     let mut growth = CatchCurveGrowth::new(f64::NAN, f64::NAN);
     let mut m = None;
@@ -1367,7 +1406,7 @@ fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
         }
         RegressionPoints::Lines(reg_int)
     };
-    Ok((mid_lengths, catch, vector, growth, options))
+    Ok((classes, catch, kind, growth, options))
 }
 
 fn read_rows(path: &Path) -> Result<Vec<Vec<String>>, String> {
@@ -1542,13 +1581,24 @@ fn compare_catchcurve(rust: &CatchCurve, dir: &Path) -> Result<CloseCount, Vec<S
 }
 
 fn check_catchcurve(_case: &Case, dir: &Path) -> Result<Checked, String> {
-    let (mid_lengths, catch, vector, growth, options) = read_catchcurve_inputs(dir)?;
-    let catch = if vector {
-        Catch::Vector(catch.as_slice().ok_or("catch.csv: not contiguous")?)
-    } else {
-        Catch::Matrix(catch.view())
+    let (classes, catch, kind, growth, options) = read_catchcurve_inputs(dir)?;
+    let catch = match kind {
+        CatchKind::Vector => Catch::Vector(catch.as_slice().ok_or("catch.csv: not contiguous")?),
+        CatchKind::Matrix => Catch::Matrix(catch.view()),
+        CatchKind::Frame => Catch::Frame(catch.view()),
     };
-    let result = catch_curve(&mid_lengths, catch, &growth, &options);
+    let result = match &classes {
+        CatchCurveClasses::MidLengths(mid_lengths) => {
+            catch_curve(mid_lengths, catch, &growth, &options)
+        }
+        CatchCurveClasses::Ages(ages) => {
+            catch_curve_age(AgeClasses::Numeric(ages), catch, &options)
+        }
+        CatchCurveClasses::AgeLabels(labels) => {
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            catch_curve_age(AgeClasses::Labels(&labels), catch, &options)
+        }
+    };
 
     let (r_error, warnings) = r_conditions(dir);
     if let Some(r_error) = r_error {

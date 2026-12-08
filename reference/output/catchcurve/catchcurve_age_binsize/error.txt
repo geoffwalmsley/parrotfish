@@ -1,0 +1,1 @@
+binSize requires length-frequency data (midLengths).

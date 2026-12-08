@@ -1,0 +1,5 @@
+no non-missing arguments to min; returning Inf
+no non-missing arguments to max; returning -Inf
+no non-missing arguments to max; returning -Inf
+no non-missing arguments to max; returning -Inf
+no non-missing arguments to max; returning -Inf

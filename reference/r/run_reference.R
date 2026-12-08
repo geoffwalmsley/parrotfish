@@ -84,11 +84,14 @@
 #   param.csv      the param list passed to VBGF (name,value)
 #   L.csv          the lengths passed to VBGF
 #   t.csv          the ages at length
-# catchcurve (catchCurve, for length-frequency data):
-#   midlengths.csv the mid-lengths
-#   catch.csv      the catch: a column catch for a vector, catch1, catch2, ... for a matrix
-#   param.csv      the growth parameters catchCurve takes from the data (Linf, K, t0, C, ts;
-#                  NA when missing) and M, if the data has one
+# catchcurve (catchCurve, for length-frequency or age data):
+#   midlengths.csv the mid-lengths, for length-frequency data
+#   ages.csv       instead of midlengths.csv, for age data (param$age): a column age for
+#                  numeric ages, or label for character ones (as given, e.g. 7+)
+#   catch.csv      the catch: a column catch for a vector, catch1, catch2, ... for a matrix,
+#                  frame1, frame2, ... for a data frame
+#   param.csv      the growth parameters catchCurve takes from length-frequency data (Linf, K,
+#                  t0, C, ts; NA when missing; none for age data) and M, if the data has one
 #   options.csv    the other arguments (name,value; catch_columns and reg_int as R gives them;
 #                  binSize only when the case gives one)
 #   points.csv     the points of the catch curve (x, y: t_midL and lnC_dt, or ln_Linf_L and lnC)
@@ -864,23 +867,38 @@ cc_vignette <- function() {
   lfqModify(lfq_bin2, vectorise_catch = TRUE, plus_group = plus_group)
 }
 
-# catchCurve for length-frequency data. source is an R expression giving the param list; the
-# other columns are catchCurve's arguments (empty: R's default).
+# catchCurve for length-frequency or age data. source is an R expression giving the param
+# list; the other columns are catchCurve's arguments (empty: R's default).
 run_catchcurve <- function(case) {
   dir <- case_dir("catchcurve", case$case)
   param <- eval_r(case$source)
-  stopifnot(is.numeric(param$midLengths))
+  age <- "age" %in% names(param)
   catch <- param$catch
   if (is.matrix(catch) || is.data.frame(catch)) {
+    # catchCurve treats a data frame as a matrix, except in the cumulative catch curve with
+    # constant parameter system (age data)
+    header <- paste0(if (is.data.frame(catch)) "frame" else "catch", seq_len(ncol(catch)))
     catch <- as.matrix(catch)
-    header <- paste0("catch", seq_len(ncol(catch)))
   } else {
     stopifnot(is.numeric(catch))
     catch <- matrix(catch, ncol = 1)
     header <- "catch"
   }
-  # Two files, as the catch can have another length than the mid-lengths.
-  writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
+  # Two files, as the catch can have another length than the classes.
+  if (age) {
+    # catchCurve takes the ages as text (as.character): numeric ages at full precision, for
+    # Rust to convert as R does, character ones as given
+    stopifnot(!("midLengths" %in% names(param)))
+    if (is.character(param$age)) {
+      stopifnot(!any(grepl(",", param$age)))
+      writeLines(c("label", ifelse(is.na(param$age), "NA", param$age)), file.path(dir, "ages.csv"))
+    } else {
+      writeLines(c("age", num(param$age)), file.path(dir, "ages.csv"))
+    }
+  } else {
+    stopifnot(is.numeric(param$midLengths))
+    writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
+  }
   writeLines(c(paste(header, collapse = ","),
                vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
              file.path(dir, "catch.csv"))
@@ -894,7 +912,8 @@ run_catchcurve <- function(case) {
   }
   growth <- c(Linf = val("Linf", NULL), K = val("K", NULL), t0 = val("t0", 0),
               C = val("C", 0), ts = val("ts", 0))
-  lines <- paste(names(growth), num(growth), sep = ",")
+  # catchCurve does not read them for age data
+  lines <- if (age) character(0) else paste(names(growth), num(growth), sep = ",")
   if ("M" %in% names(param) && length(param$M) == 1) lines <- c(lines, paste0("M,", num(param$M)))
   writeLines(c("name,value", lines), file.path(dir, "param.csv"))
 
@@ -934,8 +953,16 @@ run_catchcurve <- function(case) {
                file.path(dir, "rebinned.csv"))
   }
 
-  xname <- if (cumulative) "ln_Linf_L" else "t_midL"
-  yname <- if (cumulative) "lnC" else "lnC_dt"
+  if (age) {
+    # lines 437-462: the constant parameter system (a catch matrix without catch_columns)
+    # takes ln C against the ages, as the cumulative catch curve does
+    constant <- is.na(catch_columns[1]) && (is.matrix(param$catch) || is.data.frame(param$catch))
+    xname <- if (constant && !cumulative) "classes.num" else "tplusdt_2"
+    yname <- if (constant || cumulative) "lnC" else "lnC_dt"
+  } else {
+    xname <- if (cumulative) "ln_Linf_L" else "t_midL"
+    yname <- if (cumulative) "lnC" else "lnC_dt"
+  }
   writeLines(c("x,y", paste(num(res[[xname]]), num(res[[yname]]), sep = ",")),
              file.path(dir, "points.csv"))
 

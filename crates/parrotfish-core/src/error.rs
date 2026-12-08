@@ -461,15 +461,45 @@ pub enum Error {
     )]
     CatchMatrixWithoutColumns,
 
-    /// The catch and the length classes differ in length. R: "Age/length classes and catch
-    /// vector do not have the same length!"
-    #[error("{classes} length classes, but {catch} catches")]
+    /// The catch and the length or age classes differ in length. R: "Age/length classes and
+    /// catch vector do not have the same length!"
+    #[error("{classes} length or age classes, but {catch} catches")]
     CatchLengthMismatch {
-        /// The number of length classes.
+        /// The number of length or age classes.
         classes: usize,
         /// The number of catches.
         catch: usize,
     },
+
+    /// `binSize` with age composition data. R: "binSize requires length-frequency data
+    /// (midLengths)."
+    #[error("binSize re-bins length classes, and requires length-frequency data, not ages")]
+    BinSizeWithAges,
+
+    /// An age label is empty. R's `strsplit()` makes it `character(0)`, which `rbind()` drops,
+    /// so the ages no longer line up with the catch; Rust rejects it.
+    #[error("age class {} is empty", .index + 1)]
+    EmptyAgeLabel {
+        /// 0-based index of the age.
+        index: usize,
+    },
+
+    /// The catch curve with constant parameter system: the cohort on the catch matrix's
+    /// diagonal is longer than the ages. R's `rep()`: "invalid 'times' argument".
+    #[error(
+        "the cohort on the catch matrix's diagonal has {cohort} catches, but there are {ages} ages"
+    )]
+    CohortLongerThanAges {
+        /// The length of the diagonal.
+        cohort: usize,
+        /// The number of ages.
+        ages: usize,
+    },
+
+    /// The selection ogive of age composition data. R fits the ogive's regression, then looks
+    /// for `Linf`, which is not defined for age data: "object 'Linf' not found".
+    #[error("the selection ogive of age composition data needs Linf, which age data does not have")]
+    OgiveWithoutLinf,
 
     /// `Linf` or `K` is missing (NaN). R: "You need to assign values to Linf and K for the
     /// catch curve based on length-frequency data! ..."
