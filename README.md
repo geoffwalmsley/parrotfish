@@ -20,8 +20,8 @@ code and lists every difference from R.
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
-| 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | Not started |
-| 3 | Python and WebAssembly APIs | Python: `LfqData`, `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA`, matching R on their reference cases. JavaScript: `LfqData` and `lfqRestructure` |
+| 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA` and `ELEFAN` done, matching R on every reference case; `ELEFAN_SA` to come |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA`, matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | Not started |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
@@ -36,7 +36,7 @@ later. Regenerating the R reference outputs needs Docker; running the tests does
 cargo test --workspace                                   # unit and R parity tests
 cat .parity-summary.txt                                  # the parity summary of that run
 cd crates/parrotfish-py && uvx maturin build --release   # Python wheel
-wasm-pack build crates/parrotfish-wasm --target web      # WebAssembly package
+cd crates/parrotfish-wasm && npm run build:web           # WebAssembly package, with its Web Worker, in pkg/
 ./reference/run_r_reference.sh                           # rerun TropFishR in Docker
 ./reference/fetch_tropfishr.sh                           # the R source, to read while porting
 ./reference/simulate_measurements.sh                      # simulate the lfqCreate test measurements
@@ -58,7 +58,8 @@ The WebAssembly API's tests, from `crates/parrotfish-wasm` (npm installs only Ty
 ```sh
 npm ci                # TypeScript, as package-lock.json pins it
 npm run build:node    # a debug build for Node.js into pkg-node/ (again after Rust changes)
-npm test              # Node tests, R parity of lfqRestructure included
+npm test              # Node tests, R parity of lfqRestructure, lfqFitCurves and ELEFAN_GA included
+npm run test:full     # the same, with the one slow ELEFAN_GA case
 npm run typecheck     # tsc checks the TypeScript types
 ```
 
@@ -109,6 +110,36 @@ print(fit_curves(lfq, fit["par"], ma=11)["fESP"])   # the score of those paramet
 
 Without `seed`, `fit_ga` draws one and returns it as `fit["seed"]`, so the run can be repeated.
 The fit runs without the GIL, and Ctrl-C stops it with `KeyboardInterrupt`.
+
+The same fit from JavaScript (`npm run build:web`; TECHNICAL.md, "WebAssembly API"), with the
+Python API's names in camelCase:
+
+```js
+import init, { LfqData, elefanGa, lfqFitCurves } from "parrotfish-wasm";
+import { ElefanGaWorker } from "parrotfish-wasm/elefan-client.js";
+
+await init();
+const lfq = LfqData.fromCsv(csvText);   // reference/output/elefan_ga/elefan_ga_example/input.csv
+const options = {
+  seasonalised: true,
+  lowPar: { Linf: 70, K: 0.25, tAnchor: 0, C: 0, ts: 0 },
+  upPar: { Linf: 90, K: 0.7, tAnchor: 1, C: 1, ts: 1 },
+  popSize: 40, maxiter: 50, run: 20, ma: 11, seed: 1111,
+};
+const fit = elefanGa(lfq, options);
+console.log(fit.Linf, fit.K, fit.RnMax);   // 75.54128182725051 0.589119498845828 0.4166137740137012
+console.log(lfqFitCurves(lfq, fit.par, { ma: 11 }).fESP);   // 0.4166137740137012, with the curves to plot
+
+// In a Web Worker, so the page stays responsive, with progress and a cancel button:
+const fits = new ElefanGaWorker(
+  () => new Worker(new URL("parrotfish-wasm/elefan-worker.js", import.meta.url), { type: "module" }),
+);
+const cancel = new AbortController();
+const result = await fits.fit(lfq, options, {
+  onProgress: (p) => console.log(p.iter, p.bestFitness),
+  signal: cancel.signal,   // cancel.abort() terminates the worker
+});
+```
 
 ## Licence
 

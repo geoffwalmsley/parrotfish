@@ -1,12 +1,14 @@
 {
   "name": "parrotfish-wasm-dev",
   "private": true,
-  "description": "Development scripts of parrotfish-wasm: the Node.js tests and the type check of the TypeScript types. The package itself is wasm-pack's pkg/.",
+  "description": "Development scripts of parrotfish-wasm: the web package, the Node.js tests and the type check of the TypeScript types. The package itself is pkg/: wasm-pack's output and the Web Worker in js/.",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
+    "build:web": "wasm-pack build --release --target web && cp js/*.js js/*.d.ts pkg/",
     "build:node": "wasm-pack build --dev --target nodejs --out-dir pkg-node",
-    "test": "node --test tests/node/api.test.mjs tests/node/restructure.test.mjs",
+    "test": "node --test tests/node/*.test.mjs",
+    "test:full": "PARROTFISH_FULL_PARITY=1 node --test tests/node/*.test.mjs",
     "typecheck": "tsc -p tests/node"
   },
   "devDependencies": {

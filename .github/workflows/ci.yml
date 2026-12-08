@@ -103,9 +103,10 @@ jobs:
         working-directory: crates/parrotfish-py
         run: uv run --locked python -m mypy.stubtest parrotfish
 
-      # The WebAssembly API through JavaScript (#16): wasm-pack (prebuilt; it fetches the
+      # The WebAssembly API through JavaScript (#16, #18): wasm-pack (prebuilt; it fetches the
       # wasm-bindgen of Cargo.lock), a debug build for Node.js (on the runner), the Node tests
-      # with R's lfqRestructure outputs, and tsc on the TypeScript types.
+      # with R's lfqRestructure, lfqFitCurves and ELEFAN_GA outputs and the Web Worker in
+      # worker_threads, and tsc on the TypeScript types.
       - name: Install wasm-pack
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347  # v2.90.17
         with:

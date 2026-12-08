@@ -5,8 +5,11 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "target": "es2022",
-    "lib": ["es2022", "esnext.disposable"],
-    "types": []
+    "lib": ["es2022", "esnext.disposable", "dom"],
+    "types": [],
+    // js/ and the build sit side by side in the package (pkg/), so js/*.d.ts import
+    // "./parrotfish_wasm.js"; rootDirs resolves it to the Node.js build's types here.
+    "rootDirs": ["../../js", "../../pkg-node"]
   },
   "files": ["types.ts"]
 }

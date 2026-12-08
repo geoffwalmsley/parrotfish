@@ -1,0 +1,253 @@
+//! `ELEFAN_GA`: growth parameters by maximising ELEFAN's score with a genetic algorithm, with
+//! progress and early stopping through a JavaScript callback, and a seed drawn with
+//! `crypto.getRandomValues` when none is given. The result has the keys of the Python API's
+//! `fit_ga`, in camelCase.
+
+use std::ops::ControlFlow;
+
+use js_sys::{Function, Object, Reflect, Uint32Array};
+use parrotfish_core::elefan::{self, ElefanGa, ElefanGaOptions};
+use parrotfish_core::ga::{GaGeneration, GaMonitor, GaStop};
+use parrotfish_core::rrandom;
+use wasm_bindgen::prelude::*;
+
+use crate::convert;
+use crate::elefan::fit_curves::read_fit_curves_options;
+use crate::elefan::params;
+use crate::elefan::restructure::read_restructure_options;
+use crate::error::{core_error, invalid_argument};
+use crate::lfq::LfqData;
+
+#[wasm_bindgen]
+extern "C" {
+    /// `ElefanGaOptions` in TypeScript (`lib.rs`), checked when converted.
+    #[wasm_bindgen(typescript_type = "ElefanGaOptions")]
+    pub type ElefanGaOptionsArg;
+}
+
+/// The options of `elefanGa`: TropFishR's arguments of `ELEFAN_GA`, in camelCase, and
+/// `progress` (R's `monitor`, which can only watch).
+const KEYS: [&str; 15] = [
+    "seasonalised",
+    "lowPar",
+    "upPar",
+    "popSize",
+    "maxiter",
+    "run",
+    "pmutation",
+    "pcrossover",
+    "elitism",
+    "ma",
+    "addlSqrt",
+    "agemax",
+    "flaggingOut",
+    "seed",
+    "progress",
+];
+
+/// Fits growth parameters with a genetic algorithm: TropFishR's `ELEFAN_GA(lfq, ...)`, ported
+/// in `parrotfish_core::elefan::elefan_ga`, with `parallel = FALSE` and without plots.
+///
+/// `options` takes `ELEFAN_GA`'s arguments in camelCase, with its defaults: `seasonalised`,
+/// `lowPar`, `upPar` (`{ Linf, K, tAnchor, C, ts }`, any of them), `popSize`, `maxiter`,
+/// `run`, `pmutation`, `pcrossover`, `elitism`, `ma`, `addlSqrt`, `agemax`, `flaggingOut` and
+/// `seed`; and `progress`. Without a `seed`, one is drawn from 32 bits of
+/// `crypto.getRandomValues` (`parrotfish_core::rrandom::seed_from_random_bits`) and reported
+/// in the result, so the run can be repeated. `progress`, a function, is called once per
+/// generation with `{ iter, maxiter, bestFitness, meanFitness, run }`; returning `false`
+/// (exactly) stops the run there, with the result `maxiter` set to that generation would give
+/// (`stop` is `"cancelled"`). An exception it throws stops the run and is rethrown.
+///
+/// Returns `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed,
+/// lowPar, upPar, iter, stop, bestFitness, meanFitness, solution, population, fitness }`
+/// (TypeScript: `GaFit`).
+#[wasm_bindgen(js_name = elefanGa, unchecked_return_type = "GaFit")]
+pub fn elefan_ga(lfq: &LfqData, options: Option<ElefanGaOptionsArg>) -> Result<JsValue, JsValue> {
+    let args = read_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
+    let seed = match args.seed {
+        Some(seed) => seed,
+        None => rrandom::seed_from_random_bits(random_bits()?),
+    };
+    let mut monitor = JsProgress {
+        callback: args.progress,
+        thrown: None,
+    };
+    let result = elefan::elefan_ga(lfq.inner(), &args.options, seed, &mut monitor);
+    if let Some(thrown) = monitor.thrown {
+        return Err(thrown);
+    }
+    let fit = result.map_err(|e| core_error(&e))?;
+    Ok(ga_fit(&fit, seed))
+}
+
+/// What `elefanGa`'s options object holds.
+struct Args {
+    options: ElefanGaOptions,
+    seed: Option<i32>,
+    progress: Option<Function>,
+}
+
+/// `elefanGa`'s options, with TropFishR's defaults for those left out.
+fn read_options(value: &JsValue) -> Result<Args, JsValue> {
+    const WHAT: &str = "elefanGa's options";
+    let mut args = Args {
+        options: ElefanGaOptions::default(),
+        seed: None,
+        progress: None,
+    };
+    let Some(object) = convert::options(value, &KEYS, WHAT)? else {
+        return Ok(args);
+    };
+    let o = &mut args.options;
+    let restructure = read_restructure_options(&object, WHAT)?;
+    (o.ma, o.addl_sqrt) = (restructure.ma, restructure.addl_sqrt);
+    let fit = read_fit_curves_options(&object, WHAT)?;
+    (o.agemax, o.flagging_out) = (fit.agemax, fit.flagging_out);
+
+    let get = |key: &str| convert::get(&object, key, WHAT);
+    let given = |key: &str| get(key).map(|v| (!v.is_undefined()).then_some(v));
+    if let Some(v) = given("seasonalised")? {
+        o.seasonalised = convert::boolean(&v, "seasonalised")?;
+    }
+    o.low_par = params::partial_growth_params(&get("lowPar")?, "lowPar")?;
+    o.up_par = params::partial_growth_params(&get("upPar")?, "upPar")?;
+    if let Some(v) = given("popSize")? {
+        o.pop_size = convert::whole_number(&v, "popSize")?;
+    }
+    if let Some(v) = given("maxiter")? {
+        o.maxiter = convert::whole_number(&v, "maxiter")?;
+    }
+    if let Some(v) = given("run")? {
+        o.run = convert::whole_number(&v, "run")?;
+    }
+    if let Some(v) = given("pmutation")? {
+        o.pmutation = convert::number_arg(&v, "pmutation")?;
+    }
+    if let Some(v) = given("pcrossover")? {
+        o.pcrossover = convert::number_arg(&v, "pcrossover")?;
+    }
+    let elitism = get("elitism")?;
+    if !(elitism.is_undefined() || elitism.is_null()) {
+        o.elitism = Some(convert::whole_number(&elitism, "elitism")?);
+    }
+    let seed = get("seed")?;
+    if !(seed.is_undefined() || seed.is_null()) {
+        args.seed = Some(convert::integer(&seed, "seed")?);
+    }
+    let progress = get("progress")?;
+    if !(progress.is_undefined() || progress.is_null()) {
+        args.progress = Some(
+            progress
+                .dyn_into::<Function>()
+                .map_err(|_| invalid_argument("progress must be a function"))?,
+        );
+    }
+    Ok(args)
+}
+
+/// 32 random bits from `crypto.getRandomValues`, for a seed.
+fn random_bits() -> Result<u32, JsValue> {
+    let unavailable = || {
+        invalid_argument(
+            "no seed was given, and crypto.getRandomValues is not available to draw one",
+        )
+    };
+    let crypto = Reflect::get(&js_sys::global(), &"crypto".into()).map_err(|_| unavailable())?;
+    if !crypto.is_object() {
+        return Err(unavailable());
+    }
+    let get_random_values: Function = Reflect::get(&crypto, &"getRandomValues".into())
+        .ok()
+        .and_then(|f| f.dyn_into().ok())
+        .ok_or_else(unavailable)?;
+    let bits = Uint32Array::new_with_length(1);
+    get_random_values.call1(&crypto, &bits)?;
+    Ok(bits.get_index(0))
+}
+
+/// The core's monitor, calling a JavaScript function, if any, once per generation.
+struct JsProgress {
+    callback: Option<Function>,
+    /// The exception the callback threw, which stopped the run.
+    thrown: Option<JsValue>,
+}
+
+impl GaMonitor for JsProgress {
+    fn generation(&mut self, generation: &GaGeneration<'_>) -> ControlFlow<()> {
+        let Some(callback) = &self.callback else {
+            return ControlFlow::Continue(());
+        };
+        match callback.call1(&JsValue::UNDEFINED, &generation_object(generation)) {
+            // Only false stops, as the Python API's `progress` (`is False`).
+            Ok(stop) if stop.as_bool() == Some(false) => ControlFlow::Break(()),
+            Ok(_) => ControlFlow::Continue(()),
+            Err(thrown) => {
+                self.thrown = Some(thrown);
+                ControlFlow::Break(())
+            }
+        }
+    }
+}
+
+/// `{ iter, maxiter, bestFitness, meanFitness, run }` (TypeScript: `GaProgress`).
+fn generation_object(g: &GaGeneration<'_>) -> JsValue {
+    let object = Object::new();
+    convert::set(&object, "iter", &convert::number(g.iter));
+    convert::set(&object, "maxiter", &convert::number(g.maxiter));
+    convert::set(&object, "bestFitness", &JsValue::from_f64(g.summary.max));
+    convert::set(&object, "meanFitness", &JsValue::from_f64(g.summary.mean));
+    convert::set(&object, "run", &convert::number(g.run));
+    object.into()
+}
+
+/// Why the run stopped, named after the option that stopped it (TypeScript: `GaStop`).
+fn stop_name(stop: GaStop) -> &'static str {
+    match stop {
+        GaStop::Run => "run",
+        GaStop::MaxFitness => "maxFitness",
+        GaStop::MaxIter => "maxiter",
+        GaStop::Cancelled => "cancelled",
+    }
+}
+
+/// The result (TypeScript: `GaFit`): the estimates flat, R's `par`, and the run.
+fn ga_fit(fit: &ElefanGa, seed: i32) -> JsValue {
+    let p = &fit.par;
+    let estimates = [p.linf, p.k, p.t_anchor, p.c, p.ts];
+    let object = params::growth_params_object(&estimates);
+    convert::set(&object, "phiL", &JsValue::from_f64(fit.phi_l));
+    convert::set(&object, "RnMax", &JsValue::from_f64(fit.rn_max));
+    // R's par: C and ts only when seasonalised, then phiL
+    let fitted = if fit.seasonalised { 5 } else { 3 };
+    let par = params::growth_params_object(&estimates[..fitted]);
+    convert::set(&par, "phiL", &JsValue::from_f64(fit.phi_l));
+    convert::set(&object, "par", &par.into());
+    convert::set(&object, "ncohort", &convert::number(fit.ncohort));
+    convert::set(&object, "agemax", &JsValue::from_f64(fit.agemax));
+    convert::set(
+        &object,
+        "seasonalised",
+        &JsValue::from_bool(fit.seasonalised),
+    );
+    convert::set(&object, "seed", &JsValue::from(fit.seed.unwrap_or(seed)));
+    let low_par = params::growth_params_object(&fit.lower);
+    convert::set(&object, "lowPar", &low_par.into());
+    let up_par = params::growth_params_object(&fit.upper);
+    convert::set(&object, "upPar", &up_par.into());
+
+    let ga = &fit.ga;
+    convert::set(&object, "iter", &convert::number(ga.iter));
+    convert::set(&object, "stop", &stop_name(ga.stop).into());
+    let best: Vec<f64> = ga.summary.iter().map(|s| s.max).collect();
+    let mean: Vec<f64> = ga.summary.iter().map(|s| s.mean).collect();
+    convert::set(&object, "bestFitness", &convert::float64_array(&best));
+    convert::set(&object, "meanFitness", &convert::float64_array(&mean));
+    convert::set(&object, "solution", &convert::matrix(ga.solution.view()));
+    convert::set(
+        &object,
+        "population",
+        &convert::matrix(ga.population.view()),
+    );
+    convert::set(&object, "fitness", &convert::float64_array(&ga.fitness));
+    object.into()
+}

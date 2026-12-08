@@ -7,44 +7,23 @@
 
 import { strict as assert } from "node:assert";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const pf = createRequire(import.meta.url)(join(here, "../../pkg-node/parrotfish_wasm.js"));
-const reference = join(here, "../../../../reference");
+import { close, pf, readCases, readWide, reference, sameError } from "./reference.mjs";
+
 const outputs = join(reference, "output/restructure");
-
-const CLOSE_REL = 1e-12;
-const CLOSE_ABS = 1e-12;
-const close = (a, r) => Math.abs(a - r) <= CLOSE_REL * Math.abs(r) + CLOSE_ABS;
 
 // The cases of #16 (the three it names) must be among those run.
 const REQUIRED = ["mock_ma3", "alba_ma7", "synLFQ5_ma11"];
 
-/** The cases file: case, source, MA, addl_sqrt (the quoted `covers` column comes last). */
-function readCases() {
-  const lines = readFileSync(join(reference, "cases/restructure.csv"), "utf8").trim().split("\n");
-  return lines.slice(1).map((line) => {
-    const [name, , ma, addlSqrt] = line.split(",");
-    return { name, ma: Number(ma), addlSqrt: addlSqrt === "TRUE" };
-  });
-}
-
-/** A table R wrote in the wide layout, as { rows, cols, data (row-major) }. */
-function readWide(path) {
-  const lines = readFileSync(path, "utf8").trim().split("\n");
-  const cols = lines[0].split(",").length - 1;
-  const data = [];
-  for (const line of lines.slice(1)) {
-    for (const cell of line.split(",").slice(1)) {
-      data.push(cell === "NA" ? NaN : Number(cell));
-    }
-  }
-  return { rows: lines.length - 1, cols, data };
-}
+/** The cases file: case, source, MA, addl_sqrt, covers. */
+const readRestructureCases = () =>
+  readCases("restructure").map((c) => ({
+    name: c.case,
+    ma: Number(c.MA),
+    addlSqrt: c.addl_sqrt === "TRUE",
+  }));
 
 /** Compares a result with R's at the tiers; returns the number of bit-identical rcounts. */
 function compare(rust, dir) {
@@ -69,21 +48,7 @@ function compare(rust, dir) {
   return { identical, values: rcounts.data.length, aspDiff: Math.abs(rust.asp - asp) };
 }
 
-/** Whether a thrown error is the one R stopped with. */
-function sameError(error, rMessage) {
-  switch (error.kind) {
-    case "InvalidMovingAverage":
-      return rMessage.includes("MA must be an odd integer");
-    case "EmptySample": {
-      const [, index, date] = error.message.match(/^sample (\d+) \(date (\S+)\)/) ?? [];
-      return rMessage.includes(`Sample ${index} (Date: ${date}) contains only zeros`);
-    }
-    default:
-      return false;
-  }
-}
-
-const cases = readCases();
+const cases = readRestructureCases();
 
 test("the cases of #16 are reference cases", () => {
   for (const name of REQUIRED) assert.ok(cases.some((c) => c.name === name), name);

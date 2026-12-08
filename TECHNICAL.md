@@ -32,8 +32,10 @@ results or behaviour.
 
 The Python package exposes `LfqData`, `lfqRestructure` (`parrotfish.elefan.restructure`),
 `lfqFitCurves` (`fit_curves`) and `ELEFAN_GA` (`fit_ga`), and runs their reference cases (18, 38
-and 21) through Python (see "Python API"); `ELEFAN` is not bound yet. The WebAssembly
-package exposes `LfqData` and `lfqRestructure` in JavaScript (see "WebAssembly API").
+and 21) through Python (see "Python API"); `ELEFAN` is not bound yet. The WebAssembly package
+exposes the same in JavaScript (`LfqData`, `lfqRestructure`, `lfqFitCurves`, `elefanGa`), with
+a Web Worker for fitting off the main thread, and runs the same reference cases through
+JavaScript (see "WebAssembly API").
 
 ## Repository layout
 
@@ -85,11 +87,20 @@ crates/
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
     src/lib.rs                the TypeScript types of the API, version()
     src/lfq.rs                the LfqData class
-    src/elefan.rs             lfqRestructure
+    src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
+      restructure.rs          lfqRestructure
+      fit_curves.rs           lfqFitCurves
+      ga.rs                   elefanGa (ELEFAN_GA), its progress callback and the seed
+      params.rs               the growth parameters and their bounds as objects
     src/error.rs              errors as ParrotfishError, with their kind
     src/convert.rs            JavaScript values to Rust and back
+    js/                       the Web Worker, copied into pkg/ by `npm run build:web`
+      elefan-worker.js        the worker's entry point (the web build)
+      elefan-protocol.js      the worker side: runs elefanGa, posts progress, result, error
+      elefan-client.js        ElefanGaWorker, the main-thread side: fit, cancel, stop early
+      *.d.ts                  their TypeScript types, and the message protocol
     tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
-    package.json              npm scripts for those tests, and TypeScript (dev only)
+    package.json              npm scripts for the builds and tests, and TypeScript (dev only)
 .github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
 reference/                    R reference setup and committed outputs (reference/README.md)
   cases/                      the reference cases, a file per TropFishR function
@@ -750,10 +761,11 @@ and before the stopping rules, where R calls `monitor(object)`. The monitor gets
 `GaGeneration`: the generation and `maxiter`, its best and mean fitness, the `run` count, the
 population and its fitness. Returning `ControlFlow::Break(())` stops the run there, with
 `GaStop::Cancelled`; the result is exactly that of a run with `maxiter` set to that generation
-(a unit test checks). A Web Worker (#18) posts the progress and checks a cancel flag in the
-monitor; Python's `fit_ga` calls a `progress` callback and checks for Ctrl-C (see "Python API",
-"The seed, progress and Ctrl-C"). A generation of `ELEFAN_GA` with `popSize = 100` takes
-milliseconds, so cancelling between generations is prompt.
+(a unit test checks). Python's `fit_ga` calls a `progress` callback and checks for Ctrl-C (see
+"Python API", "The seed, progress and Ctrl-C"). JavaScript's `elefanGa` takes the same
+`progress` (returning `false` stops); its Web Worker posts the progress, and stops early when a
+shared flag is set (see "Fitting in a Web Worker"). A generation of `ELEFAN_GA` with
+`popSize = 100` takes milliseconds, so cancelling between generations is prompt.
 
 ## lfqCreate
 
@@ -1233,7 +1245,8 @@ on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch
 
 `parrotfish-wasm` makes the JavaScript API with wasm-bindgen; `wasm-pack` builds it into a
 package (`pkg/`) of the `.wasm` file, its JavaScript glue and the TypeScript types
-(`parrotfish_wasm.d.ts`). The crate converts between JavaScript values and Rust, and calls
+(`parrotfish_wasm.d.ts`), and `npm run build:web` adds the Web Worker of `js/` (see "Fitting
+in a Web Worker"). The crate converts between JavaScript values and Rust, and calls
 `parrotfish-core` for everything else. Names are TropFishR's, in camelCase.
 
 | JavaScript | Rust | R |
@@ -1245,6 +1258,12 @@ package (`pkg/`) of the `.wasm` file, its JavaScript glue and the TypeScript typ
 | `lfq.toArrays()` | | |
 | `lfqRestructure(lfq, { ma, addlSqrt })` | `elefan::lfq_restructure` | `lfqRestructure(lfq, MA, addl.sqrt)` |
 | `{ rcounts, peaksMat, asp, ma, addlSqrt }` | `Restructured` | `rcounts`, `peaks_mat`, `ASP`, `MA`, `addl.sqrt` |
+| `lfqFitCurves(lfq, par, { ma, addlSqrt, agemax, flaggingOut })` | `elefan::lfq_restructure`, then `elefan::lfq_fit_curves` | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax, flagging.out)` |
+| `{ Linf, K, tAnchor, C, ts }` | `GrowthParams`, `PartialGrowthParams` | `par = list(Linf, K, t_anchor, C, ts)`, `low_par`, `up_par` |
+| `{ ESP, fASP, fESP, RnMax, agemax, ncohort, curves: { t, Lt, cohort, relAge }, anchors, hit }` | `FitCurves` | `ESP`, `fASP`, `fESP`, `Rn_max`, `agemax`, `ncohort`, `Lt` (`anchors`, `hit`: R's `tAs`, `hit`, internal) |
+| `elefanGa(lfq, { seasonalised, lowPar, upPar, popSize, maxiter, run, pmutation, pcrossover, elitism, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_ga` | `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)`; `progress` for `monitor` |
+| `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, lowPar, upPar }` | `ElefanGa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the bounds searched (R's internal `min`, `max`) |
+| `{ iter, stop, bestFitness, meanFitness, solution, population, fitness }` (in the same object) | `Ga` | `fit` (not returned by R): `iter`, `summary[, c("max", "mean")]`, `solution`, `population`, `fitness` |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -1253,45 +1272,160 @@ Conventions, which later functions keep:
   and `[rows, columns]` (`data[i * shape[1] + j]`), as `Matrix` in the types. `peaksMat` is a
   matrix of doubles too, exact for its whole numbers. Inputs take a `Float64Array` or a plain
   array of numbers; in counts, `NaN`, `null` and `undefined` are missing. Other typed arrays
-  are rejected.
+  are rejected. A table of R's (`Lt`) is an object of columns, ready for plotting.
 - **Dates** are strings `YYYY-MM-DD`, as in the CSV layout. JavaScript `Date`s are instants, and
   which day one falls on depends on the time zone, so they are not taken.
 - **Options** are an object, with TropFishR's defaults for those left out. An unknown key (`MA`,
-  `addl_sqrt`) is an error rather than ignored, so a misspelt option cannot silently fall back
-  to its default.
-- **Results** are plain objects of numbers, booleans and `Float64Array`s: they can be posted to
-  and from a Web Worker (structured clone, and the arrays' buffers can be transferred), which
-  the fitting functions need (#18). `LfqData` is a class whose data lives in WebAssembly memory;
-  `toArrays()` gives plain arrays to post, and `fromArrays` takes them back. Call `free()` (or
-  `using`, `Symbol.dispose`) when done with an `LfqData`; otherwise the garbage collector's
-  finaliser frees it.
+  `addl_sqrt`, `popsize`) is an error rather than ignored, so a misspelt option cannot silently
+  fall back to its default. `null` is R's `NULL` where R takes one (`agemax`, `elitism`,
+  `lowPar`, `upPar`, `seed`), and means the default.
+- **Names and shapes are the Python API's** (`fit_curves`, `fit_ga`; see "Python API"), with
+  JavaScript's camelCase for its `snake_case`: the growth parameters and the scores keep
+  TropFishR's names, as in R's `par` lists and the literature (`Linf`, `K`, `tAnchor`, `C`,
+  `ts`, `phiL`, `ESP`, `fASP`, `fESP`, `RnMax`: `t_anchor` and `Rn_max` in camelCase), and
+  everything else is camelCase (`bestFitness`, `lowPar`, `relAge`). `lfqRestructure`'s `asp`
+  (#16) stays as it is, as Python's `asp` does. Parameter objects (`par`, `lowPar`, `upPar`)
+  are keyed by those names; any other key is an error, so a misspelt parameter (`linf`) cannot
+  silently take its default, where R ignores it; `par` may carry `phiL`, which `lfqFitCurves`
+  ignores, so `elefanGa`'s `par` can be scored and drawn as it is. `elefanGa` returns the
+  estimates flat (`C` and `ts` 0 when not seasonalised) and as R's `par` (`C` and `ts` only
+  when seasonalised, then `phiL`), the bounds searched as `lowPar` and `upPar`, and the run;
+  not `rcounts`, `peaks_mat` and `ASP`, which `lfqRestructure` gives. `stop` is `"run"`,
+  `"maxFitness"`, `"maxiter"` or `"cancelled"`. `cohort` counts from 0 (an index into
+  `anchors`), as in the core and Python; R's `ct` counts from 1.
+- **The seed** (see "ELEFAN_GA", "The seed"): `seed` is a whole number from -2^31 to 2^31 - 1,
+  as R's `set.seed` takes; -2^31, R's `NA`, throws `InvalidSeed`. Without one, `elefanGa` draws
+  32 bits with `crypto.getRandomValues` (through `js_sys`, from `globalThis.crypto`, which
+  browsers, workers and Node.js 20 have) and turns them into a seed with
+  `rrandom::seed_from_random_bits`; the result's `seed` reports it, so the run can be repeated.
+- **Progress** is a function (`progress`, as in Python; R's `monitor` can only watch) called
+  once per generation with `{ iter, maxiter, bestFitness, meanFitness, run }` (`GaProgress`,
+  Python's dict), where R calls `monitor(object)`. Returning `false` (exactly, as Python's `is
+  False`) stops the run there (`stop` is `"cancelled"`), with the result `maxiter` set to that
+  generation would give; anything else (`undefined`, `true`, `0`) goes on. An exception it
+  throws stops the run and is rethrown as it is.
+- **Results** are plain objects of numbers, strings, booleans, `Float64Array`s and objects of them: they can be
+  posted to and from a Web Worker (structured clone, and the arrays' buffers can be
+  transferred). `LfqData` is a class whose data lives in WebAssembly memory; `toArrays()` gives
+  plain arrays to post, and `fromArrays` takes them back. Call `free()` (or `using`,
+  `Symbol.dispose`) when done with an `LfqData`; otherwise the garbage collector's finaliser
+  frees it.
 - **Errors** are `Error`s with `name` `"ParrotfishError"`, the Rust message, and `kind`:
   the name of the `parrotfish_core::Error` variant (`"EmptySample"`), or `"InvalidArgument"` for
   a JavaScript argument of the wrong type or out of range (a string for `ma`, `ma: 2.5`, a
-  matrix whose `data` and `shape` disagree, a date that does not parse). The kind is taken
+  matrix whose `data` and `shape` disagree, a date that does not parse, a `par` without
+  `tAnchor`, no seed and no `crypto.getRandomValues`). The kind is taken
   from the variant's name (its derived `Debug`), so a variant added to the core has a kind
   without a change to the binding; `ParrotfishErrorKind` in the types lists the kinds the API
-  can throw, and grows with it. An object that is not an `LfqData` where one is expected fails
+  can throw, and grows with it: the fitting functions add `MissingLinf`, `InvalidCohortCount`,
+  `LengthBinsUnsorted`, `InvalidSeed`, `InvalidGaSetting`, `NoFitness` and
+  `TooFewPositiveProbabilities`. An object that is not an `LfqData` where one is expected fails
   in wasm-bindgen's glue, with a plain `Error`. A structured clone of an `Error` keeps `name`
-  and `message` but not `kind`, so a worker posts `{ kind, message }` instead.
+  and `message` but not `kind`, so the worker posts `{ name, kind, message }` instead.
+
+The binding is laid out as the core: a module per TropFishR function under `src/elefan/`, and
+`params.rs` for the growth parameters and their bounds. `ELEFAN` (#12) and `ELEFAN_SA` (#13)
+take the same data, parameters, bounds and restructuring options, so their bindings reuse
+`params.rs`, `read_restructure_options` and `read_fit_curves_options`, return their estimates
+flat and as `par` in the same shape, and `ELEFAN_SA`, whose core will take a monitor too, can
+follow `elefanGa`'s `progress` and worker.
+
+### Fitting in a Web Worker
+
+A fit is one synchronous WebAssembly call: `ELEFAN_GA` with TropFishR's defaults takes a third
+of a second to several seconds (below), during which the thread runs nothing else. On the
+page's main thread that freezes the page, so the web app fits in a Web Worker. The package
+ships one in `js/` (copied into `pkg/` by `npm run build:web`, next to the glue it imports),
+so it is tested with the bindings:
+
+- `elefan-worker.js`, the worker's entry point: loads the module (`init()`) and serves fits. A
+  page starts it with `new Worker(new URL("parrotfish-wasm/elefan-worker.js",
+  import.meta.url), { type: "module" })`, which bundlers such as Vite follow.
+- `elefan-protocol.js`, the worker side (`serveElefanGa(api, scope, ready)`): for each `start`
+  message it runs `elefanGa(LfqData.fromArrays(lfq), options)` with a `progress` function that
+  posts a `progress` message (the `GaProgress`) per generation, then posts `result` or `error`. It takes the
+  module as an argument, so the Node.js tests run it on the `--target nodejs` build in a
+  `worker_threads` worker.
+- `elefan-client.js`, the main-thread side: `new ElefanGaWorker(() => new Worker(...))`, then
+  `fit(lfq, options, { onProgress, signal, stopSignal })`, a promise of the result. One fit
+  runs at a time per `ElefanGaWorker`; a second `fit` while one runs rejects (make another
+  `ElefanGaWorker` to fit in parallel). Errors come back as `Error`s with their `name` and
+  `kind`. It takes a Web Worker or a Node.js `Worker`.
+
+The messages (`elefan-protocol.d.ts`) are `start` (`id`, `lfq` as arrays, `options` without
+`progress`, a function, which a structured clone cannot copy, and an optional `stop` flag) to
+the worker, and `progress`, `result` and `error` (each with the fit's `id`) back; the client's
+`onProgress` takes the place of `progress`. There is no `cancel` message: the worker reads no message
+while a fit runs. Ending a fit early from the main thread needs either a flag the worker can
+read during the call, a `SharedArrayBuffer`, or a fit split into steps that return to the
+worker's event loop between generations. Browsers give `SharedArrayBuffer` only to
+cross-origin isolated pages, which need the `Cross-Origin-Opener-Policy` and
+`Cross-Origin-Embedder-Policy` headers that static hosts such as GitHub Pages cannot set
+(#25). Splitting the fit would need the core's `ga()` to save and resume its state
+(population, fitness, generator, `run` count) between calls. So the client does two things:
+
+| | Cancel (`signal`) | Stop early (`stopSignal`) |
+| --- | --- | --- |
+| How | Terminates the worker; the next fit makes a new one | Sets a flag on a `SharedArrayBuffer` (`Atomics`), which the worker's `progress` reads each generation, returning `false` once it is set |
+| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far (`stop` is `"cancelled"`), that of `maxiter` set to that generation |
+| When | At once, even within a generation (0.3 ms in Chrome, below) | After the current generation (milliseconds) |
+| Needs | Nothing: works on any host and in Node.js | `ElefanGaWorker.canStopEarly`: `SharedArrayBuffer`, so a cross-origin isolated page, or Node.js |
+| Costs | A new worker, which loads and compiles the module again (tens of milliseconds) | |
+
+A page that cannot stop early can still show the best fitness so far from the progress
+messages. A resumable `ga()` would make stopping early work everywhere; it is not needed for
+the web app's first version, and changes the core, so it is left for a ticket of its own.
+
+Times of `ELEFAN_GA` with TropFishR's defaults (`popSize = 100`, `maxiter = 200`, `run = 50`,
+`MA = 5`), measured 2026-12-09 on an Apple M2 Max (`wasm-pack build --release --target web`;
+the median of five runs; in the worker, after a first run that also starts it, and including
+posting the data and the result):
+
+| Run | Native (Rust, `--release`) | Chrome 158, main thread | Chrome 158, worker | Firefox 140, main thread | Firefox 140, worker |
+| --- | --- | --- | --- | --- | --- |
+| synLFQ5, seed 2024 (`elefan_ga_defaults_synLFQ5`, 88 generations) | 230 ms | 355 ms | 355 ms | 420 ms | 542 ms |
+| alba, seed 1 (`elefan_ga_defaults_alba`, 57 generations) | 12.9 ms | 18.4 ms | 18.9 ms | 25.2 ms | 28.6 ms |
+
+WebAssembly runs these 1.4 to 1.8 times slower than native code. In both browsers the
+estimates were identical to R's, and to the main thread's in the worker; cancelling rejected
+at once, with no progress after it, and stopping early gave the result of `maxiter` set to the
+generation it stopped at; on a page that was not cross-origin isolated (Chrome), fits and
+cancelling worked and `canStopEarly` was `false`. The browsers ran headless, from a page served
+locally with and without the isolation headers (not part of the repository or CI).
+
+### Tests
 
 The tests (`crates/parrotfish-wasm/tests/node/`, run with `node --test`) load a Node.js build
-(`wasm-pack build --dev --target nodejs --out-dir pkg-node`): `restructure.test.mjs` runs all
-18 `lfqRestructure` reference cases, `mock_ma3`, `alba_ma7` and `synLFQ5_ma11` among them, through
-the JavaScript API, reading the inputs and R's outputs from `reference/output/restructure/` and
-comparing at the tiers of the Rust tests; each case also goes through `toArrays` and `fromArrays`.
-`api.test.mjs` tests the conversions, the defaults and every error kind. `types.ts` is a
-compile-time test of the types: `tsc` checks that each use of the API type-checks, and that
-each misuse marked `@ts-expect-error` does not. The types use `Symbol.dispose`, so a TypeScript
-project needs TypeScript 5.2 or later with `esnext.disposable` (or `esnext`) in `lib`.
+(`wasm-pack build --dev --target nodejs --out-dir pkg-node`), and compare with R at the tiers
+of the Rust tests, reading the inputs and R's outputs from `reference/output/`
+(`reference.mjs` reads them):
 
-Effect on results: on wasm32, all 18 cases match R, and every `rcounts` value (12444) and `ASP`
-is bit-identical to R (measured 2026-12-09, Node.js 24): `lfqRestructure` calls no maths
-library function but `sqrt`, which IEEE 754 rounds exactly everywhere.
+| File | Tests |
+| --- | --- |
+| `restructure.test.mjs` | All 18 `lfqRestructure` cases, `mock_ma3`, `alba_ma7` and `synLFQ5_ma11` among them; each also through `toArrays` and `fromArrays` |
+| `fitcurves.test.mjs` | All 38 `lfqFitCurves` cases (659 parameter sets, and the curve points of the one-set cases), R's stops as their kinds |
+| `elefan_ga.test.mjs` | The `ELEFAN_GA` cases: everything the Rust test compares but the generator's state; `progress` sees each generation. `elefan_ga_defaults_synLFQ5` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1` (`npm run test:full`); the other 20 run in about 2 s |
+| `api.test.mjs`, `elefan-api.test.mjs` | The conversions, the defaults, the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions) and every error kind |
+| `worker.test.mjs` | `ElefanGaWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread, a drawn seed, errors, one fit at a time, cancelling, stopping early, a worker that fails to load |
+
+`types.ts` is a compile-time test of the types, the worker's included: `tsc` checks that each
+use of the API type-checks, and that each misuse marked `@ts-expect-error` does not. The types
+use `Symbol.dispose`, so a TypeScript project needs TypeScript 5.2 or later with
+`esnext.disposable` (or `esnext`) in `lib`; the worker's types need `dom` (`AbortSignal`).
+
+Effect on results: on wasm32, all 18 `lfqRestructure` cases match R, and every `rcounts` value
+(12444) and `ASP` is bit-identical to R (measured 2026-12-09, Node.js 24): `lfqRestructure`
+calls no maths library function but `sqrt`, which IEEE 754 rounds exactly everywhere. All 38
+`lfqFitCurves` cases and all 21 `ELEFAN_GA` cases match R at their tiers, with the estimates,
+solutions and populations bit-identical; scores and lengths differ in the last bits where the
+maths library does (see "Maths library").
 
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
-one codegen unit): `parrotfish_wasm_bg.wasm` is 170,659 bytes, 79,242 gzipped (`gzip -9`).
+one codegen unit): `parrotfish_wasm_bg.wasm` is 266,731 bytes, 118,777 gzipped (`gzip -9`),
+up from 181,013 and 82,833 on `main` before the fitting functions were bound (measured the
+same way): `lfqFitCurves`, the VBGF, `ga()` and R's generator add 86 KB (36 KB gzipped).
+
 ## catchCurve
 
 `catch_curve(mid_lengths, Catch, &CatchCurveGrowth, &CatchCurveOptions)` ports `catchCurve(param,
@@ -1516,11 +1650,14 @@ cargo test --workspace                                       # everything, parit
 cargo test -p parrotfish-core --test parity -- --nocapture       # parity only, printing the summary
 cat .parity-summary.txt                                      # the summary of the last run
 cd crates/parrotfish-py && uv run maturin develop && uv run pytest   # the Python tests, parity included
+cd crates/parrotfish-wasm && npm run build:node && npm test          # the JavaScript tests, parity included
 ```
 
 The parity test writes its summary, with the R provenance, to `.parity-summary.txt` at the
-repository root (git-ignored). The Python parity tests (see "Python API") pass or fail at the same
-tiers and write no summary: the values are Rust's, so their identical counts are the Rust run's.
+repository root (git-ignored). The Python and JavaScript parity tests (see "Python API" and
+"WebAssembly API") pass or fail at the same tiers and write no summary file: the values are
+Rust's, so their identical counts are the Rust run's on native targets. On wasm32 the maths
+library differs, and the JavaScript tests print their own counts (`node --test` diagnostics).
 
 ## Differences between Rust and R, and how they are handled
 
@@ -1568,7 +1705,7 @@ Effect, measured 2026-11-24 on the 26 VBGF cases (21221 lengths), all within `CL
 | --- | --- | --- |
 | x86_64 Linux, glibc 2.39 (as CI) | 21221/21221 | none |
 | aarch64 macOS | 21188/21221 | Relative 7.1e-15 (45 ulp), at lengths near 0 where `1 - exp(...)` cancels; at most 0.17% of `CLOSE`'s margin |
-| wasm32 (musl's libm) | not measured (the VBGF is not bound to JavaScript yet) | |
+| wasm32 (musl's libm) | Not measured directly (the VBGF is not bound to JavaScript); see `lfqFitCurves`'s curve points below | Relative 1.4e-14 (`lfqFitCurves`'s lengths) |
 
 `M_empirical` (`exp`, `log`, `log10`, `pow`) rounds its estimates to 3 decimals, which hides
 such last-bit differences unless one falls on a rounding boundary: its 464 estimates are
@@ -1583,6 +1720,11 @@ length falls within a maths-library rounding of a bin limit in these cases. One 
 move a whole score in or out of `ESP`; `log` could likewise move the default `agemax` only where
 `ceiling` meets a whole number.
 
+On wasm32 (Rust's port of musl's libm), measured 2026-12-09 through JavaScript (Node.js 24,
+see "WebAssembly API"): 5205 of the 5324 values are bit-identical, all within `CLOSE`. The
+lengths differ by at most 1.4e-14 and the scores by at most 5.6e-17 (`pow`); the cells hit,
+`agemax`, `ncohort` and the curve times are identical.
+
 `ELEFAN_GA` adds C's `log10` (`phiL`) to `lfqFitCurves`'s. The GA itself calls no maths
 function (`+ - * /` only, as `rrandom`), and the fitness reaches its draws only through
 comparisons and the selection probabilities. Effect, measured 2026-12-09 on its 21 cases
@@ -1593,6 +1735,12 @@ estimates, solutions, populations and draws are identical on both. A last-bit di
 change a run only by moving a growth curve across a bin limit or by changing which of two
 individuals scores higher; neither happens in these cases. If one does, the trace diverges from
 that generation, and #10's answer 2 applies: investigate, record it here, replace the seed.
+On wasm32, measured 2026-12-09 through JavaScript on all 21 cases: the estimates, bounds,
+`ncohort`, `agemax`, generations, solutions and populations are identical to R, and 5905 of
+the 6008 values compared (the generator's state is not exposed to JavaScript) are
+bit-identical: the others are fitness values (`pow`, at most 1.1e-16) and `phiL` (`log10`,
+4.4e-16), all within `CLOSE`. The estimates of the two default runs timed in "Fitting in a Web
+Worker" are identical to R in Chrome 158 and Firefox 140 too.
 
 `ELEFAN` adds C's `exp` for its default `K` grid, `exp` and `sin` in the cross method's
 lookup, and `log10` for `phiL`, to `lfqFitCurves`'s. Effect, measured 2026-12-09 on its 25 cases
@@ -1931,12 +2079,13 @@ is followed), and the decisions taken for the ports still to come.
   `extension-module` feature is enabled by maturin only. `parrotfish-py` has no Rust test
   harness (`test = false`), since one would link libpython; clippy still checks it.
 - WebAssembly: wasm-pack 0.15.1, which fetches the wasm-bindgen of `Cargo.lock` and wasm-opt.
-  `wasm-pack build crates/parrotfish-wasm --target web` writes the package to
-  `crates/parrotfish-wasm/pkg` (git-ignored). Its tests need Node.js 20 or later, and npm only
-  for TypeScript (pinned in `crates/parrotfish-wasm/package-lock.json`, installed in the crate's
-  `node_modules`, never globally): in `crates/parrotfish-wasm`, `npm ci`, then `npm run
-  build:node` (a debug build for Node.js, in `pkg-node/`, git-ignored), `npm test` and `npm run
-  typecheck`.
+  In `crates/parrotfish-wasm`, `npm run build:web` (`wasm-pack build --release --target web`,
+  then the Web Worker of `js/` copied in) writes the package to `pkg/` (git-ignored). Its tests
+  need Node.js 20 or later, and npm only for TypeScript (pinned in
+  `crates/parrotfish-wasm/package-lock.json`, installed in the crate's `node_modules`, never
+  globally): in `crates/parrotfish-wasm`, `npm ci`, then `npm run build:node` (a debug build for
+  Node.js, in `pkg-node/`, git-ignored), `npm test` (`npm run test:full` adds the slow
+  `ELEFAN_GA` case) and `npm run typecheck`.
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
 
 ### Continuous integration
@@ -1961,7 +2110,7 @@ as steps of this job, not as new jobs.
 | Python tests | `uv run --locked pytest`: conversions, errors, fits, and the reference cases of `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA` but the one marked `slow` |
 | Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
 | wasm-pack | `taiki-e/install-action` installs the prebuilt wasm-pack 0.15.1 |
-| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests) and `npm run typecheck`; Node.js is the runner's |
+| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests: R parity of `lfqRestructure`, `lfqFitCurves` and 20 of the 21 `ELEFAN_GA` cases, and the Web Worker in `worker_threads`) and `npm run typecheck`; Node.js is the runner's |
 
 | When | Runs? |
 | --- | --- |

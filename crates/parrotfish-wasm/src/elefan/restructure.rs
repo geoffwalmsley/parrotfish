@@ -1,7 +1,7 @@
-//! ELEFAN ([`parrotfish_core::elefan`]): `lfqRestructure`.
+//! `lfqRestructure`.
 
 use js_sys::Object;
-use parrotfish_core::elefan::{self, RestructureOptions};
+use parrotfish_core::elefan::{self, RestructureOptions, Restructured};
 use wasm_bindgen::prelude::*;
 
 use crate::convert;
@@ -29,6 +29,11 @@ pub fn lfq_restructure(
 ) -> Result<JsValue, JsValue> {
     let options = restructure_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
     let r = elefan::lfq_restructure(lfq.inner(), options).map_err(|e| core_error(&e))?;
+    Ok(restructured(&r))
+}
+
+/// `{ rcounts, peaksMat, asp, ma, addlSqrt }` (TypeScript: `Restructured`).
+fn restructured(r: &Restructured) -> JsValue {
     let object = Object::new();
     convert::set(&object, "rcounts", &convert::matrix(r.rcounts.view()));
     // Exact: a run number is a usize, and wasm32's usize is 32 bits.
@@ -38,22 +43,32 @@ pub fn lfq_restructure(
     convert::set(&object, "asp", &JsValue::from_f64(r.asp));
     convert::set(&object, "ma", &convert::number(r.ma));
     convert::set(&object, "addlSqrt", &JsValue::from_bool(r.addl_sqrt));
-    Ok(object.into())
+    object.into()
 }
 
 /// `{ ma, addlSqrt }`, with TropFishR's defaults for those left out.
 fn restructure_options(value: &JsValue) -> Result<RestructureOptions, JsValue> {
     const WHAT: &str = "lfqRestructure's options";
+    match convert::options(value, &["ma", "addlSqrt"], WHAT)? {
+        Some(object) => read_restructure_options(&object, WHAT),
+        None => Ok(RestructureOptions::default()),
+    }
+}
+
+/// `ma` and `addlSqrt` of an options object whose keys have been checked, with TropFishR's
+/// defaults (5, `false`) for those left out. The fitting functions take them too.
+pub(crate) fn read_restructure_options(
+    object: &Object,
+    what: &str,
+) -> Result<RestructureOptions, JsValue> {
     let mut options = RestructureOptions::default();
-    if let Some(object) = convert::options(value, &["ma", "addlSqrt"], WHAT)? {
-        let ma = convert::get(&object, "ma", WHAT)?;
-        if !ma.is_undefined() {
-            options.ma = convert::whole_number(&ma, "ma")?;
-        }
-        let addl_sqrt = convert::get(&object, "addlSqrt", WHAT)?;
-        if !addl_sqrt.is_undefined() {
-            options.addl_sqrt = convert::boolean(&addl_sqrt, "addlSqrt")?;
-        }
+    let ma = convert::get(object, "ma", what)?;
+    if !ma.is_undefined() {
+        options.ma = convert::whole_number(&ma, "ma")?;
+    }
+    let addl_sqrt = convert::get(object, "addlSqrt", what)?;
+    if !addl_sqrt.is_undefined() {
+        options.addl_sqrt = convert::boolean(&addl_sqrt, "addlSqrt")?;
     }
     Ok(options)
 }

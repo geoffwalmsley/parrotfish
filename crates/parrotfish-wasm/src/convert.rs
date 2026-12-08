@@ -146,6 +146,49 @@ pub fn boolean(value: &JsValue, what: &str) -> Result<bool, JsValue> {
         .ok_or_else(|| invalid_argument(&format!("{what} must be true or false")))
 }
 
+/// A number argument: any JavaScript number, `NaN` (R's `NA`) and infinities included.
+pub fn number_arg(value: &JsValue, what: &str) -> Result<f64, JsValue> {
+    value.as_f64().ok_or_else(|| {
+        invalid_argument(&format!("{what} must be a number, got {}", describe(value)))
+    })
+}
+
+/// An optional number: `undefined` and `null` (R's `NULL`) are `None`.
+pub fn optional_number(value: &JsValue, what: &str) -> Result<Option<f64>, JsValue> {
+    if value.is_undefined() || value.is_null() {
+        Ok(None)
+    } else {
+        number_arg(value, what).map(Some)
+    }
+}
+
+/// A whole number from -2^31 to 2^31 - 1, as R's `set.seed` takes (an R integer; -2^31 is
+/// R's `NA`, which the core rejects).
+pub fn integer(value: &JsValue, what: &str) -> Result<i32, JsValue> {
+    value.as_f64().and_then(to_integer).ok_or_else(|| {
+        invalid_argument(&format!(
+            "{what} must be a whole number from -2147483648 to 2147483647, got {}",
+            describe(value)
+        ))
+    })
+}
+
+/// A number that is a whole number in `i32`'s range, as an `i32`.
+pub fn to_integer(v: f64) -> Option<i32> {
+    if !(v >= f64::from(i32::MIN) && v <= f64::from(i32::MAX) && v.fract() == 0.0) {
+        return None;
+    }
+    // In range and whole, so exact.
+    #[allow(clippy::cast_possible_truncation)]
+    let n = v as i32;
+    Some(n)
+}
+
+/// A `Float64Array` copy of a slice.
+pub fn float64_array(values: &[f64]) -> JsValue {
+    Float64Array::from(values).into()
+}
+
 /// A whole-number argument (a count or a size), at least 0.
 pub fn whole_number(value: &JsValue, what: &str) -> Result<usize, JsValue> {
     value.as_f64().and_then(to_whole_number).ok_or_else(|| {
@@ -229,6 +272,23 @@ mod tests {
         assert_eq!(to_whole_number(4_294_967_295.0), Some(4_294_967_295));
         for v in [-1.0, 2.5, f64::NAN, f64::INFINITY, 4_294_967_296.0] {
             assert_eq!(to_whole_number(v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn integers() {
+        assert_eq!(to_integer(0.0), Some(0));
+        assert_eq!(to_integer(-0.0), Some(0));
+        assert_eq!(to_integer(-2_147_483_648.0), Some(i32::MIN));
+        assert_eq!(to_integer(2_147_483_647.0), Some(i32::MAX));
+        for v in [
+            2_147_483_648.0,
+            -2_147_483_649.0,
+            1.5,
+            f64::NAN,
+            f64::INFINITY,
+        ] {
+            assert_eq!(to_integer(v), None, "{v}");
         }
     }
 

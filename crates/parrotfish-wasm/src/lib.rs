@@ -4,8 +4,15 @@
 //!
 //! - [`LfqData`]: length-frequency data, read from CSV text in the wide layout
 //!   (`LfqData.fromCsv`) or from arrays (`LfqData.fromArrays`), and back to arrays.
-//! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::lfq_restructure`]): TropFishR's
-//!   `lfqRestructure`.
+//! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
+//!   TropFishR's `lfqRestructure`.
+//! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
+//!   set of growth parameters (`lfqFitCurves`), with the curves' points for plotting.
+//! - `elefanGa(lfq, options)` ([`elefan::ga::elefan_ga`]): `ELEFAN_GA`, with a `progress`
+//!   callback that can stop the run, and a seed drawn when none is given.
+//!
+//! The package also ships a Web Worker that runs `elefanGa` off the main thread
+//! (`js/elefan-worker.js`, `js/elefan-client.js`; TECHNICAL.md, "Fitting in a Web Worker").
 //!
 //! Results are plain objects of numbers and `Float64Array`s, matrices as `{ data, shape }` in
 //! row-major order, so they can be posted to and from a Web Worker. Errors are JavaScript
@@ -95,6 +102,194 @@ export interface Restructured {
 }
 
 /**
+ * Growth parameters of the seasonalised VBGF, keyed by TropFishR's names (`t_anchor` in
+ * camelCase), as R's `par` list and the Python API's dicts: what `lfqFitCurves` scores, and the
+ * bounds of `elefanGa`.
+ */
+export interface GrowthPar {
+  /** `Linf`: the asymptotic length. */
+  Linf?: number | null;
+  /** `K`: the growth coefficient, per year. */
+  K?: number | null;
+  /** `t_anchor`: the time of year (0 to 1) at which the cohorts have length 0. */
+  tAnchor?: number | null;
+  /** `C`: the amplitude of the seasonal oscillation. Default 0 (none). */
+  C?: number | null;
+  /** `ts`: the onset of the seasonal oscillation. Default 0. */
+  ts?: number | null;
+}
+
+/** The parameters `lfqFitCurves` scores: `Linf`, `K` and `tAnchor` required. */
+export interface ScoredPar extends GrowthPar {
+  Linf: number;
+  K: number;
+  tAnchor: number;
+  /** `phiL`: ignored, so that `GaFit.par` can be scored as it is. */
+  phiL?: number;
+}
+
+/** R's `par` of `ELEFAN_GA`: the parameters fitted (`C` and `ts` when seasonalised), and `phiL`. */
+export interface FittedPar {
+  Linf: number;
+  K: number;
+  tAnchor: number;
+  C?: number;
+  ts?: number;
+  /** `phiL`: the growth performance index, `log10(K) + 2 * log10(Linf)`. */
+  phiL: number;
+}
+
+/** Options of `lfqFitCurves`, with TropFishR's defaults. */
+export interface FitCurvesOptions extends RestructureOptions {
+  /** `agemax`: the oldest relative age drawn, in years. Default: the age at 95% of `Linf`. */
+  agemax?: number | null;
+  /** `flagging.out`: count each positive peak at most once. Default `true`. */
+  flaggingOut?: boolean;
+}
+
+/**
+ * The points of the growth curves (R: `Lt`), a column each: one point per cohort at each
+ * sampling time and at the last one plus 0.2 years, cohort by cohort; negative lengths dropped.
+ */
+export interface Curves {
+  /** `t`: the time, as a decimal year. */
+  t: Float64Array;
+  /** `Lt`: the length at that time. */
+  Lt: Float64Array;
+  /** The cohort, an index into `anchors` (from 0; R's `ct` counts from 1). */
+  cohort: Float64Array;
+  /** `rel.age`: the time since the cohort's anchor. */
+  relAge: Float64Array;
+}
+
+/** The score of a set of growth parameters (R: what `lfqFitCurves` adds to `lfq`). */
+export interface CurveFit {
+  /** `ESP`: the explained sum of peaks. */
+  ESP: number;
+  /** `fASP`: `ESP / ASP`. */
+  fASP: number;
+  /** `fESP`: `10^(ESP / ASP) / 10`, the score ELEFAN maximises. */
+  fESP: number;
+  /** `Rn_max`: the same as `fESP`. */
+  RnMax: number;
+  /** `agemax`: the oldest relative age drawn. */
+  agemax: number;
+  /** `ncohort`: the number of cohorts. */
+  ncohort: number;
+  /** `Lt`: the curves' points, for plotting. */
+  curves: Curves;
+  /** The anchor times of the cohorts, as decimal years (R: `tAs`, internal). */
+  anchors: Float64Array;
+  /** The cells scored, and how often, shaped like the catch matrix (R: `hit`, internal). */
+  hit: Matrix;
+}
+
+/** A generation of the genetic algorithm, as `progress` sees it. */
+export interface GaProgress {
+  /** The generation, from 1. */
+  iter: number;
+  /** `maxiter`. */
+  maxiter: number;
+  /** The best fitness (score) of the generation. */
+  bestFitness: number;
+  /** The mean fitness of the generation. */
+  meanFitness: number;
+  /** How many generations so far had the best fitness so far; the run stops when it reaches `run`. */
+  run: number;
+}
+
+/**
+ * Called once per generation, before the stopping rules. Returning `false` (exactly) stops the
+ * run there (`stop` is `"cancelled"`), with the result `maxiter` set to that generation would
+ * give; anything else goes on. An exception stops the run and is rethrown.
+ */
+export type GaProgressCallback = (generation: GaProgress) => boolean | void;
+
+/** Options of `elefanGa`: the arguments of TropFishR's `ELEFAN_GA`, with its defaults. */
+export interface ElefanGaOptions extends FitCurvesOptions {
+  /** `seasonalised`: fit `C` and `ts` too. Default `false`. */
+  seasonalised?: boolean;
+  /**
+   * `low_par`: lower bounds. Defaults: `Linf` half the last mid-length, `K` 0.01, `tAnchor`,
+   * `C` and `ts` 0.
+   */
+  lowPar?: GrowthPar | null;
+  /** `up_par`: upper bounds. Defaults: `Linf` 1.5 times the last mid-length, the rest 1. */
+  upPar?: GrowthPar | null;
+  /** `popSize`: default 100. */
+  popSize?: number;
+  /** `maxiter`: default 200. */
+  maxiter?: number;
+  /** `run`: stop after this many generations without improvement. Default 50. */
+  run?: number;
+  /** `pmutation`: default 0.1. */
+  pmutation?: number;
+  /** `pcrossover`: default 0.8. */
+  pcrossover?: number;
+  /** `elitism`: default `max(1, round(popSize * 0.05))`, R's rounding. */
+  elitism?: number | null;
+  /**
+   * `seed`: a whole number from -2147483648 to 2147483647 (R's `set.seed`); the same seed
+   * gives TropFishR's result. Default: drawn with `crypto.getRandomValues`, and reported.
+   */
+  seed?: number | null;
+  /** Called with each generation; can stop the run (R's `monitor` can only watch). */
+  progress?: GaProgressCallback | null;
+}
+
+/** Why the genetic algorithm stopped: the option that stopped it, or `progress`. */
+export type GaStop = "run" | "maxFitness" | "maxiter" | "cancelled";
+
+/**
+ * What `elefanGa` returns: TropFishR's `ELEFAN_GA` estimates, flat and as R's `par`, and the
+ * genetic algorithm's run, which R does not return. The keys of the Python API's `fit_ga`.
+ */
+export interface GaFit {
+  /** `Linf`: the asymptotic length. */
+  Linf: number;
+  /** `K`: the growth coefficient, per year. */
+  K: number;
+  /** `t_anchor`. */
+  tAnchor: number;
+  /** `C`; 0 when not seasonalised. */
+  C: number;
+  /** `ts`; 0 when not seasonalised. */
+  ts: number;
+  /** `phiL`: the growth performance index, `log10(K) + 2 * log10(Linf)`. */
+  phiL: number;
+  /** `Rn_max`: the best score (`fESP`). */
+  RnMax: number;
+  /** R's `par`, which `lfqFitCurves` takes as it is. */
+  par: FittedPar;
+  /** `ncohort`, from `lfqFitCurves` at `par`. */
+  ncohort: number;
+  /** `agemax`, from `lfqFitCurves` at `par`. */
+  agemax: number;
+  /** Whether `C` and `ts` were fitted. */
+  seasonalised: boolean;
+  /** The seed the run started from: the one given, or the one drawn. */
+  seed: number;
+  /** The lower bounds searched. */
+  lowPar: GrowthPar;
+  /** The upper bounds searched. */
+  upPar: GrowthPar;
+  /** The generations run. */
+  iter: number;
+  /** Why the run stopped. */
+  stop: GaStop;
+  /** The best score of each generation (R: `fit@summary[, "max"]`). */
+  bestFitness: Float64Array;
+  /** The mean score of each generation (R: `fit@summary[, "mean"]`). */
+  meanFitness: Float64Array;
+  /** The best individuals of the last generation, a row each (`Linf`, `K`, `tAnchor`, then `C`, `ts`); `par` is the first. */
+  solution: Matrix;
+  /** The last generation, a row per individual. */
+  population: Matrix;
+  /** The last generation's scores (`NaN` where missing). */
+  fitness: Float64Array;
+}
+
+/**
  * What went wrong, by the name of the Rust error (`parrotfish_core::Error`), or
  * `"InvalidArgument"` for a JavaScript argument of the wrong type or out of range.
  */
@@ -106,7 +301,14 @@ export type ParrotfishErrorKind =
   | "InvalidMidLength"
   | "InvalidCount"
   | "InvalidMovingAverage"
-  | "EmptySample";
+  | "EmptySample"
+  | "MissingLinf"
+  | "InvalidCohortCount"
+  | "LengthBinsUnsorted"
+  | "InvalidSeed"
+  | "InvalidGaSetting"
+  | "NoFitness"
+  | "TooFewPositiveProbabilities";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`
