@@ -171,14 +171,15 @@ The `lfqcreate_*.csv` files in `input/` are simulated in R with fixed seeds by
 `./simulate_measurements.sh`, which uses the same image): the example of `lfqCreate.R`, the raw
 data of TropFishR's tests (and its mm and m versions), and cohorts growing by a VBGF, in cm and in
 m, with frequencies, unsorted rows, zero and missing lengths and missing dates. The others
-(`lfqcreate_boundaries.csv`, `lfqcreate_digits.csv`, `lfqcreate_seq_fuzz.csv` and the inputs on
-which R stops) are written by hand. The files are committed; rerun the script only to add or
+(`lfqcreate_boundaries.csv`, `lfqcreate_digits.csv`, `lfqcreate_seq_fuzz.csv`,
+`lfqcreate_long_double.csv` and the inputs on which R stops) are written by hand. The files are committed; rerun the script only to add or
 change a data set.
 
 Cases cover the example and tests of `lfqCreate.R`, the vignette's files, every argument, bin
 sizes that are not exact in binary (0.1, 0.3, 0.7) with lengths on their breaks, lengths in mm
-and m, `seq()`'s fuzz, lengths and plus groups that R rounds to 15 significant digits, missing
-frequencies, and every way `lfqCreate` stops.
+and m, `seq()`'s fuzz, lengths and plus groups that R rounds to 15 significant digits, lengths
+and plus groups where R's long-double `as.character()` and `as.numeric()` differ from correct
+rounding, missing frequencies, and every way `lfqCreate` stops.
 
 ### elefan_ga
 
@@ -256,8 +257,9 @@ few seconds in the image, so the default grid of 11 `Linf` by 100 `K` is covered
 
 The `lfqmodify_*.csv` files in `input/` are written by hand: fractional counts with a missing
 one and samples out of order (`lfqmodify_fractions.csv`), one sample, two samples of one date,
-a negative mid-length, only zeros, only zeros and a missing count, and mid-lengths 0.1 apart
-(`lfqmodify_inexact.csv`).
+a negative mid-length, only zeros, only zeros and a missing count, mid-lengths 0.1 apart
+(`lfqmodify_inexact.csv`), and a mid-length R reads one ulp off the nearest double
+(`lfqmodify_long_double.csv`).
 
 Cases cover the examples and tests of `lfqModify.R` and the calls of the vignettes (`synLFQ4`,
 `synLFQ5`, `synLFQ7`), `alba` and the four years of `synLFQ8`; each argument alone and in
