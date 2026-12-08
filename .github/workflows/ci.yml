@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   check:
-    name: fmt, clippy, tests, wasm32
+    name: fmt, clippy, tests, wasm32, python
     # Draft pull requests start no run; marking one ready for review does.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
@@ -73,3 +73,32 @@ jobs:
 
       - name: parrotfish-core compiles to wasm32
         run: cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked
+
+      # The Python package (crates/parrotfish-py): uv runs the dev tools its uv.lock pins, and
+      # maturin builds the module (debug profile) into crates/parrotfish-py/.venv.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: true
+          cache-dependency-glob: crates/parrotfish-py/uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Python lint and format (ruff)
+        working-directory: crates/parrotfish-py
+        run: |
+          uv run --locked ruff check --output-format github
+          uv run --locked ruff format --check
+
+      - name: Python package builds (maturin develop)
+        working-directory: crates/parrotfish-py
+        run: |
+          uv run --locked python --version
+          uv run --locked maturin develop --locked
+
+      - name: Python tests (pytest, R parity through Python)
+        working-directory: crates/parrotfish-py
+        run: uv run --locked pytest
+
+      - name: Python type stubs match the module (stubtest)
+        working-directory: crates/parrotfish-py
+        run: uv run --locked python -m mypy.stubtest parrotfish

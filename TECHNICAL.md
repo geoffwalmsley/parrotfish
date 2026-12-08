@@ -21,7 +21,9 @@ results or behaviour.
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `ELEFAN_GA`, `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
 
-The binding crates are stubs that only expose the version; Phase 3 adds their APIs.
+The Python package exposes `LfqData` and `lfqRestructure` (`parrotfish.elefan.restructure`), and
+runs `lfqRestructure`'s 18 reference cases through Python (see "Python API"). The WebAssembly
+crate is a stub that only exposes the version.
 
 ## Repository layout
 
@@ -49,6 +51,13 @@ crates/
     tests/parity/ga_replay.rs a test-only replay of GA::ga(), draw for draw
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
+    src/lib.rs                the module _core and ParrotfishError
+    src/convert.rs            numpy and Python objects to and from parrotfish-core's types
+    src/lfq.rs                LfqData
+    src/elefan.rs             restructure
+    python/parrotfish/        the package: __init__.py, elefan.py, _core.pyi (types), py.typed
+    tests/                    pytest: conversions, errors, and R parity of restructure
+    pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack
 .github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
 reference/                    R reference setup and committed outputs (reference/README.md)
@@ -597,6 +606,63 @@ Lengths on a break (10, 11, 13, 14) are in the class above it. The class 13.5 of
 0, although 13 has 2 fish, because 13.5 has a missing frequency. With the plus group 13.5, the
 class 13.5 has 1 and 1 (`lfqcreate_boundaries_plus`).
 
+## Python API
+
+`crates/parrotfish-py` builds the `parrotfish` package: a native module, `parrotfish._core`
+(PyO3, abi3 for Python 3.10 and later), and pure-Python modules that re-export its names by
+family. The binding converts and does no arithmetic: every number comes from `parrotfish-core`.
+
+| TropFishR | Python | Rust |
+| --- | --- | --- |
+| `lfq` object | `parrotfish.LfqData(mid_lengths, dates, catch)` | `LfqData::new` |
+| the wide CSV (no R counterpart) | `LfqData.from_csv(path or file)`, `LfqData.from_csv_text(text)` | `LfqData::from_csv_reader` |
+| a wide `data.frame` (no R counterpart) | `LfqData.from_pandas(frame)`: mid-lengths as the index, dates as the columns | `LfqData::new` |
+| `lfq$midLengths`, `lfq$dates`, `lfq$catch` | `.mid_lengths`, `.dates`, `.catch` (new numpy arrays) | `mid_lengths()`, `dates()`, `catch()` |
+| `lfqRestructure(lfq, MA = 5, addl.sqrt = FALSE)` | `parrotfish.elefan.restructure(lfq, ma=5, addl_sqrt=False)` | `elefan::lfq_restructure` |
+| `stop()` | `parrotfish.ParrotfishError`, a `ValueError`, with the Rust message | `parrotfish_core::Error` |
+
+Names are Python's (`snake_case`); docstrings give TropFishR's. `restructure` returns a
+dictionary, as the project brief asks: `rcounts` (float64), `peaks_mat` (int64), `asp`, `ma`
+and `addl_sqrt`, a `TypedDict` (`parrotfish.elefan.Restructured`) for type checkers.
+
+### Conversions
+
+- **Arrays** go through `numpy.asarray(x, dtype="float64")`, so lists, any numeric dtype, any
+  memory order or strides (Fortran order, slices, negative strides, big-endian) are accepted and
+  copied into the row-major `ndarray` `LfqData` holds. NaN, `None` and the masked values of a
+  masked array are missing counts (R's `NA`); `from_pandas` reads `pandas.NA` as missing too.
+- **Dates** go through `numpy.asarray(x, dtype="datetime64")`: `datetime.date`,
+  `datetime.datetime`, `numpy.datetime64` of any unit, ISO 8601 strings and pandas timestamps.
+  Each must be a whole day, as R's `Date`: a time of day other than midnight, `NaT`, and a month
+  or year without its day raise `ParrotfishError` rather than being cut to the day. `.dates`
+  returns `datetime64[D]`.
+- **Outputs** are new arrays the caller owns, so changing one changes nothing in `LfqData`, which
+  is immutable. `LfqData` pickles (as its constructor's arguments).
+- **Errors:** `ParrotfishError` for invalid data, a CSV not in the wide layout, and every
+  `parrotfish_core::Error`; `TypeError` for an argument of the wrong type (`ma=3.0`,
+  `from_pandas` of a list); `OSError` (such as `FileNotFoundError`) when a file cannot be read.
+  A negative `ma`, which Rust cannot represent (`usize`), raises `ParrotfishError` with the
+  message of an even one.
+- `restructure` releases the GIL while it computes.
+
+### Layout for later slices
+
+`_core` is flat (`LfqData`, `ParrotfishError`, `restructure`); each family of methods is a
+Python module that re-exports its functions, as `parrotfish-core` has a module per family:
+`parrotfish.elefan` now, `parrotfish.mortality` for `M_empirical` later. The fitting functions
+(#17) take an `LfqData` and return dictionaries in the same way. `_core.pyi` types `_core` and
+must change with it; CI checks it against the built module (mypy's `stubtest`).
+
+### Tests
+
+`crates/parrotfish-py/tests` (pytest) tests the conversions and errors, and runs the 18
+`lfqRestructure` cases through Python at the tiers of "Tolerance tiers"
+(`test_parity_restructure.py`, reading `reference/cases/restructure.csv` and
+`reference/output/restructure/`): `peaks_mat` and the scores' signs `EXACT`, `rcounts` and `ASP`
+`CLOSE`, and R's stops as `ParrotfishError` with the matching message. The same 18 inputs read
+through numpy arrays and `from_pandas` give the data `from_csv` reads. The wheel was also tested
+on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch64 macOS).
+
 ## Parity testing
 
 ### Reference outputs
@@ -663,10 +729,12 @@ identical counts and the unit tests catch a change there, not the tier.
 cargo test --workspace                                       # everything, parity included
 cargo test -p parrotfish-core --test parity -- --nocapture       # parity only, printing the summary
 cat .parity-summary.txt                                      # the summary of the last run
+cd crates/parrotfish-py && uv run maturin develop && uv run pytest   # the Python tests, parity included
 ```
 
 The parity test writes its summary, with the R provenance, to `.parity-summary.txt` at the
-repository root (git-ignored).
+repository root (git-ignored). The Python parity tests (see "Python API") pass or fail at the same
+tiers and write no summary: the values are Rust's, so their identical counts are the Rust run's.
 
 ## Differences between Rust and R, and how they are handled
 
@@ -770,7 +838,7 @@ nonsense from:
 | No length classes or no samples; shapes that disagree | Not checked | `EmptyData`, `ShapeMismatch` |
 | Mid-lengths not finite or not strictly increasing | Not checked; `lfqFitCurves` derives its length bins from them | `InvalidMidLength` |
 | Negative or infinite counts | Not checked; scored like any other count | `InvalidCount` |
-| `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`) |
+| `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`); Python raises `ParrotfishError` (negative) or `TypeError` |
 | `K` or `Linf` left out of `VBGF`'s `param` | Stops ("Please provide a K parameter", "You have to provide either Linf or Winf.") | Not representable: `VbgfParams::new` takes both |
 | An unknown name in `M_empirical`'s `method` (a typo such as `"Then_max"`) | Adds an NA row, silently | Not representable: `EmpiricalMethod` lists the 12 methods, and `from_r_name` returns `None` for any other name |
 | `M_empirical`'s inputs other than `Bl` as vectors | Recycled, or an error when the matrix is filled ("number of items to replace ...") | Not representable: one `f64` each |
@@ -876,10 +944,15 @@ is followed), and the decisions taken for the ports still to come.
 - Before committing: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo test --workspace`, and for doc comments `RUSTDOCFLAGS="-D warnings" cargo doc
   --no-deps -p parrotfish-core`. CI runs the same checks (see below).
-- Python wheel: `cd crates/parrotfish-py && uvx maturin build --release` (abi3, Python 3.10 and
-  later). PyO3's `extension-module` feature is enabled by maturin only. `parrotfish-py` has no
-  Rust test harness (`test = false`), since one would link libpython; clippy still checks it,
-  and its Python tests come with the Python API (#15).
+- Python, from `crates/parrotfish-py`, through uv only (nothing installed globally):
+  `uv run maturin develop` builds the module (debug profile) into `.venv`; then `uv run pytest`,
+  `uv run ruff check`, `uv run ruff format --check` and `uv run python -m mypy.stubtest
+  parrotfish` (the stubs against the module). `uv.lock` pins the dev tools. The project sets
+  `tool.uv.package = false`, so `uv run` never starts a (release) build of its own; `uv sync`,
+  being exact, uninstalls the module, so run `maturin develop` again after it. The wheel: `uvx
+  maturin build --release` (abi3, Python 3.10 and later; numpy 1.24 and later). PyO3's
+  `extension-module` feature is enabled by maturin only. `parrotfish-py` has no Rust test
+  harness (`test = false`), since one would link libpython; clippy still checks it.
 - WebAssembly: `wasm-pack build crates/parrotfish-wasm --target web` (writes `crates/parrotfish-wasm/pkg`,
   git-ignored).
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
@@ -888,8 +961,8 @@ is followed), and the decisions taken for the ports still to come.
 
 `.github/workflows/ci.yml` is one job on `ubuntu-24.04` (#6). The repository is private, so
 Actions minutes are billed: Linux runners are the cheapest, and each job's time is rounded up to
-whole minutes, so one job with sequential steps costs least. Later checks (Python tests, the web
-app) are added as steps of this job, not as new jobs.
+whole minutes, so one job with sequential steps costs least. Later checks (the web app) are added
+as steps of this job, not as new jobs.
 
 | Step | Command |
 | --- | --- |
@@ -900,6 +973,11 @@ app) are added as steps of this job, not as new jobs.
 | Tests | `cargo test --workspace --locked`, unit and R parity; the parity summary goes to the run's summary page |
 | Docs | `cargo doc --no-deps -p parrotfish-core --locked` with `RUSTDOCFLAGS=-D warnings`: broken intra-doc links (to private items too) and stray HTML in doc comments fail |
 | WebAssembly | `cargo check -p parrotfish-core --target wasm32-unknown-unknown --locked` |
+| uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |
+| Python lint | `uv run --locked ruff check`, `uv run --locked ruff format --check` |
+| Python build | `uv run --locked maturin develop --locked` (debug profile, into `crates/parrotfish-py/.venv`) |
+| Python tests | `uv run --locked pytest`: conversions, errors, and `lfqRestructure`'s 18 cases |
+| Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
 
 | When | Runs? |
 | --- | --- |
