@@ -258,9 +258,11 @@ pub enum Error {
     },
 
     /// The plus group is not one of the mid-lengths (after R rounds it to 15 significant
-    /// digits). R: `lfqCreate` stops with "argument of length 0".
+    /// digits). R: `lfqCreate` stops with "argument of length 0", `lfqModify` with "`<pg>` is
+    /// not an element of midLengths. ...".
     #[error("the plus group {0} is not one of the mid-lengths")]
     PlusGroupNotMidLength(f64),
+
     /// A setting of the genetic algorithm is out of range. R: `GA::ga` stops (TECHNICAL.md,
     /// "Errors", has R's messages); two of the checks are Rust's own.
     #[error("invalid setting of the genetic algorithm: {0}")]
@@ -306,6 +308,72 @@ pub enum Error {
     /// `which(score_mat == Rn_max, arr.ind = TRUE)[1, ]` stops with "subscript out of bounds".
     #[error("no cell of the ELEFAN grid has a score (the data has no positive peak, ASP = 0)")]
     NoElefanScore,
+
+    /// `lfqModify`'s `bin_size` is narrower than the first length class. R: `lfqModify` stops
+    /// with "The specified bin_size is smaller than the bin size in your data. This is not
+    /// possible!".
+    #[error("bin_size {bin_size} is smaller than the width of the length classes ({width})")]
+    BinSizeBelowClassWidth {
+        /// `bin_size`.
+        bin_size: f64,
+        /// The width of the first length class, `midLengths[2] - midLengths[1]`.
+        width: f64,
+    },
+
+    /// `lfqModify` cannot re-bin a single length class, as it takes the width of the classes
+    /// from the first two. R: `midLengths[2]` is NA, and `lfqModify` stops with "missing value
+    /// where TRUE/FALSE needed".
+    #[error("re-binning needs at least two length classes, to know their width")]
+    SingleLengthClass,
+
+    /// A mid-length is negative, so `lfqModify`'s new length classes, which start at 0, cannot
+    /// hold it. R: `seq()` stops with "wrong sign in 'by' argument", or `aggregate()` with
+    /// "arguments must have same length".
+    #[error("cannot re-bin the negative mid-length {0}; the new length classes start at 0")]
+    NegativeMidLength(f64),
+
+    /// Two samples have the same date, which `lfqModify` cannot re-bin. R: `aggregate()` stops
+    /// with "arguments must have same length".
+    #[error("cannot re-bin two samples of the same date ({0})")]
+    DuplicateSampleDate(NaiveDate),
+
+    /// An earlier step of `lfqModify` left one sample or one length class, so R dropped the
+    /// catch matrix to a vector (or would, as it subsets it), and the next step cannot handle
+    /// that. R stops with "incorrect number of dimensions", or `colSums()` with "'x' must be an
+    /// array of at least two dimensions".
+    #[error(
+        "lfqModify cannot {step}: the catch has one sample or one length class, which R drops to a vector"
+    )]
+    CatchIsVector {
+        /// The step that fails.
+        step: &'static str,
+    },
+
+    /// `lfqModify`'s aggregated counts are all zero or missing, and some are missing. R:
+    /// `any(c_dat != 0)` is NA, and `lfqModify` stops with "missing value where TRUE/FALSE
+    /// needed".
+    #[error("the aggregated counts are all zero or missing, and some are missing")]
+    AggregatedCountsMissing,
+
+    /// `lfqModify`'s subsets leave no sample or no length class. R returns length-frequency
+    /// data without samples or length classes, or stops in a later step.
+    #[error("the subsets leave {n_lengths} length classes and {n_samples} samples")]
+    EmptySelection {
+        /// Number of length classes left.
+        n_lengths: usize,
+        /// Number of samples left.
+        n_samples: usize,
+    },
+
+    /// `lfqModify`'s plus group with one length class and several samples. R adds the counts
+    /// of the samples together, and returns one count with all the sampling dates.
+    #[error(
+        "a plus group needs a catch matrix, but one length class is left, with {n_samples} samples"
+    )]
+    PlusGroupAcrossSamples {
+        /// Number of samples.
+        n_samples: usize,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
