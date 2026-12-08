@@ -1,0 +1,16 @@
+what,name,value
+median,Z,NA
+median,L50,NA
+median,L75,NA
+CI_lo,Z,NA
+CI_lo,L50,NA
+CI_lo,L75,NA
+CI_up,Z,NA
+CI_up,L50,NA
+CI_up,L75,NA
+maxDen,Z,NA
+maxDen,L50,NA
+maxDen,L75,NA
+regint,lo,NA
+regint,up,NA
+noOgive,,0

@@ -20,7 +20,7 @@ results or behaviour.
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
 | `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 73/73 reference cases (13200 values); every mid-length, date and count bit-identical to R |
-| `catchCurve` | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM`; the age-based, cumulative and constant-parameter-system catch curves of age data (#51) (not `boot` #50, `identify()`, the plot) | 82/82 reference cases (4643 values); every value bit-identical to R on x86_64 Linux, 4628/4643 on aarch64 macOS (the rest within 24 ulp) |
+| `catchCurve` | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM`; the age-based, cumulative and constant-parameter-system catch curves of age data (#51); `boot` below (not `identify()`, the plot) | 82/82 reference cases (4643 values); every value bit-identical to R on x86_64 Linux, 4628/4643 on aarch64 macOS (the rest within 24 ulp) |
 | `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R on x86_64 Linux, 19080/19175 on aarch64 macOS (the rest within 3 ulp, 24 for one `pt` of 6.8e-10) |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
@@ -36,6 +36,7 @@ results or behaviour.
 | `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, but for more than 1000 resamples without seasonality, where ks bins (`BinnedKdeNotPorted`, #71) | 12/12 reference cases (5569 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median` and `CI` bit-identical but 5 `phiL` (1 ulp, `log10`) on aarch64 macOS; the bandwidth matrix and the densities within 2.2e-12 (`KDE`) |
 | ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 to 5 columns, no derivatives, unbinned) | Through `bootSummary`'s cases (`KDE` tier) |
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
+| `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, the medians and `CI` (not `maxDen`, univariate `ks::kde()`, #75; not the plot) | 21/21 reference cases (6249 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6216/6249 on aarch64 macOS (the rest within 2.7e-15) |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
 The Python package exposes `LfqData`, `lfqRestructure` (`parrotfish.elefan.restructure`),
@@ -94,6 +95,7 @@ crates/
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
       catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
+      catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; bootLfq, bootUniSummary)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
@@ -102,6 +104,7 @@ crates/
     tests/parity/elefansa.rs  the elefansa family's comparison, and the #[ignore]d statistical test
     tests/parity/boot.rs      the lfqresample and elefan_ga_boot families' comparisons
     tests/parity/boot_summary.rs  the bootsummary family's comparison, and the summaries of elefan_ga_boot
+    tests/parity/catchcurve_boot.rs  the catchcurve_boot family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -2270,6 +2273,114 @@ through them the fits and `Sobs`, where `dt` cancels, and the confidence interva
 takes `tanpi`); every re-binned mid-length and catch, and every age point, coefficient,
 standard error, `r.squared`, Z and `FM`, is bit-identical.
 
+## catchCurve with boot
+
+`catch_curve_boot(lfq, boot, &CatchCurveBootOptions)` ports `catchCurve(param, boot = boot, ...)`
+(`R/catchCurve.R`, lines 250-258, which hand over to `catchCurve_boot`, `R/catchCurve_boot.R`,
+lines 60-183) with `ccAutoRegInt` (lines 11-57, `cc_auto_reg_int`) and the helpers of
+`R/lfqBoot_internal.R`: `bootLfq` (lines 198-247), `bootGrowthPar` (251-259), `bootUniSummary`
+(264-284) and `bootAddPars` (291-313), at the pinned commit. For each resample of a bootstrapped
+growth analysis, it makes the resampled data again from the resample's seed and fits the
+length-converted catch curve (`catch_curve`) with the resample's growth parameters.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param` | `lfq` (`LfqData`) | The data the growth parameters were bootstrapped from |
+| `boot$seed`, `bootRaw$Linf`, `K`, `C`, `ts` | `BootResample` (`seed`, `linf`, `k`, `c`, `ts`); `BootResample::from_elefan_ga_boot` | `C` and `ts` only when `bootRaw` has both (else 0, `catchCurve`'s default) |
+| `cumulative`, `calc_ogive`, `robustReg`, `yearCombine`, `CI` | `cumulative`, `calc_ogive`, `robust_reg`, `year_combine`, `ci` | `FALSE`, `FALSE`, `FALSE`, `FALSE`, 95 |
+| `reg_int` | `reg_int: Option<(usize, usize)>` | 0-based; `None` (R's `NULL`) chooses per resample |
+| `agerange` | `agerange: Option<[f64; 2]>` | |
+| `natMort` (a column name of `bootRaw`) | `nat_mort: Option<Vec<f64>>` | The values, one per resample |
+| `yearSel` | `year_sel: Vec<i32>` | Empty is R's `NA` |
+| `binSize` | `bin_size: Option<f64>` | |
+| `bootRaw$Z`, `FM`, `L50`, `L75` | `CatchCurveResample::z`, `fm`, `l50`, `l75` | NaN for R's NA |
+| `misc$intsCC`, `knifeEdge`, `datcc` | `intercept`, `knife_edge`, `points` | |
+| `skip` (internal) | `skip: Option<SkipReason>` | R's text: `SkipReason::r_name` |
+| `ri` (internal) | `reg_int` | The points of the regression |
+| `median`, `CI` of Z, FM, `L50`, `L75` | `CatchCurveBoot::z`, `fm`, `l50`, `l75` (`BootUniSummary`) | |
+| `maxDen` of them | none | Univariate `ks::kde()`, not ported (#75) |
+| `misc$regint` | `CatchCurveBoot::regint` | |
+| `misc$binSize`, `yearSel`, `yearCombine`, `cumulative` | none | The caller's options |
+
+For each resample `x` (lines 81-152):
+
+1. `bootLfq`: `set.seed(boot$seed[x])`; `lfqResample(lfq)` (`lfq_resample`); the samples of the
+   years in `yearSel` (after resampling every sample, so the draws are the fit's); then
+   `lfqModify(vectorise_catch = TRUE, bin_size = binSize)`: re-binning (`lfq_modify` with
+   `bin_size`), the stop when the re-binned catch has dropped to a vector, and the sums per
+   year (`lfq_modify` with `Aggregate::Year`); one year as it is, several summed with
+   `rowSums()` (`rnum::sum`) with `yearCombine`, else a stop. `lfq_modify` has no
+   `vectorise_catch`: `boot_lfq` does its check.
+2. `catchCurve(lfqx, cumulative, auto = TRUE)` with `Linf`, `K`, `t0 = 0` (and `C`, `ts`), for
+   its points only; a stop skips the resample ("catch curve failed").
+3. `reg_int`, or `ccAutoRegInt(x, y, agerange, robustReg)`: of the points with a finite x and y
+   (at least 3), with `robustReg` first the last point dropped when the slope (`coef(lm)`)
+   through the last three points above 0.2 is less than 0.8 of the slope from the point after
+   the highest; then from the point after the highest to the one with the largest x after it
+   with y above 0.5 (or the largest x), cut to the points nearest `agerange`; NA ("no
+   descending limb found") unless the line has at least 3 points.
+4. `catchCurve(lfqx, cumulative, calc_ogive, reg_int = ri)`, run again without the ogive if it
+   stops with it; a stop skips the resample ("regression failed").
+5. `coef(cc$linear_mod)[2]` missing or positive skips the resample ("positive slope"). Else Z,
+   the intercept, the finite points of `ri[1]:ri[2]`, and with `calc_ogive` `cc$L50` and
+   `cc$L75`; when the ogive has no finite `L50` and fewer than two classes before `ri[1]` have
+   catch, both are the lower limit of class `ri[1]` (knife-edge); else they stay NA
+   (`no_ogive`).
+
+Then `FM <- Z - M`, `regint`, the range of every resample's points' x, and `bootUniSummary` of
+each new column: `median()` and `quantile()` (type 7, `rstats::quantile`) of its finite values
+at `(100 - CI)/2/100` and `1 - (100 - CI)/2/100`. Each resample depends only on the data, the
+options and its seed.
+
+### R behaviour reproduced on purpose
+
+1. **The cumulative catch curve never gives an estimate**: `ln(Linf - L)` falls as the catch
+   does, so `ccAutoRegInt` finds no point with a larger x after the highest, and the line is
+   too short (`ccboot_alba_cumulative`); with `reg_int`, the slope is positive, and every
+   resample is skipped as "positive slope" (`ccboot_alba_cumulative_reg_int`), though Z would
+   be `slope * K`.
+2. **The first catch curve only finds the points**: it runs with `auto = TRUE`, whose own line
+   can stop R (fewer than two points above 0.2, `lm` on no case) and skip a resample that
+   `ccAutoRegInt` would have given a line (`ccboot_skips`: a missing `Linf`).
+3. **`reg_int` is the same for every resample** and is checked only by `catchCurve`
+   (`checkRegInt`): on a resample with fewer points, or with no catch there, the regression
+   stops and the resample is skipped (`ccboot_skips_reg_int`). `ri[1]` is the user's first
+   number, also when larger than the second, for knife-edge selection; `datcc` then runs
+   backwards.
+4. **The selection ogive is dropped where it stops**: `catchCurve` runs again without it, `cc$L50`
+   is `NULL`, and knife-edge selection or `no_ogive` follows (`ccboot_no_ogive`: `Sobs` above 1
+   below the line, so `ln(1/Sobs - 1)` is NaN everywhere and `lm` stops). Knife-edge selection
+   counts the classes with catch before `ri[1]` in the resample's catch, re-binned and summed
+   (`ccboot_alba_knife_edge`, `ccboot_knife_edge_auto`).
+5. **`cc$L50` and `cc$L75` go by name**: `catchCurve` names every element equal to `L50`,
+   then to `L75`, then to `L95`, to 15 significant digits (`%in%` on a list; see "Result
+   names"). So `cc$L50` is `NULL` when `L75` or `L95` equals `L50` to 15 digits (knife-edge or
+   `no_ogive`), and when `L75` equals `L95` but not `L50`, `L75[x] <- NULL` stops R
+   (`OgiveL75Missing`). An earlier element of the result equal to `L50` to 15 digits would be
+   returned in its place: it differs in the last digits at most, which Rust does not reproduce.
+6. **`bootUniSummary` drops infinite values too** (`is.finite`), where `bootSummary` keeps them.
+7. **`binSize` with one sample stops** (`ccboot_one_sample_bin`): `lfqModify` re-bins into a
+   one-column matrix, `catch[lowRow:upRow, ]` drops it to a vector, and `vectorise_catch`
+   requires a matrix. Without `binSize` one sample is summed as a matrix (`ccboot_one_sample`).
+8. **FM is `Z - M` for every resample**, NA where Z is; R warns for each FM at most 0
+   (`ccboot_alba_natmort`).
+9. **`yearSel` matches years as text** (`format(dates, "%Y") %in% as.character(yearSel)`): Rust
+   compares the year as a number, the same for years 1000 to 9999 (see "Years before 1000 and
+   after 9999").
+
+### Parity
+
+21 cases (`reference/cases/catchcurve_boot.csv`): `alba` with the first resamples of
+`alba_boot` (TropFishR's data set, as `test-bootstrap-assessment.R`) or all 200
+(`ccboot_alba_robust`, where `robustReg` drops a point in 22), `agerange`, `natMort`,
+`CI = 90`, `reg_int`, the cumulative catch curve, `yearSel`, `yearCombine`, `binSize`, seasonal
+growth, a boot made by hand that reaches every skip reason, the four stops, and one-sample
+data with a failed ogive and with knife-edge selection. R's runner reads `ccAutoRegInt`'s
+result and `catchCurve_boot`'s `skip` by `trace()`. Every regression interval, skip reason and
+knife-edge flag is identical; 6216 of the 6249 values are bit-identical on aarch64 macOS, the
+others within 2.7e-15 (`log` and `exp` of Apple's libm in the ages, as for `catchCurve`). The
+family adds 0.25 s to the parity test (debug build, aarch64 macOS).
+
 ## R's statistics (rstats)
 
 `parrotfish_core::rstats` ports what the methods call from R's `stats` package, for R 4.6.1.
@@ -2342,9 +2453,11 @@ codes are returned to `pbeta_raw`, which ignores them as R does after warning.
 
 `quantile::median(x)` and `quantile::quantile7(x, probs)` are `median()` (the middle value, or
 the `mean()` of the two middle ones, `rnum::mean`) and `quantile.default(x, probs, type = 7)`
-(`src/library/stats/R/quantile.R`): `index <- 1 + (n - 1) * probs`, the order statistics at its
-floor and ceiling, and `(1 - h) * qs + h * x[hi]` only where `x[hi] != qs` (so a tie gives the
-value exactly). `bootSummary` drops NA first (`na.rm = TRUE`).
+(`src/library/stats/R/quantile.R`): `index <- 1 + (n - 1) * probs`, the order statistics at
+`floorF(index)`, `floor(index * (1 + 4 * .Machine$double.eps))` (so 29.999999999999996 is 30,
+not 29 and an interpolation), and at `ceiling(index)`, and `(1 - h) * qs + h * x[hi]` only where `x[hi] != qs` (so a tie gives the
+value exactly). `bootSummary` drops NA first (`na.rm = TRUE`), `bootUniSummary` (`catchCurve(boot
+= )`) every value that is not finite.
 
 ## Performance
 
@@ -2460,7 +2573,7 @@ threads, and its `ELEFAN_GA` is slower with `parallel`; synLFQ5's are four times
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
-`catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `bootsummary`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
+`catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `bootsummary`, `catchcurve_boot`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -2483,8 +2596,8 @@ as the vignette does.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])` |
 | `PATH` | `gensa` and `elefansa` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 | `OUTCOME` | `elefansa` through JavaScript (wasm32) where a case fails `PATH` | The scores of the start and the first Markov chain (the first 2n + 1 evaluations) `CLOSE` to R's; `Rn_max` at least R's less 0.01 (#10's margin); `lfqFitCurves` of the estimates gives `fESP` equal to `Rn_max` |
@@ -2546,6 +2659,9 @@ dating the aggregated samples in the order of the groups 4, and aggregating a ve
 In `lfqResample`, rounding the sample size half away from zero (`f64::round`) fails 2 of the 15
 cases. In `ELEFAN_GA_boot`, each resample's estimates are `EXACT` for the reason `ELEFAN_GA`'s
 are, and the resampled data and the generator's state after each resample are compared too.
+In `catchCurve(boot = )`, not running the catch curve again without the selection ogive when it
+stops with it fails 3 of the 21 cases, and ignoring `robustReg`'s test fails
+`ccboot_alba_robust`.
 
 `KDE` is not `CLOSE` because the bandwidth comes from a BFGS search over a function computed
 with eigen and singular value decompositions that are not LAPACK's (see "Kernel density" under
@@ -2901,6 +3017,12 @@ same text, and the parity tests compare it word for word. `ELEFAN_GA_boot`'s `se
 x)` warns "NAs introduced by coercion to
 integer range" before it stops (`boot_seed_overflow`), and `checkSampledLfq` warns when the
 counts are not whole numbers (no case covers it); Rust does not warn.
+`catchCurve(boot = )` warns when resamples are skipped (`bootSkipWarning`: their number and
+reasons), when the selection ogive fails for some (`noOgive`), when FM is at most 0
+(`ccboot_alba_natmort`) and, through `checkSampledLfq`, for counts that are not whole numbers;
+it writes a message for knife-edge selection. `CatchCurveBoot` holds what they count
+(`CatchCurveResample::skip`, `knife_edge`, `fm`; `no_ogive`, `non_integer_catch`), and the
+parity tests compare the skip reasons and `no_ogive`.
 
 ### Input validation
 
@@ -2965,6 +3087,8 @@ nonsense from:
 | `param` with both `midLengths` and `age` | Takes the ages as classes, and runs both the length and the age steps | Not representable: `catch_curve` or `catch_curve_age` |
 | A `catch` of integers (`integer` vector) | `inherits(catch, 'numeric')` is false, so the catch and the classes are not checked for length | Not representable: `f64` |
 | `catchCurve`'s `binSize` 0 or negative | 0: `seq()` stops ("invalid '(to - from)/by'"); negative: stops at the width check unless the mid-lengths decrease, then stops in `seq()` or `findInterval()`, or leaves a single empty class | `InvalidBinSize`, after the width check as R (no case) |
+| `catchCurve(boot = )`'s `natMort`: the name of a column of `boot$bootRaw` | `checkBoot` stops when the column is missing | `CatchCurveBootOptions::nat_mort` holds the values; `NatMortLength` when their number is not the resamples' |
+| `catchCurve(boot = )` with `Linf`, `K`, `M` or `par` in `param` | `c(lfqx, bootGrowthPar(boot, x))` keeps `param`'s first, so `Linf` and `K` in `param` replace the resample's | Not representable: `LfqData` has no growth parameters |
 | `ELEFAN_SA`'s bounds infinite (`low_par = list(Linf = -Inf)`) | GenSA runs, and its visits wrap with `dMod` into an infinite range: NaN parameters | `InfiniteBound` |
 | `ELEFAN_SA`'s `init_par`, `low_par`, `up_par` with an unknown name (a typo such as `linf`) | Ignored: the default applies | Not representable (`SaParams`) |
 | `ELEFAN_SA`'s `SA_time` and GenSA's `max.time` | CPU time (`clock()`) | The clock in `SaHooks::clock`, or the system's monotonic (wall) clock; `ClockRequired` on wasm32 without one |
@@ -3058,6 +3182,12 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqResample` (`hist`, `sample`) | "invalid number of 'breaks'", "incorrect number of probabilities" (one length class) | `ResampleSingleLengthClass` |
 | `ELEFAN_GA_boot` (`set.seed`) | "supplied seed is not a valid integer" (`seed + x` above 2^31 - 1) | `SeedOutOfRange` |
 | `ELEFAN_GA_boot` (`bootSummary`) | "undefined columns selected" (`nresamp = 0`) | `NoResamples` |
+| `catchCurve(boot = )` (`bootLfq`) | "The selected year(s) ... are not in the lfq data!" | `YearsNotInData` |
+| `catchCurve(boot = )` (`bootLfq`) | "The lfq data spans several years, please subset for one year (yearSel) at a time or use yearCombine = TRUE!" | `SeveralYears` |
+| `catchCurve(boot = )` (`lfqModify(vectorise_catch = TRUE)`) | "Catch is not of class matrix. To vectorise catch, it has to be a matrix." (`binSize` with one sample, or re-binned into one class) | `VectoriseCatchNotMatrix` |
+| `catchCurve(boot = )` | "It is not possible to estimate the selection ogive for the cumulative catch curve." (before any resample) | `OgiveWithCumulative` |
+| `catchCurve(boot = )` (`ccAutoRegInt`) | "missing value where TRUE/FALSE needed" (`robustReg` and no finite point above 0.2; unreachable after a catch curve that did not stop, no case) | `RobustRegressionNoPoints` |
+| `catchCurve(boot = )` | "replacement has length zero" (`L75` and `L95` equal to 15 digits, `L50` not: no element is named `L75`; no case) | `OgiveL75Missing` |
 | `optim(method = "BFGS")` | "initial value in 'vmmin' is not finite", "non-finite finite-difference value [i]", "non-finite value supplied by optim", "'ndeps' is of the wrong length" | `OptimStopped`, with R's message |
 
 `bootSummary` itself does not stop where `bootKde` does: it warns and returns the medians and

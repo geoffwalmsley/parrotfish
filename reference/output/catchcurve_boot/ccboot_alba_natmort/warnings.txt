@@ -1,0 +1,1 @@
+catchCurve: 12 of 20 resamples have FM <= 0 (natural mortality 'M' >= Z). These resamples are skipped by VPA and predict_mod.

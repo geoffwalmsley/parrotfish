@@ -1,0 +1,1 @@
+catchCurve: 5 of 9 resamples were skipped (estimates are NA): catch curve failed (1), positive slope (1), regression failed (3).

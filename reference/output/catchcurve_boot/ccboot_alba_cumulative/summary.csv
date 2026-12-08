@@ -1,0 +1,8 @@
+what,name,value
+median,Z,NA
+CI_lo,Z,NA
+CI_up,Z,NA
+maxDen,Z,NA
+regint,lo,NA
+regint,up,NA
+noOgive,,0

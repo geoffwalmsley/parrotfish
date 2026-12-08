@@ -1,0 +1,1 @@
+catchCurve: 1 of 20 resamples were skipped (estimates are NA): positive slope (1).

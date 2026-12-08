@@ -20,8 +20,9 @@
 //! without `catch_columns` (the catch curve with constant parameter system), `ln C` of the
 //! cohort on the matrix's diagonal against `t`.
 //!
-//! Not ported: choosing the points on a plot (`identify()`), `boot` and the plot. The R
-//! behaviours reproduced on purpose are listed in TECHNICAL.md, "catchCurve".
+//! `boot` is [`catch_curve_boot()`](crate::mortality::catch_curve_boot()). Not ported: choosing the points on a plot
+//! (`identify()`) and the plot. The R behaviours reproduced on purpose are listed in
+//! TECHNICAL.md, "catchCurve".
 
 use ndarray::{Array2, ArrayView2, Axis};
 
