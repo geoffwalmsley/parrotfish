@@ -56,6 +56,10 @@ use parrotfish_core::{
 mod elefan;
 #[path = "parity/elefan_ga.rs"]
 mod elefan_ga;
+#[path = "parity/elefansa.rs"]
+mod elefansa;
+#[path = "parity/gensa.rs"]
+mod gensa;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
 
@@ -111,7 +115,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 14] = [
+const FAMILIES: [Family; 16] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -181,6 +185,16 @@ const FAMILIES: [Family; 14] = [
         name: "catchcurve",
         r_function: "catchCurve",
         check: check_catchcurve,
+    },
+    Family {
+        name: "gensa",
+        r_function: "GenSA::GenSA()",
+        check: gensa::check_gensa,
+    },
+    Family {
+        name: "elefansa",
+        r_function: "ELEFAN_SA",
+        check: elefansa::check_elefansa,
     },
 ];
 
@@ -390,6 +404,10 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::OgiveWithCumulative => r_message
             .contains("It is not possible to estimate the selection ogive for the cumulative"),
         Error::OgiveLengthsDiffer { .. } => r_message.contains("variable lengths differ"),
+        Error::InconsistentBounds { .. } => {
+            r_message.contains("Lower and upper bounds are not consistent")
+        }
+        Error::NonFiniteStart { .. } => r_message.contains("par contains NA, NAN or Inf"),
         _ => false,
     }
 }

@@ -6,9 +6,9 @@
 //!
 //! Methods live in a module per family ([`elefan`], [`mortality`]); what several families use
 //! ([`growth`], the von Bertalanffy growth function; [`rrandom`], R's random number generator;
-//! [`ga`], the GA package's genetic algorithm; [`roptim`], R's optimiser; [`rformat`], R's
-//! conversions between numbers and strings; [`rnum`], R's arithmetic; [`rstats`], R's `lm()`
-//! and `qt()`), the data they share
+//! [`ga`], the GA package's genetic algorithm; [`gensa`], the simulated annealing of the R
+//! package GenSA; [`roptim`], R's optimiser; [`rformat`], R's conversions between numbers and
+//! strings; [`rnum`], R's arithmetic; [`rstats`], R's `lm()` and `qt()`), the data they share
 //! ([`LfqData`]) and the crate's [`Error`] are at the root.
 //!
 //! ```
@@ -27,6 +27,7 @@
 pub mod elefan;
 mod error;
 pub mod ga;
+pub mod gensa;
 pub mod growth;
 pub mod lfq;
 pub mod long;

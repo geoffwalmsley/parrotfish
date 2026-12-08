@@ -1,0 +1,4 @@
+which,Linf,K,t_anchor,C,ts
+init_par,12,1,0.5,,
+low_par,8,0.10000000000000001,0,,
+up_par,20,5,1,,

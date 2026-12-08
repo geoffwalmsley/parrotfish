@@ -1,0 +1,10 @@
+name,value
+fn,step2
+par,0.90000000000000002
+par,-0.69999999999999996
+lower,-1
+lower,-1
+upper,1
+upper,1
+maxit,60
+temperature,100000

@@ -28,11 +28,12 @@ results or behaviour.
 | `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with` | Ported, without plotting and the progress bar | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R on aarch64 macOS but 13 `K` values of the default grid (1 ulp, `exp`) and 2 `phiL` (1 ulp, `log10`) |
 | R's `optimize` (stats) | `parrotfish_core::roptim::optimize` | Ported (`Brent_fmin`) | 22/22 reference cases; every point evaluated and every result bit-identical to R |
 | R's `as.character` and `as.numeric` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` | Ported, with x86_64's `long double` arithmetic | 6/6 reference cases (2778 numbers); every string and number bit-identical to R |
-| `ELEFAN_SA` | none | Phase 2 | |
+| GenSA's `GenSA()` (GenSA 1.1.15) | `parrotfish_core::gensa::gensa` | Ported: what `ELEFAN_SA` uses (`smooth`, `high.dim`; not `threshold.stop`, a constraint function, `simple.function`), with its L-BFGS-B | 10/10 reference cases: every point evaluated, the value, `par` and the count bit-identical to R on x86_64 Linux; on aarch64 macOS 3 runs part from R's path at a visiting step (`PATH`), with the same results |
+| `ELEFAN_SA` | `parrotfish_core::elefan::elefan_sa`, `elefan_sa_with` | Ported, without plots and messages | 15/15 reference cases: with GenSA's seed, every score evaluated and every estimate bit-identical to R on x86_64 Linux; on aarch64 macOS 5 runs part from R's path (`PATH`). Accepted by outcome over 60 R runs (see "ELEFAN_SA", "Acceptance") |
 
 The Python package exposes `LfqData`, `lfqRestructure` (`parrotfish.elefan.restructure`),
 `lfqFitCurves` (`fit_curves`) and `ELEFAN_GA` (`fit_ga`), and runs their reference cases (18, 38
-and 21) through Python (see "Python API"); `ELEFAN` is not bound yet. The WebAssembly package
+and 21) through Python (see "Python API"); `ELEFAN` and `ELEFAN_SA` are not bound yet. The WebAssembly package
 exposes the same in JavaScript (`LfqData`, `lfqRestructure`, `lfqFitCurves`, `elefanGa`), with
 a Web Worker for fitting off the main thread, and runs the same reference cases through
 JavaScript (see "WebAssembly API").
@@ -53,6 +54,8 @@ crates/
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/ga.rs                 ga: GA 3.2.5's genetic algorithm (ga.R and its C++ operators)
     src/roptim.rs             optimize: R's one-dimensional optimiser (Brent_fmin)
+    src/gensa.rs              gensa: GenSA 1.1.15's simulated annealing (Engine.cpp), its ran2 and lgammafn
+    src/gensa/lbfgsb.rs       L-BFGS-B as GenSA runs it (Utils.cpp's setulb), with LINPACK's dpofa and dtrsl
     src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
     src/error.rs              Error, the crate's error type
     src/rstats/               R's statistics that ported methods call
@@ -67,6 +70,7 @@ crates/
       fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R)
       ga.rs                   elefan_ga (ELEFAN_GA.R)
       rsa.rs                  elefan: response surface analysis and K-scan (ELEFAN.R)
+      sa.rs                   elefan_sa (ELEFAN_SA.R)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
       catch_curve.rs          catch_curve (catchCurve.R): Z and the selection ogive
@@ -74,6 +78,8 @@ crates/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
     tests/parity/elefan.rs    the elefan, optimise and ascharacter families' comparisons
+    tests/parity/gensa.rs     the gensa family's comparison, and PathCompare (the PATH tier)
+    tests/parity/elefansa.rs  the elefansa family's comparison, and the #[ignore]d statistical test
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
     src/lib.rs                the module _core and ParrotfishError
@@ -114,7 +120,8 @@ now; selectivity and the rest later). What they share stays at the root: `LfqDat
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
-later `ELEFAN_GA_boot` (#30) run), `roptim` (R's optimisers), `rformat` (R's conversions
+later `ELEFAN_GA_boot` (#30) run), `gensa` (GenSA's simulated annealing, which `ELEFAN_SA`
+and later `ELEFAN_SA_boot` run), `roptim` (R's optimisers), `rformat` (R's conversions
 between numbers and strings) and `rstats` (R's `lm()` and `qt()`, for the catch curve and later
 regressions). `ga` is a port of a package TropFishR imports, not of a
 TropFishR method, and more than one method uses it, so it sits at the root, not in `elefan`.
@@ -1098,6 +1105,193 @@ computed exactly up to `|k| = 50` (magnitudes from about 1e-36 to 1e70); further
 strings with more than 19 digits or an exponent beyond 300 (which `as.character` never writes),
 `rformat` rounds correctly instead.
 
+## ELEFAN_SA
+
+`elefan_sa(lfq, &ElefanSaOptions)` ports `ELEFAN_SA(lfq, ...)` (`R/ELEFAN_SA.R`, lines 150-361
+at the pinned commit) without plots (`plot`, `plot.score`) or messages (`verbose`).
+`elefan_sa_with(lfq, &options, SaHooks)` adds a clock and a progress hook. The search is
+GenSA 1.1.15's `GenSA()`, ported in `parrotfish_core::gensa` (see "GenSA::GenSA() (gensa)"
+below). #10 (option C) asked only for `ELEFAN_SA` to be accepted by its outcome. The port goes
+further: it keeps GenSA's own generator, so a run with GenSA's seed **replays R's run**, and on
+x86_64 Linux every score evaluated and every estimate is bit-identical to R's.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `seasonalised` | `ElefanSaOptions::seasonalised` | Fit `C` and `ts` too; default `FALSE` |
+| `init_par` | `init_par` (`SaParams`: an `Option` per parameter) | Default `list(Linf = 50, K = 0.5, t_anchor = 0.5, C = 0, ts = 0)` (`SaParams::all(50.0, ...)`); `NULL` is `SaParams::none()` |
+| `low_par`, `up_par` | `low_par`, `up_par` (`SaParams`) | Default `NULL` (`SaParams::none()`) |
+| `SA_time` | `sa_time` (`Option<f64>`, seconds) | Default 60; `None` is R's `NULL` (no time limit) |
+| `maxit`, `nb.stop.improvement`, `SA_temp` | `maxit`, `nb_stop_improvement` (`Option`), `sa_temp` | `NULL` leaves GenSA's default (5000 steps; never stop); 1e5 |
+| `MA`, `addl.sqrt`, `agemax`, `flagging.out` | `ma`, `addl_sqrt`, `agemax`, `flagging_out` | As `lfqRestructure` and `lfqFitCurves`: 5, `FALSE`, `NULL`, `TRUE` |
+| (GenSA's `idum_ = -100377`) | `seed` (`u32`) | Default `GENSA_SEED` (100377), R's; see "The seed" |
+| `verbose` | `SaHooks::on_iteration` | Progress and cancellation |
+| `par` (`Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`) | `ElefanSa::par` (`GrowthParams`; `C = ts = 0` when not seasonalised), `phi_l` | |
+| `Rn_max` | `rn_max` | `abs(SAfit$value)` |
+| `ncohort`, `agemax` | `ncohort`, `agemax` | From `lfqFitCurves` at `par` |
+| `rcounts`, `peaks_mat`, `ASP` | `restructured` | |
+| `scoreTrace$score` (plotted by `plot.score`) | `score_trace` | `fESP` of every evaluation, in order |
+| (none) | `seed`, `iterations`, `stop` (`SaStop`) | The seed used, GenSA's step count, and why it stopped |
+
+The steps, with R's line numbers:
+
+1. **Starting values and bounds** (166-233): each entry of `init_par`, `low_par` and
+   `up_par` that the list has, or the default. The defaults are `Linf` = the last mid-length
+   (`Linf_est`), 0.5 and 1.5 times it; `K` 0.5, 0.01 and 1; `t_anchor` 0.5, 0 and 1; `C` and
+   `ts` 0, 0 and 1.
+2. **Restructure** (236): `lfqRestructure(lfq, MA, addl.sqrt)`. `FitCurvesData` is built once.
+3. **Fit** (243-320): `GenSA(par, fn, lower, upper, control = list(temperature = SA_temp,
+   max.time = SA_time, maxit, nb.stop.improvement))`. It minimises `-fESP` of
+   `lfqFitCurves(par = list(Linf, K, t_anchor, C, ts))` (`soSAfun`), or `C = 0, ts = 0`
+   (`SAfun`), recording each `fESP` in `scoreTrace`.
+4. **Result** (342-361): `lfqFitCurves` at `par` gives `ncohort` and `agemax`;
+   `phiL = log10(K) + 2 * log10(Linf)`; `Rn_max = abs(SAfit$value)`.
+
+### R behaviour reproduced on purpose
+
+1. **The default `init_par` has `Linf = 50`, whatever the data** (line 152). Only a list
+   without `Linf` (or `init_par = NULL`) starts at the last mid-length, as the documentation
+   says the default does. With alba's bounds (`Linf` 7.25 to 21.75) the default starts outside
+   them, and GenSA's penalty of 1e8 per unit outside applies to that first evaluation
+   (`sa_alba_defaults`, `sa_alba_null_init`).
+2. **The default `Linf` bounds come from the last mid-length**, as in `ELEFAN_GA`.
+3. **Without `seasonalised`, the score passes `C = 0, ts = 0`, and `par` has no `C` or `ts`**
+   (lines 258-264, 319). Rust's `par` has `c = ts = 0`, which `lfqFitCurves` treats the same.
+   An `init_par` with `C` and `ts` is ignored then (a unit test checks).
+4. **`Rn_max` is GenSA's best value, not the score of `par` re-evaluated**; they are the same
+   number, since `par` is where that value was found.
+5. **R's errors come in R's order**: `lfqRestructure`'s (an even `MA`), then GenSA's checks of
+   the bounds and the start, then any error of the score.
+
+### The seed
+
+GenSA 1.1.15 reads `control$seed` but ignores it: `Engine::initialize` sets `idum_ = -100377`
+before every run (checked in R: two seeds, one result). So every R run of `ELEFAN_SA` with
+`maxit` is deterministic, and with the default `SA_time` it is not reproducible only because
+the time limit cuts it at a different step. The port keeps GenSA's generator (`ran2` from
+Numerical Recipes with Marsaglia's polar method, `yyGas`), not R's `RRng`, because nothing else
+can replay R's draws. `ElefanSaOptions::seed` defaults to `GENSA_SEED`, so the default run is
+R's. Another seed gives another stream of the same algorithm, as GenSA's own `seed` control was
+meant to (seeds 0 and 1 give the same stream, as in `ran2`). Nothing is drawn in the core.
+This follows `ELEFAN_GA`'s rule (#10, answer 5: the core takes a seed, and a binding that wants
+a random run draws one with `rrandom::seed_from_random_bits` and reports it). R's `ELEFAN_SA`
+has no `seed = NULL` to mirror, so the default seed is R's own, not a required argument.
+
+### Time limit, progress and cancellation
+
+GenSA checks `max.time` in `checkStoping`, after each evaluation of the Markov chain, and not
+inside a local search (L-BFGS-B), which can run over. Rust checks at the same points. R
+measures CPU time (`clock()`). Rust measures the clock passed in `SaHooks::clock`, or the
+system's monotonic clock (`std::time::Instant`) when none is passed. A time limit without a
+clock fails on `wasm32-unknown-unknown`, which has none (`Error::ClockRequired`); the browser
+passes `performance.now()`. GenSA's `max.call` is likewise checked only there, so a local
+search runs over it (R: 309 evaluations with `max.call = 150`, `gensa_maxcall`).
+
+`SaHooks::on_iteration` is called after each temperature step (each `stepRecord`), with the
+step, the temperature, the evaluations so far and the best fit so far. Returning
+`ControlFlow::Break(())` stops the run with `SaStop::Cancelled`, and the result is the best fit
+so far. A step of `ELEFAN_SA` is one Markov chain of 2n evaluations plus a local search of up
+to about 100 to 600 (milliseconds), so cancelling between steps is prompt.
+
+### Acceptance (#10, option C)
+
+The `elefansa` cases are of two kinds:
+
+- **Single runs** (12 cases: the defaults on synLFQ5 and alba, `init_par = NULL`, the
+  documented example on synLFQ4, the test's bounds, `nb.stop.improvement`, the restructuring
+  and scoring options, a low `SA_temp` that re-anneals, `maxit = 1`, and three errors). These
+  are compared with GenSA's seed: every score evaluated, the start, the estimates, `phiL`,
+  `Rn_max`, `ncohort`, `agemax` and the number of evaluations, at `EXACT` (`PATH` off x86_64
+  Linux; see "Tolerance tiers").
+- **20 runs from random starting values** on synLFQ5 (defaults, `MA = 5`), alba (alba's
+  bootstrap test bounds, `MA = 7`) and synLFQ4 (the example's bounds, seasonalised, `MA = 11`),
+  each with `maxit = 1000` and `SA_time = NULL`. R's runner draws start `s` with `set.seed(s)`
+  and `runif(1, low, up)` per parameter, `s` from 1 to 20. Since GenSA ignores the seed, the
+  start is what varies between R's runs. The parity test replays the first start of each.
+
+The statistical test, `elefansa::elefan_sa_matches_r_statistically`, is `#[ignore]`d. It makes
+220 runs per data set and takes 15 s in a release build on an M-series Mac
+(`cargo test --release -p parrotfish-core --test parity -- --ignored --nocapture`). It checks,
+per data set:
+
+1. **Replay:** Rust with GenSA's seed reproduces each of R's 20 runs (`EXACT` on x86_64 Linux,
+   `PATH` elsewhere).
+2. **Median:** from R's starts with other seeds (1 to 100, five per start), Rust's median
+   `Rn_max` is at least R's median less 0.01 (#10's rule).
+3. **Range:** those runs' `Linf` and `K` lie within R's range, widened by 10% of its width on
+   each side, at least as often as R's own algorithm does from 100 other starts (GenSA's seed,
+   starts drawn with `set.seed(1001)` to `set.seed(1100)`), less 10 points.
+
+#10's rule asked that *each* Rust run lie within R's widened range. #13 measured that this
+rule fails for R itself. R's 20 runs share one stream of draws, so their range understates
+the spread of the method. Of 100 runs of R's own algorithm from other starts, 22 to 23 land
+outside the widened range on synLFQ4 (2 to 4 on the others). The rule was therefore made
+relative to that control, and the median rule was kept. Measured 2026-12-09 on x86_64 Linux
+(the macOS figures in brackets where they differ):
+
+| Data | Replays bit for bit | Median `Rn_max`: Rust (100 runs), R (20), R's algorithm from other starts (100) | Within the widened range: Rust, R's algorithm from other starts |
+| --- | --- | --- | --- |
+| synLFQ5 | 20/20 (13/20; the rest within `PATH`) | 0.2782, 0.2755, 0.2751 | 99/100, 98/100 |
+| alba | 20/20 (15/20) | 0.6937, 0.6937, 0.6937 | 100/100, 96/100 |
+| synLFQ4 | 20/20 (9/20) | 0.5007, 0.5072, 0.5056 | 87/100, 77/100 (78/100) |
+
+On #10's rule as first written (one Rust seed per start, 20 runs), synLFQ5 and alba pass and
+synLFQ4 fails. With seeds 1 to 20, its median was 0.4950 against the rule's 0.4972 (R's median
+less 0.01), and 18 of 20 runs were within the range: two `K` values of 0.5733 and 0.5743
+against a widened maximum of 0.5663. With seeds 1, 6, ..., 96 (the first seed of each start in
+the test), the median is 0.4980 and 18 of 20 are within the range. Twenty runs on each side
+leave the median too noisy for a margin of 0.01 on synLFQ4: R's own algorithm gives 0.5072
+from R's 20 starts and 0.5056 from 100 others. That is why the test runs five seeds per start. A first refinement,
+"90% within the range", also fails on synLFQ4 (87/100). It was written before the control run
+and replaced once the control showed that R's own algorithm scores 77/100. Both results are
+reported in #13's pull request.
+
+## GenSA::GenSA() (gensa)
+
+`gensa(par, lower, upper, f, &GenSaControl, GenSaHooks)` ports GenSA 1.1.15's `GenSA()`
+(`R/GenSA.R`, and `src/Engine.cpp`, `Caller.cpp`, `Utils.cpp`) with the settings `ELEFAN_SA`
+reaches. These are the visiting parameter `qv = 2.62`, the acceptance parameter `qa = -5`, a
+Markov chain of `2n`, re-annealing below `tem.restart = 0.1`, `smooth = TRUE`,
+`high.dim = TRUE` and `trace.mat = TRUE`; `maxit`, `temperature`, `nb.stop.improvement`,
+`max.call` and `max.time` can be set. Not ported: `threshold.stop`, a constraint function
+(`jc`), `simple.function`, `smooth = FALSE` (R's `constrOptim`), `high.dim = FALSE` and the
+trace matrix itself, none of which `ELEFAN_SA` uses. The local search is L-BFGS-B
+(`gensa/lbfgsb.rs`): `Utils::setulb` and the routines it calls, a C translation of L-BFGS-B 2.1
+like R's `src/appl/lbfgsb.c`, with R's LINPACK `dpofa` and `dtrsl`. It is ported line for line
+with its 1-based arrays and its reverse-communication loop, keeping only the both-sides-bounded
+case (`nbd = 2`) GenSA uses, with no printing.
+
+The `gensa` reference cases run GenSA on five test functions written with `+ - * /` and
+`floor` only (`GENSA_FN` in `reference/r/run_reference.R`, operation for operation in
+`tests/parity/gensa.rs`), so that both sides compute the same values. They record every point
+evaluated: smooth quadratics in 2 and 5 dimensions, Rosenbrock in 3 (longer L-BFGS-B runs than
+its memory of 5), a minimum outside the box (L-BFGS-B's Cauchy point on the bounds), a
+piecewise-constant function like ELEFAN's score, re-annealing, `nb.stop.improvement`,
+`max.call`, a start outside the bounds and `maxit = 1`.
+
+### R behaviour reproduced on purpose
+
+1. **The seed is fixed** (see "ELEFAN_SA", "The seed").
+2. **`maxit` steps run `maxit - 1` Markov chains**: `stepRecord == maxStep_` stops the loop
+   before the chain, so `maxit = 1` evaluates only the start (`gensa_maxit1`,
+   `sa_synlfq5_maxit1`).
+3. **The local search leaves the annealing at its last probe point**: `fObjective` copies each
+   point it evaluates into `x_`. So the next Markov chain starts from the last point of the
+   finite-difference gradient, not from the point the search found.
+4. **The gradient**: central differences with steps of 1e-6, `f(x + e)` before `f(x - e)`,
+   shortened at the bounds; a result that is not finite becomes 101.
+5. **The penalty outside the bounds** is 1e8 per unit, and `deltaEnergy` is not reset for a
+   parameter that is NaN, which adds the previous parameter's penalty again. Parameters that
+   are not finite are passed to `fn` as 0. An energy that is NaN or infinite becomes 1e13, and
+   a start with such an energy is redrawn uniformly within the bounds.
+6. **A visit is clamped** at 1e8 times a uniform draw, wrapped into the box with GenSA's
+   `dMod`, and moved up by 1e-10 when it lands within 1e-10 of the lower bound.
+7. **`nb.stop.improvement`, `max.time` and `max.call` are checked only after each evaluation
+   of a Markov chain** (`checkStoping`), not inside a local search.
+8. **`visita` calls R's `lgammafn`**, at `2.5 - 1/(qv - 1)` = 1.88..., ported from R 4.6.1's
+   `gamma.c` and `chebyshev.c` for `0 < x <= 10`. L-BFGS-B's settings are GenSA's: 5
+   corrections, `factr = 1000`, `pgtol = 1e-6`, at most `6n` calls of `setulb` (within 100 and
+   1000).
+
 ## Python API
 
 `crates/parrotfish-py` builds the `parrotfish` package: a native module, `parrotfish._core`
@@ -1570,7 +1764,7 @@ stopping once a step is below `1e-14 * |q|`. `pt` is not R's (see "Student's t q
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
-`catchcurve`; `rrandom` for R's
+`catchcurve`, `elefansa`; `gensa` for GenSA's `GenSA()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -1593,8 +1787,24 @@ as the vignette does.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`: bit for bit, -0 apart from 0) |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `PATH` | `gensa` and `elefansa` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
+
+`gensa` and `elefansa` are `EXACT` on x86_64 Linux: there, every point GenSA evaluates, every
+score and every result is bit-identical to R (measured 2026-12-09, `rust:1.97.1-bookworm` in
+Docker, as CI). A search is chaotic: GenSA's visiting step calls `exp`, `log` and `sin`, and a
+last-bit difference in one visit, magnified by the heavy-tailed distribution and wrapped into
+the box, sends the search down another path from there. On aarch64 macOS that happens in 3 of
+the 10 `gensa` runs and 5 of the 15 `elefansa` cases (see "Maths library"), so off x86_64
+Linux the comparison is `PATH`. The results still agree: so far to within 8e-10, relative.
+`PATH` is weaker than `EXACT`, so CI (x86_64 Linux) is the gate. Two changes were tried on
+2026-12-09: evaluating `f(x - e)` before `f(x + e)` in the gradient, and not copying the point
+into the state in `fObjective` (reproduced behaviours 3 and 4 of "GenSA::GenSA() (gensa)"). On
+x86_64 Linux each fails 9 of the 10 `gensa` cases and 11 of the 15 `elefansa` cases; the rest
+are R's errors and `maxit = 1`. On aarch64 macOS, at `PATH`, each still fails the same 11
+`elefansa` cases, but only 1 `gensa` case (`gensa_step2`): the smooth test functions reach the
+same minimum, with the same counts, by another path.
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
@@ -1648,6 +1858,7 @@ identical counts and the unit tests catch a change there, not the tier.
 ```sh
 cargo test --workspace                                       # everything, parity included
 cargo test -p parrotfish-core --test parity -- --nocapture       # parity only, printing the summary
+cargo test --release -p parrotfish-core --test parity -- --ignored --nocapture   # ELEFAN_SA's statistical test
 cat .parity-summary.txt                                      # the summary of the last run
 cd crates/parrotfish-py && uv run maturin develop && uv run pytest   # the Python tests, parity included
 cd crates/parrotfish-wasm && npm run build:node && npm test          # the JavaScript tests, parity included
@@ -1750,6 +1961,17 @@ with a `K` of the default grid (one `K`, 6.579332246575685 against R's 6.5793322
 estimates. A `K` one unit off could in principle move `optimise` to another point; none does in
 these cases. The cross method's anchor is chosen by comparing lengths, so a length within a
 rounding of a tie between two anchors could pick the other one.
+
+`gensa` calls `exp`, `log` and `sin` at every visit (`visita`), and `ELEFAN_SA` adds
+`lfqFitCurves`'s and `log10` for `phiL`. Rust's `ran2`, `yyGas` (`sqrt`, `log`) and L-BFGS-B
+(`sqrt`) follow GenSA's C. Effect, measured 2026-12-09: on x86_64 Linux (glibc 2.36,
+`rust:1.97.1-bookworm` in Docker) every value of the 10 `gensa` and 15 `elefansa` cases, and
+all 60 of R's statistical runs, are bit-identical to R. On aarch64 macOS a visit differs in the
+last bit at some step, and the search parts from R's path there. In `gensa` that happens at
+evaluation 68 of 142 (`gensa_quad2`), 53 of 67 and 385 of 386. In `elefansa` it happens at 33
+of 1307, 96 of 1223, 645 of 700 and 1710 of 2123, in the replay of `sa_synlfq4_starts`'s first start (seen in its result, as the 20-run cases keep no trace), and in 23 of the 60 statistical runs. The
+counts of evaluations are the same, the results agree to within 8e-10 (relative), and `phiL`
+differs by 1 ulp (`log10`) in two cases whose paths do not part. That is the `PATH` tier.
 
 `rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
 behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
@@ -1931,6 +2153,11 @@ nonsense from:
 | `reg_num` other than the number of lines in `reg_int` | Fewer: the extra lines are ignored (but count for the ogive's `grep()`); more: "subscript out of bounds", or a single `reg_int` vector used for every line | Not representable: one line per pair; an empty list is `NoRegressionLine` |
 | `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable |
 | `catchCurve` with no mid-lengths | Stops in `strsplit` | `EmptyData` |
+| `ELEFAN_SA`'s bounds infinite (`low_par = list(Linf = -Inf)`) | GenSA runs, and its visits wrap with `dMod` into an infinite range: NaN parameters | `InfiniteBound` |
+| `ELEFAN_SA`'s `init_par`, `low_par`, `up_par` with an unknown name (a typo such as `linf`) | Ignored: the default applies | Not representable (`SaParams`) |
+| `ELEFAN_SA`'s `SA_time` and GenSA's `max.time` | CPU time (`clock()`) | The clock in `SaHooks::clock`, or the system's monotonic (wall) clock; `ClockRequired` on wasm32 without one |
+| GenSA's `control$seed` | Ignored: always 100377 | `ElefanSaOptions::seed`, `GenSaControl::seed`, honoured (default 100377, R's) |
+| GenSA's options `ELEFAN_SA` cannot reach (`threshold.stop`, `smooth = FALSE`, `high.dim = FALSE`, `simple.function`, a constraint function) | As GenSA | Not ported |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -2000,6 +2227,10 @@ The ported functions fail where R stops, with reworded messages:
 | `catchCurve` (`lm`) | "0 (non-NA) cases"; "NA/NaN/Inf in 'x'" or `'y'` | `RegressionNoCases`, `RegressionNotFinite` |
 | `catchCurve` | "It is not possible to estimate the selection ogive for the cumulative catch curve." | `OgiveWithCumulative` |
 | `catchCurve` (`model.frame`) | "variable lengths differ (found for 't_ogive')" | `OgiveLengthsDiffer` |
+| `ELEFAN_SA` (`GenSA`) | "Lower and upper bounds are not consistent (lower >= upper)" (a bound pair not increasing, or NaN) | `InconsistentBounds` |
+| `ELEFAN_SA` (`GenSA`) | "par contains NA, NAN or Inf" (a starting value not finite) | `NonFiniteStart` |
+| `GenSA` | "Lower bounds vector size does not match with par size" and the like (not reachable from `ELEFAN_SA`) | `BoundsLengthMismatch` |
+| `ELEFAN_SA` (in its score, `lfqFitCurves`) | `lfqFitCurves`'s errors at the first point that fails (a `K` bound of 0) | The same variants, from `elefan_sa` |
 
 `sample` checks `n`, then `size`, then `size > n`, then the probabilities, and so do `sample_int`
 and `sample_int_prob`. No case reaches `InvalidSampleSize` (R would allocate 2^31 values to get
@@ -2022,6 +2253,9 @@ then the samples in date order, then the plus group, after its own input validat
 stops at the first cell R stops at. Where every length of the cross lookup is NaN (a NaN `Linf`
 or `K` with a given `agemax`), R stops later, storing an empty `t_anchor` ("replacement has length
 zero"), and Rust returns `NoElefanScore`; no case covers it.
+`ELEFAN_SA` stops in R's order: `lfqRestructure`, then GenSA's checks (the lengths of `par`,
+`lower` and `upper`, then the bounds' order, then `par` finite; Rust's `InfiniteBound` comes
+after `InconsistentBounds`), then the score at each point the search evaluates.
 `lfq_modify` takes R's steps in R's order (subsets, re-binning, aggregation, plus group) and
 stops at the step where R stops, with an empty subset rejected at once.
 
@@ -2035,7 +2269,8 @@ is followed), and the decisions taken for the ports still to come.
   generator and both `sample()`s are ported (`rrandom`), a replay of `ga()` matches whole R runs,
   and nothing in the GA's own path calls the maths library. GenSA is about 5,800 lines of C++
   (most of it L-BFGS-B), calls `exp` and `log` at every step, and R's default run stops on CPU
-  time, so it cannot be matched draw for draw. The answers to #10's questions:
+  time, so it cannot be matched draw for draw. (#13 found that, with `maxit` and GenSA's own
+  generator, it can be on x86_64 Linux: see "ELEFAN_SA".) The answers to #10's questions:
   1. **A, B or C:** C. The deterministic part, the score of given parameters (`lfqFitCurves`),
      is compared at `CLOSE` either way.
   2. **A GA case that diverges from R** is a failure to investigate. If the cause is the maths
@@ -2047,16 +2282,24 @@ is followed), and the decisions taken for the ports still to come.
      seeds on `synLFQ5` and `alba`: Rust's median best `Rn` is at least R's median minus 0.01,
      and Rust's best `Linf` and `K` of each run lie within the range of R's runs, widened by
      10%. These tests are `#[ignore]`d (run locally with `--ignored`); CI runs one small seed.
-     #13 may refine the numbers from what the R runs show, recording them here.
+     #13 may refine the numbers from what the R runs show, recording them here. **Done
+     (#13):** the median rule as written, over five seeds per start; the range rule made
+     relative to R's own algorithm from other starts, because R's own runs fail the rule as
+     written; and a replay of every R run with GenSA's seed, which is bit for bit on x86_64
+     Linux. CI's parity test replays the first start of each data set (`EXACT`). See
+     "ELEFAN_SA", "Acceptance".
   4. **`ELEFAN_SA` keeps GenSA's algorithm** (visiting distribution, acceptance, temperature
      schedule, and its local search with L-BFGS-B on finite differences), without exact draws.
+     **Done (#13):** with GenSA's own generator and its fixed seed, so the draws are exact too
+     (see "ELEFAN_SA", "The seed"). The L-BFGS-B port was about 1,100 lines of Rust and stayed
+     within the ticket.
   5. **`seed = NULL`:** R seeds from the clock. Every run reports the seed it used, so it can
      be reproduced. The core requires the seed and the bindings draw one when none is given
      (see "ELEFAN_GA", "The seed", for why).
 
   The bootstrap (#30): `ELEFAN_GA_boot` matches R resample by resample (`set.seed(seed + x)`,
   `lfqResample` through `sample_int_prob`, then `ELEFAN_GA` continuing the stream);
-  `ELEFAN_SA_boot` is compared statistically.
+  `ELEFAN_SA_boot` is compared statistically, or resample by resample with GenSA's seed.
 
 ## Development
 

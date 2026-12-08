@@ -1,0 +1,9 @@
+name,value
+fn,quad2
+par,1
+par,1
+lower,-5
+lower,-5
+upper,5
+upper,5
+maxit,1
