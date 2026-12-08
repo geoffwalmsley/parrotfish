@@ -12,6 +12,7 @@ mod blas;
 pub(crate) mod gamma;
 pub mod lm;
 mod normal;
+pub(crate) mod quantile;
 pub mod t_dist;
 mod toms708;
 

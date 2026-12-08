@@ -8,6 +8,7 @@
 //! `ELEFAN_GA_boot` ([`boot`], on [`crate::lfq::lfq_resample`]).
 
 pub mod boot;
+pub mod boot_summary;
 pub mod fit_curves;
 pub mod ga;
 pub mod restructure;
@@ -17,6 +18,9 @@ pub mod sa;
 pub use boot::{
     BootFit, BootMonitor, BootProgress, ElefanGaBoot, ElefanGaBootOptions, elefan_ga_boot,
     elefan_ga_boot_resample,
+};
+pub use boot_summary::{
+    BootDensity, BootSummary, BootSummaryOptions, boot_summary, unwrap_circular,
 };
 pub use fit_curves::{
     CurvePoint, FitCurves, FitCurvesData, FitCurvesOptions, FitScore, GrowthParams, lfq_fit_curves,

@@ -6,14 +6,15 @@
 //! each resample's seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax`, its data (what
 //! `lfqResample` gave), its generations and `ncohort`, and the generator's state after its
 //! `ELEFAN_GA`. `CLOSE`: each resample's `phiL` and `Rn_max`. The summary `ELEFAN_GA_boot`
-//! returns (`boot.csv`) is not ported yet, so not compared.
+//! returns (`boot.csv`) at the tiers of `bootSummary` (`parity/boot_summary.rs`).
 
 use std::fs;
 use std::path::Path;
 
 use parrotfish_core::LfqData;
 use parrotfish_core::elefan::{
-    BootFit, ElefanGaBootOptions, PartialGrowthParams, elefan_ga_boot, elefan_ga_with_rng,
+    BootFit, BootSummaryOptions, ElefanGaBootOptions, PartialGrowthParams, elefan_ga_boot,
+    elefan_ga_with_rng,
 };
 use parrotfish_core::ga::NoMonitor;
 use parrotfish_core::lfq::{ModifyOptions, lfq_modify, lfq_resample, lfq_resample_seeds};
@@ -376,16 +377,26 @@ pub(crate) fn check_elefan_ga_boot(_case: &Case, dir: &Path) -> Result<Checked, 
         }
     }
 
+    // boot.csv: the summary (bootSummary, CI = 95 and ELEFAN_GA_boot's agemax)
+    let summary_options = BootSummaryOptions {
+        agemax: options.ga.agemax,
+        ..BootSummaryOptions::default()
+    };
+    let summary = rust.summary(&summary_options).map_err(|e| e.to_string())?;
+    let mut summary_count = crate::boot_summary::SummaryCount::default();
+    crate::boot_summary::compare_summary(&summary, dir, false, &mut summary_count, &mut problems)?;
+
     finish(
         problems,
         format!(
-            "{} resamples: estimates{detail} identical; phiL and Rn_max {}/{} identical (max |diff| {:.1e}){warnings}",
+            "{} resamples: estimates{detail} identical; phiL and Rn_max {}/{} identical (max |diff| {:.1e}); {}{warnings}",
             rust.fits.len(),
             close.identical,
             close.values,
-            close.max_abs
+            close.max_abs,
+            summary_count.line()
         ),
-        exact + close.identical,
-        exact + close.values,
+        exact + close.identical + summary_count.identical(),
+        exact + close.values + summary_count.values(),
     )
 }
