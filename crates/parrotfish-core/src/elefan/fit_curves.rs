@@ -7,16 +7,18 @@
 //! (TropFishR's `Rn_max`), not `ESP/ASP` (`fASP`).
 //!
 //! [`FitCurvesData`] holds what does not change between calls of a fit (the sampling times, the
-//! length bins, the scores and their peaks); [`FitCurvesData::fit`] scores one parameter set.
+//! length bins, the scores and their peaks); [`FitCurvesData::fit`] scores one parameter set, and
+//! [`FitCurvesData::score`] gives the same score faster, without the curves (for the optimisers).
 //! The Rust keeps R's variable names in comments, and R's order of operations. The R behaviours
 //! reproduced on purpose are listed in TECHNICAL.md, "lfqFitCurves".
 
-use std::collections::HashMap;
+use std::cell::RefCell;
 
 use ndarray::{Array2, ShapeBuilder};
 
 use crate::elefan::Restructured;
 use crate::error::{CohortSeqError, Error, Result};
+use crate::growth::vbgf::Vbgf;
 use crate::growth::{VbgfParams, length_at_age};
 use crate::lfq::LfqData;
 use crate::rnum;
@@ -116,6 +118,34 @@ pub struct FitCurves {
     pub fesp: f64,
 }
 
+/// The score of one parameter set without the curves: what [`FitCurvesData::score`] returns,
+/// the fields of [`FitCurves`] that ELEFAN's optimisers read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FitScore {
+    /// `ESP`: the explained sum of peaks ([`FitCurves::esp`]).
+    pub esp: f64,
+    /// `fASP`: `ESP / ASP` ([`FitCurves::fasp`]).
+    pub fasp: f64,
+    /// `fESP`: `10^(ESP / ASP) / 10`, the score ELEFAN maximises ([`FitCurves::fesp`]).
+    pub fesp: f64,
+    /// `agemax` ([`FitCurves::agemax`]).
+    pub agemax: f64,
+    /// `ncohort`: the number of cohorts ([`FitCurves::ncohort`]).
+    pub ncohort: usize,
+}
+
+impl From<&FitCurves> for FitScore {
+    fn from(fit: &FitCurves) -> Self {
+        Self {
+            esp: fit.esp,
+            fasp: fit.fasp,
+            fesp: fit.fesp,
+            agemax: fit.agemax,
+            ncohort: fit.ncohort(),
+        }
+    }
+}
+
 impl FitCurves {
     /// `ncohort`: the number of cohorts.
     pub fn ncohort(&self) -> usize {
@@ -141,6 +171,8 @@ pub struct FitCurvesData {
     span: f64,
     /// `t`: the sampling times and the last plus 0.2.
     t: Vec<f64>,
+    /// `t` sorted, with each time's index in `t`: the times of a cohort are a run of it.
+    t_sorted: Vec<(f64, usize)>,
     /// For each sample, the samples at the same time (`Lt$t == yeardec[j]`): itself, and any
     /// with an equal date.
     same_time: Vec<Vec<usize>>,
@@ -148,15 +180,32 @@ pub struct FitCurvesData {
     breaks: Vec<f64>,
     /// Whether `findInterval` accepts `breaks`: sorted, and no NA.
     breaks_sorted: bool,
+    /// `breaks[0]` and the number of bins per unit of length, `nbin / (breaks[nbin] -
+    /// breaks[0])`: where [`FitCurvesData::find_bin`] starts looking.
+    bin_guess: (f64, f64),
     /// `Fs`: `rcounts` as a vector, column by column.
     fs: Vec<f64>,
-    /// `cohort_peaks`: `peaks_mat` as a vector, column by column.
-    cohort_peaks: Vec<usize>,
-    /// For each positive peak, its cells (`which(cohort_peaks == chi)`), in column-major order.
-    peak_cells: HashMap<usize, Vec<usize>>,
+    /// `cohort_peaks`, `peaks_mat` as a vector column by column, as indices into `peaks`
+    /// ([`NO_PEAK`] where `peaks_mat` is 0).
+    peak_of: Vec<usize>,
+    /// The positive peaks (a number `chi` of `peaks_mat` each), in the order of their first
+    /// cell.
+    peaks: Vec<Peak>,
     /// `ASP`: the available sum of peaks.
     asp: f64,
     n_lengths: usize,
+}
+
+/// `peak_of` of a cell outside the positive peaks.
+const NO_PEAK: usize = usize::MAX;
+
+/// A positive peak: a run of positive scores of `rcounts` in a sample, one number of `peaks_mat`.
+#[derive(Debug, Clone, PartialEq)]
+struct Peak {
+    /// `peaki <- which(cohort_peaks == chi)`: its cells, in column-major order.
+    cells: Vec<usize>,
+    /// `peaki[which.max(Fs[peaki])]`: the cell with its highest score (the first, if tied).
+    max_cell: Option<usize>,
 }
 
 impl FitCurvesData {
@@ -186,8 +235,10 @@ impl FitCurvesData {
         // t <- c(yeardec, max(yeardec) + 0.2)
         let mut t = yeardec.clone();
         t.push(tmax + 0.2);
+        let mut t_sorted: Vec<(f64, usize)> = t.iter().copied().zip(0..).collect();
+        t_sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
         #[allow(clippy::float_cmp)] // Lt$t == yeardec[j]: R compares the times exactly
-        let same_time = yeardec
+        let same_time: Vec<Vec<usize>> = yeardec
             .iter()
             .map(|&ti| (0..n_samples).filter(|&j| yeardec[j] == ti).collect())
             .collect();
@@ -196,15 +247,40 @@ impl FitCurvesData {
         // findInterval: if(!identical(FALSE, is.unsorted(vec))) stop(...)
         let breaks_sorted =
             !breaks.iter().any(|b| b.is_nan()) && breaks.windows(2).all(|w| w[0] <= w[1]);
+        #[allow(clippy::cast_precision_loss)] // a number of length classes
+        let bin_guess = (
+            breaks[0],
+            n_lengths as f64 / (breaks[n_lengths] - breaks[0]),
+        );
 
         // Fs <- c(lfq$rcounts); cohort_peaks <- c(lfq$peaks_mat): column-major
         let fs: Vec<f64> = restructured.rcounts.t().iter().copied().collect();
         let cohort_peaks: Vec<usize> = restructured.peaks_mat.t().iter().copied().collect();
-        let mut peak_cells: HashMap<usize, Vec<usize>> = HashMap::new();
+        // The peaks' numbers, as indices into peaks. The cells of a peak are consecutive (a run
+        // in one sample), but the lookup does not rely on it.
+        let mut index_of_chi: Vec<usize> = Vec::new();
+        let mut peak_of = vec![NO_PEAK; cohort_peaks.len()];
+        let mut peaks: Vec<Peak> = Vec::new();
         for (cell, &chi) in cohort_peaks.iter().enumerate() {
             if chi != 0 {
-                peak_cells.entry(chi).or_default().push(cell);
+                if index_of_chi.len() <= chi {
+                    index_of_chi.resize(chi + 1, NO_PEAK);
+                }
+                if index_of_chi[chi] == NO_PEAK {
+                    index_of_chi[chi] = peaks.len();
+                    peaks.push(Peak {
+                        cells: Vec::new(),
+                        max_cell: None,
+                    });
+                }
+                peak_of[cell] = index_of_chi[chi];
+                peaks[index_of_chi[chi]].cells.push(cell);
             }
+        }
+        for peak in &mut peaks {
+            // maxi <- which.max(Fs[peaki])
+            peak.max_cell =
+                which_max(peak.cells.iter().map(|&cell| fs[cell])).map(|maxi| peak.cells[maxi]);
         }
 
         Ok(Self {
@@ -212,12 +288,14 @@ impl FitCurvesData {
             tmax,
             span,
             t,
+            t_sorted,
             same_time,
             breaks,
             breaks_sorted,
+            bin_guess,
             fs,
-            cohort_peaks,
-            peak_cells,
+            peak_of,
+            peaks,
             asp: restructured.asp,
             n_lengths,
         })
@@ -252,7 +330,7 @@ impl FitCurvesData {
         let frac = mod_one(t_anchor + 1e6);
         // tAs <- tAs[which(tAs < tmax)] (drops NaN, from a NaN t_anchor)
         let anchors: Vec<f64> = years
-            .into_iter()
+            .values()
             .map(|y| y + frac)
             .filter(|&a| a < self.tmax)
             .collect();
@@ -372,26 +450,301 @@ impl FitCurvesData {
     /// A peak hit exactly once keeps the cell hit, which need not be its highest; cells outside
     /// the peaks keep their counts, so a trough crossed by two curves counts twice.
     fn flag_out(&self, hit: &mut [u32]) {
+        let mut seen = vec![false; self.peaks.len()];
         let mut hitpeaks: Vec<usize> = Vec::new();
         for (cell, &h) in hit.iter().enumerate() {
-            let chi = self.cohort_peaks[cell];
-            if h > 0 && chi != 0 && !hitpeaks.contains(&chi) {
+            let chi = self.peak_of[cell];
+            if h > 0 && chi != NO_PEAK && !seen[chi] {
+                seen[chi] = true;
                 hitpeaks.push(chi);
             }
         }
         for chi in hitpeaks {
-            let peaki = &self.peak_cells[&chi];
-            if peaki.iter().map(|&cell| hit[cell]).sum::<u32>() > 1 {
-                let maxi = which_max(peaki.iter().map(|&cell| self.fs[cell]));
-                for &cell in peaki {
-                    hit[cell] = 0;
-                }
-                if let Some(maxi) = maxi {
-                    hit[peaki[maxi]] = 1;
-                }
+            self.flag_out_peak(chi, hit);
+        }
+    }
+
+    /// `flagging.out` for one peak hit: `if(sum(hit[peaki]) > 1) { hit[peaki] <- 0;
+    /// hit[peaki[maxi]] <- 1 }`.
+    fn flag_out_peak(&self, chi: usize, hit: &mut [u32]) {
+        let peak = &self.peaks[chi];
+        if peak.cells.iter().map(|&cell| hit[cell]).sum::<u32>() > 1 {
+            for &cell in &peak.cells {
+                hit[cell] = 0;
+            }
+            if let Some(max_cell) = peak.max_cell {
+                hit[max_cell] = 1;
             }
         }
     }
+
+    /// The score of one parameter set, without the curves and the cells hit:
+    /// [`fit`](Self::fit)`(par, options)`'s `esp`, `fasp`, `fesp`, `agemax` and `ncohort`, bit for
+    /// bit, with the same errors. For the optimisers, which score thousands of parameter sets.
+    ///
+    /// It allocates nothing (it reuses buffers kept per thread), computes `sin(2*pi*(t-ts))` once
+    /// per sampling time rather than once per cohort, skips the curve points at the last
+    /// sampling time plus 0.2 (never scored), finds bins by stepping from an even bin width's
+    /// guess, and visits only the cells hit. The floating-point operations that reach the result
+    /// are [`fit`](Self::fit)'s, which are R's, in the same order (TECHNICAL.md, "Performance").
+    ///
+    /// # Errors
+    /// As [`fit`](Self::fit).
+    pub fn score(&self, par: &GrowthParams, options: FitCurvesOptions) -> Result<FitScore> {
+        // Where R stops in VBGF (a NaN Linf) or in findInterval (a single length class), the
+        // order of the checks matters: take fit's path, which keeps R's.
+        if par.linf.is_nan() || !self.breaks_sorted {
+            return self.fit(par, options).map(|fit| FitScore::from(&fit));
+        }
+        SCRATCH.with(|scratch| match scratch.try_borrow_mut() {
+            Ok(mut scratch) => self.score_with(par, options, &mut scratch),
+            // only if a fitness function scored from inside another score: not reachable
+            Err(_) => self.score_with(par, options, &mut Scratch::default()),
+        })
+    }
+
+    /// [`score`](Self::score) with the given buffers, for a `Linf` that is not NaN and sorted
+    /// breaks.
+    fn score_with(
+        &self,
+        par: &GrowthParams,
+        options: FitCurvesOptions,
+        scratch: &mut Scratch,
+    ) -> Result<FitScore> {
+        let GrowthParams {
+            linf,
+            k,
+            t_anchor,
+            c,
+            ts,
+        } = *par;
+        // agemax, ncohort and the anchor years as in fit
+        let agemax = options
+            .agemax
+            .unwrap_or_else(|| ((1.0 / -k) * (1.0 - (linf * 0.95) / linf).ln()).ceil());
+        let ncohort = agemax + self.span.ceil();
+        let years = seq_by_one((self.tmax - ncohort).floor(), self.tmax.floor())
+            .map_err(|reason| Error::InvalidCohortCount { ncohort, reason })?;
+        let frac = mod_one(t_anchor + 1e6);
+
+        let Scratch {
+            hit,
+            hit_bits,
+            sin_r,
+            sin_c,
+            terms,
+            peak_seen,
+            peak_flagged,
+            peak_emitted,
+            stamp,
+        } = scratch;
+        let n_cells = self.fs.len();
+        if hit.len() < n_cells {
+            hit.resize(n_cells, 0);
+            hit_bits.resize(n_cells.div_ceil(64), 0);
+        }
+        // sin(2*pi*(t-ts)) at each sampling time, R's (several times in a cohort) and C's (one).
+        // VBGF computes it per cohort, from the same t and ts, so the same doubles.
+        let vbgf_par = |anchor: f64| VbgfParams {
+            t_anchor: Some(anchor),
+            c,
+            ts,
+            ..VbgfParams::new(linf, k)
+        };
+        let sin_arg = Vbgf::new(&vbgf_par(0.0));
+        // C = 0: no sine changes a length (Vbgf::seasonal_terms_zero)
+        let no_season = Vbgf::seasonal_terms_zero(&vbgf_par(0.0));
+        sin_r.clear();
+        sin_c.clear();
+        for &t in &self.yeardec {
+            let arg = sin_arg.sin_arg(t);
+            let (r, c) = if no_season && arg.is_finite() {
+                (0.0, 0.0)
+            } else {
+                rnum::sin_r_and_c(arg)
+            };
+            sin_r.push(r);
+            sin_c.push(c);
+        }
+
+        // hit: the curve points counted per cell, as fit's count_hits; hit_bits marks the cells
+        // hit, so they are visited in column-major order without sorting.
+        let nbin = self.n_lengths;
+        let mut n_anchors = 0;
+        for anchor in years.values().map(|y| y + frac).filter(|&a| a < self.tmax) {
+            n_anchors += 1;
+            // t.use <- which(rel.age <= agemax & rel.age > 0), over the sampling times and
+            // max(yeardec) + 0.2: its length decides R's or C's exp and sin. rel.age = t - tAs[ct]
+            // never decreases with t, so the times in use are a run of the sorted times.
+            // (!(rel.age > 0), written for NaN)
+            let first = self.t_sorted.partition_point(|&(t, _)| {
+                let rel_age = t - anchor;
+                rel_age.is_nan() || rel_age <= 0.0
+            });
+            let end = self
+                .t_sorted
+                .partition_point(|&(t, _)| t - anchor <= agemax);
+            let n_use = end.saturating_sub(first);
+            if n_use == 0 {
+                continue;
+            }
+            let vbgf = Vbgf::new_skipping_zero_season(&vbgf_par(anchor));
+            for &(t, i) in &self.t_sorted[first..end] {
+                // The sampling times only: the point at max(yeardec) + 0.2 is never scored.
+                if i == sin_r.len() {
+                    continue;
+                }
+                // C's exp and sin for a cohort with a single time, R's for several
+                let lt = if n_use == 1 {
+                    vbgf.length(t, sin_c[i], f64::exp)
+                } else {
+                    vbgf.length(t, sin_r[i], rnum::exp)
+                };
+                // Lt[which(Lt$Lt>=0),], then the bins 1 to nbin of findInterval
+                if lt.is_nan() || lt < 0.0 {
+                    continue;
+                }
+                let bin = self.find_bin(lt);
+                if (1..=nbin).contains(&bin) {
+                    for &j in &self.same_time[i] {
+                        let cell = (bin - 1) + j * nbin;
+                        hit[cell] += 1;
+                        hit_bits[cell / 64] |= 1 << (cell % 64);
+                    }
+                }
+            }
+        }
+
+        // flagging.out: which peaks hit more than once count once, at their highest score.
+        // Each peak is looked at once; the order does not matter, the peaks share no cell.
+        let flagging_out = options.flagging_out;
+        if flagging_out {
+            if peak_seen.len() < self.peaks.len() {
+                peak_seen.resize(self.peaks.len(), 0);
+                peak_flagged.resize(self.peaks.len(), 0);
+                peak_emitted.resize(self.peaks.len(), 0);
+            }
+            *stamp = stamp.wrapping_add(1);
+            if *stamp == 0 {
+                peak_seen.fill(0);
+                peak_flagged.fill(0);
+                peak_emitted.fill(0);
+                *stamp = 1;
+            }
+            for cell in set_bits(hit_bits) {
+                let chi = self.peak_of[cell];
+                if chi != NO_PEAK && peak_seen[chi] != *stamp {
+                    peak_seen[chi] = *stamp;
+                    // if(sum(hit[peaki], na.rm = TRUE) > 1)
+                    let peaki = &self.peaks[chi].cells;
+                    if peaki.iter().map(|&cell| hit[cell]).sum::<u32>() > 1 {
+                        peak_flagged[chi] = *stamp;
+                    }
+                }
+            }
+        }
+
+        // ESP <- sum(Fs * hit, na.rm = TRUE), column by column. Only the non-zero terms are
+        // summed: a cell with hit 0 adds 0 (or NaN, removed), which changes no compensated sum.
+        // A peak flagged out has hit 0 but at its highest cell (hit[peaki] <- 0;
+        // hit[peaki[maxi]] <- 1): that cell's term goes in where the peak's first hit cell is,
+        // which is its place in column-major order among the non-zero terms, since the cells of
+        // a peak are a run of one sample and the cells hit within the run all have hit 0 now.
+        terms.clear();
+        for cell in set_bits(hit_bits) {
+            let chi = self.peak_of[cell];
+            if flagging_out && chi != NO_PEAK && peak_flagged[chi] == *stamp {
+                if peak_emitted[chi] != *stamp {
+                    peak_emitted[chi] = *stamp;
+                    if let Some(max_cell) = self.peaks[chi].max_cell {
+                        terms.push(self.fs[max_cell] * f64::from(1_u32));
+                    }
+                }
+            } else {
+                // without flagging.out, hit <- as.numeric(hit > 0)
+                let h = if flagging_out {
+                    hit[cell]
+                } else {
+                    u32::from(hit[cell] > 0)
+                };
+                terms.push(self.fs[cell] * f64::from(h));
+            }
+            hit[cell] = 0;
+        }
+        hit_bits.fill(0);
+        let esp = rnum::sum(terms.iter().copied().filter(|x| !x.is_nan()));
+
+        let fasp = esp / self.asp;
+        let fesp = rnum::pow(10.0, esp / self.asp) / 10.0;
+        Ok(FitScore {
+            esp,
+            fasp,
+            fesp,
+            agemax,
+            ncohort: n_anchors,
+        })
+    }
+}
+
+impl FitCurvesData {
+    /// [`find_interval`]`(breaks, x)` for sorted breaks: the number of limits at or below `x`,
+    /// found by stepping from where an even bin width puts `x` rather than by bisection. Exact for
+    /// any sorted limits (uneven bins take more steps); NaN gives 0, as `find_interval`.
+    fn find_bin(&self, x: f64) -> usize {
+        let breaks = &self.breaks;
+        let (first, per_unit) = self.bin_guess;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped; NaN is 0
+        let mut bin = ((x - first) * per_unit).floor().clamp(0.0, 1e9) as usize;
+        bin = bin.min(breaks.len());
+        while bin < breaks.len() && breaks[bin] <= x {
+            bin += 1;
+        }
+        while bin > 0 && breaks[bin - 1] > x {
+            bin -= 1;
+        }
+        bin
+    }
+}
+
+/// The buffers of [`FitCurvesData::score`], kept per thread between calls.
+#[derive(Debug, Default)]
+struct Scratch {
+    /// `hit`, per cell; all 0 between calls.
+    hit: Vec<u32>,
+    /// A bit per cell, set where `hit` is not 0; all 0 between calls.
+    hit_bits: Vec<u64>,
+    /// R's `sin(2*pi*(t-ts))` at each sampling time.
+    sin_r: Vec<f64>,
+    /// C's `sin(2*pi*(t-ts))` at each sampling time.
+    sin_c: Vec<f64>,
+    /// The non-zero terms of `ESP`'s sum, in column-major order.
+    terms: Vec<f64>,
+    /// Per peak, the `stamp` of the last call that looked at it,
+    peak_seen: Vec<u32>,
+    /// that flagged it out,
+    peak_flagged: Vec<u32>,
+    /// and that added its term to `ESP` after flagging it out.
+    peak_emitted: Vec<u32>,
+    /// The current call's stamp.
+    stamp: u32,
+}
+
+/// The positions of the set bits of `words`, in increasing order.
+fn set_bits(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    words.iter().enumerate().flat_map(|(w, &word)| {
+        let mut word = word;
+        std::iter::from_fn(move || {
+            (word != 0).then(|| {
+                let bit = word.trailing_zeros() as usize;
+                word &= word - 1;
+                w * 64 + bit
+            })
+        })
+    })
+}
+
+thread_local! {
+    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
 }
 
 /// [`FitCurvesData::new`] and [`FitCurvesData::fit`] in one: TropFishR's
@@ -467,8 +820,8 @@ fn mod_one(x: f64) -> f64 {
 /// (`seq.default`, R 4.6.1, `src/library/base/R/seq.R`), with its three ways to stop.
 ///
 /// `from` and `to` are whole numbers or infinite, and `to` is finite (`floor(tmax)`), so the
-/// sequence is `from, from + 1, ..., to`.
-fn seq_by_one(from: f64, to: f64) -> std::result::Result<Vec<f64>, CohortSeqError> {
+/// sequence is `from, from + 1, ..., to` ([`SeqByOne::values`]).
+fn seq_by_one(from: f64, to: f64) -> std::result::Result<SeqByOne, CohortSeqError> {
     // if (!missing(from) && !is.finite(from)) stop("'from' must be a finite number")
     if !from.is_finite() || !to.is_finite() {
         return Err(CohortSeqError::NotFinite);
@@ -476,7 +829,7 @@ fn seq_by_one(from: f64, to: f64) -> std::result::Result<Vec<f64>, CohortSeqErro
     // del <- to - from; if(del == 0 && to == 0) return(to)
     let del = to - from;
     if del == 0.0 && to == 0.0 {
-        return Ok(vec![to]);
+        return Ok(SeqByOne::only(to));
     }
     // n <- del/by; if(n < 0L) stop("wrong sign in 'by' argument")
     let n = del / 1.0;
@@ -489,14 +842,44 @@ fn seq_by_one(from: f64, to: f64) -> std::result::Result<Vec<f64>, CohortSeqErro
     }
     // if (abs(del)/max(abs(to), abs(from)) < 100*.Machine$double.eps) return(from)
     if del.abs() / to.abs().max(from.abs()) < 100.0 * f64::EPSILON {
-        return Ok(vec![from]);
+        return Ok(SeqByOne::only(from));
     }
-    // n <- as.integer(n + 1e-10); from + (0L:n) * by, then pmin(x, to)
+    // n <- as.integer(n + 1e-10)
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0 <= n <= 2^31 - 1
     let n = (n + 1e-10) as u32;
-    Ok((0..=n)
-        .map(|i| (from + f64::from(i) * 1.0).min(to))
-        .collect())
+    Ok(SeqByOne {
+        from,
+        to,
+        n,
+        only: None,
+    })
+}
+
+/// The sequence [`seq_by_one`] gives, without allocating it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SeqByOne {
+    from: f64,
+    to: f64,
+    n: u32,
+    /// The single value of R's early returns.
+    only: Option<f64>,
+}
+
+impl SeqByOne {
+    fn only(value: f64) -> Self {
+        Self {
+            from: value,
+            to: value,
+            n: 0,
+            only: Some(value),
+        }
+    }
+
+    /// `from + (0L:n) * by`, then `pmin(x, to)`; or the single value.
+    fn values(self) -> impl Iterator<Item = f64> {
+        let Self { from, to, n, only } = self;
+        (0..=n).map(move |i| only.unwrap_or_else(|| (from + f64::from(i) * 1.0).min(to)))
+    }
 }
 
 #[cfg(test)]
@@ -668,6 +1051,170 @@ length,2024-01-15,2024-02-15,2024-03-15
         assert!(length_breaks(&[10.5]).iter().all(|b| b.is_nan()));
     }
 
+    /// `score` against `fit`: every double bit for bit, or the same error.
+    fn assert_score_is_fit(data: &FitCurvesData, par: &GrowthParams, options: FitCurvesOptions) {
+        let bits = |s: &FitScore| {
+            (
+                s.esp.to_bits(),
+                s.fasp.to_bits(),
+                s.fesp.to_bits(),
+                s.agemax.to_bits(),
+                s.ncohort,
+            )
+        };
+        match (data.score(par, options), data.fit(par, options)) {
+            (Ok(score), Ok(fit)) => assert_eq!(
+                bits(&score),
+                bits(&FitScore::from(&fit)),
+                "{par:?} {options:?}: {score:?}"
+            ),
+            // Debug, not ==: an error can hold a NaN
+            (Err(a), Err(b)) => {
+                assert_eq!(format!("{a:?}"), format!("{b:?}"), "{par:?} {options:?}")
+            }
+            (a, b) => panic!("{par:?} {options:?}: score {a:?}, fit {b:?}"),
+        }
+    }
+
+    #[test]
+    fn score_is_fit_bit_for_bit() {
+        use crate::rrandom::RRng;
+        // Random parameter sets, wide enough to reach every path: no curve, a single time in a
+        // cohort (C's exp and sin), negative lengths (C > 1), anchors outside 0 to 1, C = 0 (the
+        // sines skipped), flagging out or not, a given agemax, and the errors.
+        let mut rng = RRng::set_seed(14).unwrap();
+        let unordered = "length,2024-03-15,2024-01-15,2024-03-15,2023-11-02
+            10.5,1,0,3,0
+11.5,2,5,0,1
+12.5,4,7,0,6
+13.5,2,0,1,2
+14.5,0,1,1,0
+";
+        for (csv, ma) in [(MOCK_CSV, 3), (SYNLFQ5_CSV, 11), (unordered, 3)] {
+            let (lfq, data) = data(csv, ma);
+            let max_length = lfq.mid_lengths()[lfq.n_lengths() - 1];
+            for set in 0..400 {
+                let seasonal = set % 3 != 0;
+                let par = GrowthParams {
+                    linf: rng.runif(0.5, 1.5) * max_length,
+                    k: rng.runif(0.05, 2.0),
+                    t_anchor: rng.runif(-1.5, 2.5),
+                    c: if seasonal { rng.runif(0.0, 1.6) } else { 0.0 },
+                    ts: if seasonal { rng.runif(0.0, 1.0) } else { 0.0 },
+                };
+                for agemax in [None, Some(rng.runif(0.1, 6.0)), Some(3.0)] {
+                    for flagging_out in [true, false] {
+                        assert_score_is_fit(
+                            &data,
+                            &par,
+                            FitCurvesOptions {
+                                agemax,
+                                flagging_out,
+                            },
+                        );
+                    }
+                }
+            }
+            // R's stops, and the edges of seq() and the times
+            for par in [
+                GrowthParams::new(f64::NAN, 0.5, 0.2),
+                GrowthParams::new(20.0, 0.0, 0.2),
+                GrowthParams::new(20.0, -0.5, 0.2),
+                GrowthParams::new(20.0, 1e-12, 0.2),
+                GrowthParams::new(20.0, 0.5, f64::NAN),
+                GrowthParams::new(20.0, f64::INFINITY, 0.2),
+                GrowthParams::new(1e-3, 0.5, 0.2),
+                GrowthParams {
+                    c: 0.5,
+                    ts: f64::INFINITY,
+                    ..GrowthParams::new(20.0, 0.5, 0.2)
+                },
+                GrowthParams {
+                    c: 0.0,
+                    ts: 1e308,
+                    ..GrowthParams::new(20.0, 0.5, 0.2)
+                },
+            ] {
+                for agemax in [None, Some(2.0), Some(f64::NAN), Some(-1.0)] {
+                    for flagging_out in [true, false] {
+                        assert_score_is_fit(
+                            &data,
+                            &par,
+                            FitCurvesOptions {
+                                agemax,
+                                flagging_out,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        // One length class: R stops in findInterval
+        let (_, one) = data_one_class();
+        assert_score_is_fit(
+            &one,
+            &GrowthParams::new(20.0, 0.5, 0.2),
+            FitCurvesOptions::default(),
+        );
+    }
+
+    #[test]
+    fn find_bin_is_find_interval() {
+        let (_, even) = data(SYNLFQ5_CSV, 11);
+        let uneven = FitCurvesData::new(
+            &LfqData::from_csv_str(
+                "length,2024-01-15
+10,1
+11,2
+13,0
+17.5,1
+18,2
+",
+            )
+            .unwrap(),
+            &lfq_restructure(
+                &LfqData::from_csv_str(
+                    "length,2024-01-15
+10,1
+11,2
+13,0
+17.5,1
+18,2
+",
+                )
+                .unwrap(),
+                RestructureOptions {
+                    ma: 3,
+                    addl_sqrt: false,
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        for data in [&even, &uneven] {
+            let (lo, hi) = (data.breaks[0], data.breaks[data.breaks.len() - 1]);
+            let mut xs: Vec<f64> = data.breaks.clone();
+            xs.extend(
+                data.breaks
+                    .iter()
+                    .flat_map(|&b| [b.next_up(), b.next_down()]),
+            );
+            xs.extend((0..=2000).map(|i| lo - 3.0 + f64::from(i) * (hi - lo + 6.0) / 2000.0));
+            xs.extend([
+                0.0,
+                -0.0,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NAN,
+                1e300,
+                -1e300,
+            ]);
+            for x in xs {
+                assert_eq!(data.find_bin(x), find_interval(&data.breaks, x), "x = {x}");
+            }
+        }
+    }
+
     #[test]
     fn find_interval_is_closed_on_the_left() {
         let breaks = [10.0, 11.0, 12.0];
@@ -698,6 +1245,7 @@ length,2024-01-15,2024-02-15,2024-03-15
 
     #[test]
     fn seq_follows_r() {
+        let seq_by_one = |from, to| seq_by_one(from, to).map(|s| s.values().collect::<Vec<_>>());
         assert_eq!(
             seq_by_one(2000.0, 2003.0),
             Ok(vec![2000.0, 2001.0, 2002.0, 2003.0])

@@ -12,6 +12,7 @@ use crate::elefan::{
 use crate::error::Result;
 use crate::ga::{self, Ga, GaMonitor, GaOptions};
 use crate::lfq::LfqData;
+use crate::par::Evaluation;
 use crate::rrandom::RRng;
 
 /// Some of the growth parameters: an R `list(Linf = , K = , ...)` that may leave any of them
@@ -189,7 +190,13 @@ pub fn elefan_ga<M>(
 where
     M: GaMonitor + ?Sized,
 {
-    run(lfq, options, Seed::Set(seed), monitor)
+    run(
+        lfq,
+        options,
+        Seed::Set(seed),
+        Evaluation::default(),
+        monitor,
+    )
 }
 
 /// `ELEFAN_GA(lfq, ..., seed = NULL)` after the generator has been set: the run continues
@@ -208,7 +215,13 @@ pub fn elefan_ga_with_rng<M>(
 where
     M: GaMonitor + ?Sized,
 {
-    run(lfq, options, Seed::Continue(rng), monitor)
+    run(
+        lfq,
+        options,
+        Seed::Continue(rng),
+        Evaluation::default(),
+        monitor,
+    )
 }
 
 /// `ga()`'s `seed`: set the generator, or continue one (`NULL`).
@@ -221,6 +234,7 @@ fn run<M>(
     lfq: &LfqData,
     options: &ElefanGaOptions,
     seed: Seed<'_>,
+    evaluation: Evaluation,
     monitor: &mut M,
 ) -> Result<ElefanGa>
 where
@@ -256,7 +270,8 @@ where
             GrowthParams::new(x[0], x[1], x[2])
         }
     };
-    let fitness = |x: &[f64]| Ok(data.fit(&growth(x), fit_options)?.fesp);
+    // lfqFitCurves(...)$fESP: FitCurvesData::score gives fit's fESP bit for bit, faster
+    let fitness = |x: &[f64]| Ok(data.score(&growth(x), fit_options)?.fesp);
 
     // ga() checks its settings before set.seed(seed)
     let ga_options = options.ga_options();
@@ -269,7 +284,13 @@ where
         }
         Seed::Continue(rng) => (rng, None),
     };
-    let fit = ga::ga(fitness, &lower, &upper, &ga_options, rng, monitor)?;
+    // ga::ga, or ga::ga_parallel: each generation's fitness on rayon's pool, the same results
+    let fit = match evaluation {
+        Evaluation::Sequential => ga::ga(fitness, &lower, &upper, &ga_options, rng, monitor)?,
+        Evaluation::Parallel => {
+            ga::ga_parallel(fitness, &lower, &upper, &ga_options, rng, monitor)?
+        }
+    };
 
     // pars <- as.list(fit@solution[1,])
     let solution: Vec<f64> = fit.solution.row(0).to_vec();
@@ -455,5 +476,62 @@ mod tests {
             elefan_ga(&lfq, &o, 1, &mut NoMonitor),
             Err(Error::NoFitness { iter: 1 })
         );
+    }
+
+    #[test]
+    fn parallel_evaluation_is_sequential_bit_for_bit() {
+        // ELEFAN_GA's example (synLFQ4, seasonalised) and its defaults on alba, shortened: the
+        // whole result, and every generation the monitor sees, the same with ga::ga_parallel
+        // (rayon's pool with the parallel feature) as with ga::ga
+        let synlfq4 = LfqData::from_csv_str(include_str!(
+            "../../../../reference/output/elefan_ga/elefan_ga_example/input.csv"
+        ))
+        .unwrap();
+        let alba = LfqData::from_csv_str(include_str!(
+            "../../../../reference/output/elefan_ga/elefan_ga_defaults_alba/input.csv"
+        ))
+        .unwrap();
+        let bounds = |linf, k, t_anchor, c, ts| PartialGrowthParams {
+            linf: Some(linf),
+            k: Some(k),
+            t_anchor: Some(t_anchor),
+            c: Some(c),
+            ts: Some(ts),
+        };
+        let example = ElefanGaOptions {
+            seasonalised: true,
+            low_par: bounds(70.0, 0.25, 0.0, 0.0, 0.0),
+            up_par: bounds(90.0, 0.7, 1.0, 1.0, 1.0),
+            pop_size: 40,
+            maxiter: 15,
+            run: 20,
+            ma: 11,
+            ..ElefanGaOptions::default()
+        };
+        let defaults = ElefanGaOptions {
+            maxiter: 15,
+            ..ElefanGaOptions::default()
+        };
+        for (lfq, options, seed) in [(&synlfq4, example, 1111), (&alba, defaults, 1)] {
+            let run_with = |evaluation| {
+                let mut generations = Vec::new();
+                let fit = run(
+                    lfq,
+                    &options,
+                    Seed::Set(seed),
+                    evaluation,
+                    &mut |g: &crate::ga::GaGeneration<'_>| {
+                        generations.push(format!("{:?} {:?}", g.summary, g.fitness));
+                        ControlFlow::Continue(())
+                    },
+                )
+                .unwrap();
+                (format!("{fit:?}"), generations)
+            };
+            assert_eq!(
+                run_with(Evaluation::Sequential),
+                run_with(Evaluation::Parallel)
+            );
+        }
     }
 }

@@ -264,12 +264,13 @@ pub fn elefan_sa_with(
         ..GenSaControl::default()
     };
 
-    // soSAfun / SAfun: -fESP, recording each score (scoreTrace)
+    // soSAfun / SAfun: -fESP, recording each score (scoreTrace). lfqFitCurves's fESP through
+    // FitCurvesData::score, fit's bits without the curve points (TECHNICAL.md, "Performance")
     let mut score_trace = Vec::new();
     let cost = |x: &[f64]| -> Result<f64> {
-        let lt = data.fit(&to_par(x), fit_options)?;
-        score_trace.push(lt.fesp);
-        Ok(-lt.fesp)
+        let fesp = data.score(&to_par(x), fit_options)?.fesp;
+        score_trace.push(fesp);
+        Ok(-fesp)
     };
     let SaHooks {
         mut clock,

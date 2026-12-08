@@ -19,6 +19,7 @@ use crate::elefan::{
 };
 use crate::error::{CohortSeqError, Error, Result};
 use crate::lfq::{LfqData, date_to_year_decimal};
+use crate::par::{self, Evaluation};
 use crate::rformat::{as_character, as_numeric};
 use crate::{rnum, roptim};
 
@@ -198,11 +199,25 @@ pub fn elefan(lfq: &LfqData, options: &ElefanOptions) -> Result<ElefanFit> {
 /// score, cell by cell in R's order (`Linf` in the outer loop, `K` in the inner), then the final
 /// fit with the estimates. For progress reports, and for the parity tests, which compare every
 /// evaluation with R's.
-#[allow(clippy::too_many_lines)] // one R function, kept in one piece to read beside the R
+///
+/// With the crate's `parallel` feature on a native target, the cells are scored on rayon's
+/// thread pool, a batch at a time, and `observer` sees each batch's evaluations afterwards, in
+/// R's order: the same calls, and the same results, as the sequential run.
 pub fn elefan_with(
     lfq: &LfqData,
     options: &ElefanOptions,
+    observer: impl FnMut(&ElefanEvaluation),
+) -> Result<ElefanFit> {
+    run(lfq, options, observer, Evaluation::default())
+}
+
+/// [`elefan_with`], with the cells scored in order or in parallel batches.
+#[allow(clippy::too_many_lines)] // one R function, kept in one piece to read beside the R
+fn run(
+    lfq: &LfqData,
+    options: &ElefanOptions,
     mut observer: impl FnMut(&ElefanEvaluation),
+    evaluation: Evaluation,
 ) -> Result<ElefanFit> {
     let ElefanOptions {
         c,
@@ -256,12 +271,10 @@ pub fn elefan_with(
         }
     };
 
-    // ESP_list_L, ESP_tanch_L: a row per K, a column per Linf
-    let mut esp = Array2::from_elem((ks.len(), linfs.len()), f64::NAN);
-    let mut t_anchor_mat = Array2::from_elem((ks.len(), linfs.len()), f64::NAN);
-    // for(li in 1:length(Linfs)){ for(ki in 1:length(Ks)){ ...
-    for (li, &linf) in linfs.iter().enumerate() {
-        for (ki, &k) in ks.iter().enumerate() {
+    // The ESP and t_anchor of a cell (li, ki), calling emit after each evaluation of the score
+    let score_cell =
+        |(li, ki): (usize, usize), emit: &mut dyn FnMut(&ElefanEvaluation)| -> Result<(f64, f64)> {
+            let (linf, k) = (linfs[li], ks[ki]);
             // agemax.i <- ceiling((1/-Ks[ki])*log(1-((Linfs[li]*0.95)/Linfs[li])))
             let agemax_i = options
                 .agemax
@@ -270,7 +283,8 @@ pub fn elefan_with(
                 agemax: Some(agemax_i),
                 flagging_out,
             };
-            // sofun: the score ESP of the curves anchored at tanch
+            // sofun: the score ESP of the curves anchored at tanch (lfqFitCurves(...)$ESP, which
+            // FitCurvesData::score gives bit for bit, faster)
             let mut sofun = |tanch: f64| -> Result<f64> {
                 let par = GrowthParams {
                     linf,
@@ -279,17 +293,17 @@ pub fn elefan_with(
                     c,
                     ts,
                 };
-                let fit = data.fit(&par, fit_options)?;
-                observer(&ElefanEvaluation {
+                let esp = data.score(&par, fit_options)?.esp;
+                emit(&ElefanEvaluation {
                     cell: Some((ki, li)),
                     par,
                     agemax: agemax_i,
-                    esp: fit.esp,
+                    esp,
                 });
-                Ok(fit.esp)
+                Ok(esp)
             };
 
-            let (cell_esp, cell_t_anchor) = if let Some((cross_yeardec, cross_mid_length)) = cross {
+            if let Some((cross_yeardec, cross_mid_length)) = cross {
                 let t_anchor = cross_t_anchor(
                     linf,
                     k,
@@ -300,14 +314,48 @@ pub fn elefan_with(
                     cross_yeardec,
                     cross_mid_length,
                 )?;
-                (sofun(t_anchor)?, t_anchor)
+                Ok((sofun(t_anchor)?, t_anchor))
             } else {
                 // optimise(f = sofun, lower = 0, upper = 1, ..., tol = 0.001, maximum = TRUE)
                 let opt = roptim::optimize(&mut sofun, 0.0, 1.0, true, 0.001)?;
-                (opt.objective, opt.x)
-            };
-            esp[[ki, li]] = cell_esp;
-            t_anchor_mat[[ki, li]] = cell_t_anchor;
+                Ok((opt.objective, opt.x))
+            }
+        };
+
+    // ESP_list_L, ESP_tanch_L: a row per K, a column per Linf
+    let mut esp = Array2::from_elem((ks.len(), linfs.len()), f64::NAN);
+    let mut t_anchor_mat = Array2::from_elem((ks.len(), linfs.len()), f64::NAN);
+    // for(li in 1:length(Linfs)){ for(ki in 1:length(Ks)){ ...
+    let cells: Vec<(usize, usize)> = (0..linfs.len())
+        .flat_map(|li| (0..ks.len()).map(move |ki| (li, ki)))
+        .collect();
+    match evaluation {
+        Evaluation::Sequential => {
+            for &(li, ki) in &cells {
+                let (cell_esp, cell_t_anchor) = score_cell((li, ki), &mut observer)?;
+                esp[[ki, li]] = cell_esp;
+                t_anchor_mat[[ki, li]] = cell_t_anchor;
+            }
+        }
+        Evaluation::Parallel => {
+            // A batch of cells at a time on rayon's pool; then, in R's order, the observer sees
+            // each cell's evaluations, and the first cell that fails stops the fit, after the
+            // evaluations before its error, as in the sequential run.
+            for batch in cells.chunks(par::batch_size()) {
+                let results = par::map(batch, |&cell| {
+                    let mut evaluations = Vec::new();
+                    let result = score_cell(cell, &mut |e| evaluations.push(*e));
+                    (evaluations, result)
+                });
+                for (&(li, ki), (evaluations, result)) in batch.iter().zip(results) {
+                    for evaluation in &evaluations {
+                        observer(evaluation);
+                    }
+                    let (cell_esp, cell_t_anchor) = result?;
+                    esp[[ki, li]] = cell_esp;
+                    t_anchor_mat[[ki, li]] = cell_t_anchor;
+                }
+            }
         }
     }
 
@@ -716,5 +764,49 @@ mod tests {
         // cross - t0 = ln 2 = 0.6931..., so t0 = 2000.5 - 0.69 = 1999.81 on the grid
         let t = cross_t_anchor(20.0, 1.0, 0.0, 0.0, 3.0, (2000.0, 2000.9), 2000.5, 10.0).unwrap();
         assert!((t - 0.81).abs() < 1e-9, "{t}");
+    }
+
+    #[test]
+    fn parallel_cells_are_sequential_bit_for_bit() {
+        // Every evaluation the observer sees, in order, and the result, the same with the
+        // cells scored in parallel batches (rayon's pool with the parallel feature) as in order;
+        // and the same evaluations before the same error where a cell stops the fit
+        let synlfq5 = LfqData::from_csv_str(include_str!(
+            "../../../../reference/output/elefan/elefan_test_rsa/input.csv"
+        ))
+        .unwrap();
+        let rsa = ElefanOptions {
+            linf_range: Some(vec![76.0, 80.0, 84.0]),
+            k_range: Some((1..=12).map(|i| 0.1 * f64::from(i)).collect()),
+            restructure: RestructureOptions {
+                ma: 11,
+                addl_sqrt: false,
+            },
+            ..ElefanOptions::default()
+        };
+        let cross = ElefanOptions {
+            linf_fix: Some(80.0),
+            method: TAnchorMethod::Cross(CrossBin::Max),
+            ..rsa.clone()
+        };
+        let stops = ElefanOptions {
+            k_range: Some(vec![0.3, 0.5, 0.0, 0.7]),
+            ..rsa.clone()
+        };
+        for options in [rsa, cross, stops] {
+            let run_with = |evaluation| {
+                let mut evaluations = Vec::new();
+                let fit = run(
+                    &synlfq5,
+                    &options,
+                    |e| evaluations.push(format!("{e:?}")),
+                    evaluation,
+                );
+                (format!("{fit:?}"), evaluations)
+            };
+            let sequential = run_with(Evaluation::Sequential);
+            assert!(sequential.1.len() > 10);
+            assert_eq!(sequential, run_with(Evaluation::Parallel));
+        }
     }
 }

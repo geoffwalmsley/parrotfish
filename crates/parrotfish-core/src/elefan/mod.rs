@@ -19,7 +19,7 @@ pub use boot::{
     elefan_ga_boot_resample,
 };
 pub use fit_curves::{
-    CurvePoint, FitCurves, FitCurvesData, FitCurvesOptions, GrowthParams, lfq_fit_curves,
+    CurvePoint, FitCurves, FitCurvesData, FitCurvesOptions, FitScore, GrowthParams, lfq_fit_curves,
 };
 pub use ga::{ElefanGa, ElefanGaOptions, PartialGrowthParams, elefan_ga, elefan_ga_with_rng};
 pub use restructure::{RestructureOptions, Restructured, lfq_restructure};

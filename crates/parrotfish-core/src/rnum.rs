@@ -86,6 +86,7 @@ pub fn mean(xs: &[f64]) -> f64 {
 /// one unit in the last place above `1 - 2^-26`. Byte-compiled R code (TropFishR's
 /// functions) calls C's `exp` directly for a length-1 argument (`FastMath1` in R's `eval.c`),
 /// without this shortcut: use [`f64::exp`] there.
+#[inline]
 pub(crate) fn exp(x: f64) -> f64 {
     // math1_ari: if (x == arg) y = res, with arg = 0, res = 1
     if x == 0.0 {
@@ -104,6 +105,7 @@ pub(crate) fn exp(x: f64) -> f64 {
 ///
 /// Byte-compiled R code calls C's `sin` directly for a length-1 argument (`math1funs` in R's
 /// `eval.c`), which keeps the sign of -0: use [`f64::sin`] there.
+#[inline]
 pub(crate) fn sin(x: f64) -> f64 {
     // math1_ari: if (x == arg) y = res, with arg = 0, res = 0 (so sin(-0) is +0)
     if x == 0.0 {
@@ -117,6 +119,21 @@ pub(crate) fn sin(x: f64) -> f64 {
     }
 }
 
+/// R's `sin(x)` for an element of a vector ([`sin`]) and C's `sin(x)` (byte code's, for a
+/// length-1 argument), with C's sine computed once: `(R's, C's)`.
+pub(crate) fn sin_r_and_c(x: f64) -> (f64, f64) {
+    let c = x.sin();
+    // the shortcuts of sin(): +0 at +0 and -0, x where |x| <= sqrt(3 DBL_EPSILON)
+    let r = if x == 0.0 {
+        0.0
+    } else if x.abs() <= (3.0 * f64::EPSILON).sqrt() {
+        x
+    } else {
+        c
+    };
+    (r, c)
+}
+
 /// R's `x ^ y` for doubles (R 4.6.1: `R_POW` in `arithmetic.h`, `R_pow` in `arithmetic.c`),
 /// for the vectorised operator and the byte-code one alike.
 ///
@@ -126,6 +143,7 @@ pub(crate) fn sin(x: f64) -> f64 {
 /// 64-bit Windows), and R's own rules for zero, NaN and infinite ones, which differ from IEEE
 /// `pow` in places: `(-1) ^ Inf` is NaN (IEEE: 1), `(-Inf) ^ 0.5` is NaN (IEEE: Inf).
 #[allow(clippy::float_cmp)] // R_pow compares its arguments exactly
+#[inline]
 pub(crate) fn pow(x: f64, y: f64) -> f64 {
     // R_POW: y == 2.0 ? x * x : R_pow(x, y); R_pow checks y == 2 first as well
     if y == 2.0 {
@@ -152,7 +170,7 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
         }
     }
     if x.is_finite() && y.is_finite() {
-        return x.powf(y);
+        return c_pow(x, y);
     }
     if x.is_nan() || y.is_nan() {
         return x + y;
@@ -187,6 +205,14 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     }
     // all other cases: (-Inf) ^ {+-Inf, non-integer}; (negative) ^ {+-Inf}
     f64::NAN
+}
+
+/// C's `pow(x, y)`, out of reach of LLVM's rewrites of `pow` with a constant base: optimised
+/// builds turn `pow(10.0, y)` into `exp10(y)` (and `pow(2.0, y)` into `exp2(y)`), which can round
+/// differently from `pow`. Without this, `fESP = 10^(ESP/ASP)/10` differed from R's in a release
+/// build (#14; TECHNICAL.md, "Maths library").
+fn c_pow(x: f64, y: f64) -> f64 {
+    std::hint::black_box(x).powf(y)
 }
 
 /// R's `round(x, digits)` for doubles (R 4.6.1, `src/nmath/fround.c`: `fround`, which
@@ -320,6 +346,28 @@ pub(crate) fn as_numeric_as_character(x: f64) -> f64 {
 #[allow(clippy::float_cmp)] // exact values are meant: these check bit-for-bit results
 mod tests {
     use super::*;
+
+    #[test]
+    fn sin_r_and_c_are_rs_and_cs_sine() {
+        let tiny = (3.0 * f64::EPSILON).sqrt();
+        for x in [
+            0.0,
+            -0.0,
+            tiny,
+            -tiny,
+            tiny.next_up(),
+            1e-12,
+            0.5,
+            -2.0,
+            1e6,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            let (r, c) = sin_r_and_c(x);
+            assert_eq!(r.to_bits(), sin(x).to_bits(), "R's sin({x})");
+            assert_eq!(c.to_bits(), x.sin().to_bits(), "C's sin({x})");
+        }
+    }
 
     #[test]
     fn sum_is_compensated() {

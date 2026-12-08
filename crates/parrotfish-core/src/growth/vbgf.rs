@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 use crate::rnum;
 
 /// A function of one double, such as `exp`.
-type MathFn = fn(f64) -> f64;
+pub(crate) type MathFn = fn(f64) -> f64;
 
 /// Growth parameters of [`length_at_age`]: TropFishR's `param` list for `VBGF`, with its
 /// defaults (`VBGF.R`, lines 77-88).
@@ -89,20 +89,7 @@ pub fn length_at_age(param: &VbgfParams, t: &[f64]) -> Result<Vec<f64>> {
         return Err(Error::MissingLinf);
     }
 
-    let VbgfParams {
-        linf, k, c, ts, d, ..
-    } = *param;
-    // if("t_anchor" %in% names(res)) t0 <- res$t_anchor
-    let t0 = param.t_anchor.unwrap_or(param.t0);
-
-    // R computes the scalars once: K * D, (C*K*D)/(2*pi), the S(t0) term, 1/D.
-    let two_pi = 2.0 * PI;
-    let kd = k * d;
-    let ckd_2pi = (c * k * d) / two_pi;
-    // ((C*K*D)/(2*pi)) * sin(2*pi*(t0-ts)): a length-1 argument, so C's sin
-    let s_t0 = ckd_2pi * (two_pi * (t0 - ts)).sin();
-    let inv_d = 1.0 / d;
-
+    let vbgf = Vbgf::new(param);
     // exp() and sin() of the length(t) vectors: C's for a single age (byte code's FastMath1
     // and math1funs), R's math1_ari for several.
     let (exp, sin): (MathFn, MathFn) = if t.len() == 1 {
@@ -110,15 +97,104 @@ pub fn length_at_age(param: &VbgfParams, t: &[f64]) -> Result<Vec<f64>> {
     } else {
         (rnum::exp, rnum::sin)
     };
-
-    // res <- Linf * (1 - exp(-(K * D * (t - t0) + (((C*K*D)/(2*pi)) * sin(2*pi*(t-ts))) -
-    //                           (((C*K*D)/(2*pi)) * sin(2*pi*(t0-ts)))))) ^ (1/D)
     Ok(t.iter()
-        .map(|&t| {
-            let x = kd * (t - t0) + ckd_2pi * sin(two_pi * (t - ts)) - s_t0;
-            linf * rnum::pow(1.0 - exp(-x), inv_d)
-        })
+        .map(|&t| vbgf.length(t, sin(vbgf.sin_arg(t)), exp))
         .collect())
+}
+
+/// `VBGF`'s length at age, split as R computes it (lines 82-99): the scalars once per call, then
+/// the length at each age. [`length_at_age`] maps it over its ages; the ELEFAN score
+/// ([`crate::elefan::FitCurvesData::score`]) calls it point by point, with `sin(2*pi*(t-ts))`
+/// computed once per sampling time for all its cohorts.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Vbgf {
+    linf: f64,
+    t0: f64,
+    ts: f64,
+    two_pi: f64,
+    /// `K * D`.
+    kd: f64,
+    /// `(C*K*D)/(2*pi)`.
+    ckd_2pi: f64,
+    /// `((C*K*D)/(2*pi)) * sin(2*pi*(t0-ts))`.
+    s_t0: f64,
+    /// `1/D`.
+    inv_d: f64,
+}
+
+impl Vbgf {
+    /// The scalars of `VBGF(param, t)`. Assumes R's checks of [`length_at_age`] have passed.
+    #[inline]
+    pub(crate) fn new(param: &VbgfParams) -> Self {
+        // ((C*K*D)/(2*pi)) * sin(2*pi*(t0-ts)): a length-1 argument, so C's sin
+        Self::new_with(param, |arg, ckd_2pi| ckd_2pi * arg.sin())
+    }
+
+    /// [`Vbgf::new`], with `S(t0)` computed by `s_t0(2*pi*(t0-ts), (C*K*D)/(2*pi))`.
+    #[inline]
+    fn new_with(param: &VbgfParams, s_t0: impl Fn(f64, f64) -> f64) -> Self {
+        let VbgfParams {
+            linf, k, c, ts, d, ..
+        } = *param;
+        // if("t_anchor" %in% names(res)) t0 <- res$t_anchor
+        let t0 = param.t_anchor.unwrap_or(param.t0);
+        // R computes the scalars once: K * D, (C*K*D)/(2*pi), the S(t0) term, 1/D.
+        let two_pi = 2.0 * PI;
+        let kd = k * d;
+        let ckd_2pi = (c * k * d) / two_pi;
+        let s_t0 = s_t0(two_pi * (t0 - ts), ckd_2pi);
+        let inv_d = 1.0 / d;
+        Self {
+            linf,
+            t0,
+            ts,
+            two_pi,
+            kd,
+            ckd_2pi,
+            s_t0,
+            inv_d,
+        }
+    }
+
+    /// Whether the seasonal terms are ±0 whatever the sines (finite): `(C*K*D)/(2*pi)` is ±0,
+    /// as for `C = 0`. A ±0 term can only change the sign of a zero exponent, and `exp` of
+    /// either zero is 1, so the lengths are those of any finite sines: [`Self::length`] may be
+    /// given 0 for `sin_t` where its argument is finite.
+    pub(crate) fn seasonal_terms_zero(param: &VbgfParams) -> bool {
+        let VbgfParams { k, c, d, .. } = *param;
+        (c * k * d) / (2.0 * PI) == 0.0
+    }
+
+    /// [`Vbgf::new`], without the sine of `S(t0)` when [`Self::seasonal_terms_zero`] and its
+    /// argument is finite: the same lengths (the `S(t0)` term is ±0 either way).
+    pub(crate) fn new_skipping_zero_season(param: &VbgfParams) -> Self {
+        Self::new_with(param, |arg, ckd_2pi| {
+            if ckd_2pi == 0.0 && arg.is_finite() {
+                ckd_2pi * 0.0
+            } else {
+                ckd_2pi * arg.sin()
+            }
+        })
+    }
+
+    /// `2*pi*(t-ts)`, the argument of the sine at age `t`. It does not depend on `t0`.
+    #[inline]
+    pub(crate) fn sin_arg(&self, t: f64) -> f64 {
+        self.two_pi * (t - self.ts)
+    }
+
+    /// The length at age `t`, given `sin_t`, the sine of [`sin_arg`](Self::sin_arg)`(t)` (R's or
+    /// C's), and `exp` (R's or C's):
+    ///
+    /// ```text
+    /// res <- Linf * (1 - exp(-(K * D * (t - t0) + (((C*K*D)/(2*pi)) * sin(2*pi*(t-ts))) -
+    ///                           (((C*K*D)/(2*pi)) * sin(2*pi*(t0-ts)))))) ^ (1/D)
+    /// ```
+    #[inline]
+    pub(crate) fn length(&self, t: f64, sin_t: f64, exp: impl Fn(f64) -> f64) -> f64 {
+        let x = self.kd * (t - self.t0) + self.ckd_2pi * sin_t - self.s_t0;
+        self.linf * rnum::pow(1.0 - exp(-x), self.inv_d)
+    }
 }
 
 #[cfg(test)]
