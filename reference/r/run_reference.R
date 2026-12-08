@@ -113,6 +113,24 @@
 #                  and the number of evaluations of the score
 #   trace.csv      for a case with one run: every evaluation of the score in order
 #                  (Linf,K,t_anchor,C,ts,fESP), the score graph's data
+# lfqresample (lfqResample, after set.seed(seed); or with boot = list(seed = <seeds>)):
+#   input.csv      the length-frequency data passed to lfqResample (wide format, NA kept)
+#   options.csv    seed, sampSize (NA for R's default) and the boot seeds (boot_seed, repeated)
+#   catch.csv      the resampled data (wide format); catch_<I>.csv, one per boot seed
+#   state.csv      .Random.seed[-1] after the call
+# elefan_ga_boot (ELEFAN_GA_boot; plots off):
+#   input.csv      the length-frequency data passed to ELEFAN_GA_boot (wide format, NA kept)
+#   args.csv       the arguments passed (name,value), as for elefan_ga, with nresamp, bin_size
+#                  and parallel (no_cores = 2 with parallel = TRUE)
+#   resamples.csv  a row per resample, as fitOne returns it (bootSummary's res, unrounded):
+#                  x, Linf, K, t_anchor, (C, ts,) phiL, agemax, seed, Rn_max
+#   resample_<x>.csv  resample x's data, lfqResample's result (wide format; parallel = FALSE)
+#   fits.csv       per resample: ga()'s generations, solutions, and ELEFAN_GA's ncohort
+#                  (parallel = FALSE)
+#   state.csv      per resample: .Random.seed[-1] after its ELEFAN_GA (x,state; parallel =
+#                  FALSE)
+#   boot.csv       the rest of ELEFAN_GA_boot's result (what,name,value): the rounded Rn_max,
+#                  maxDen, median, CI and multiCI
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -1108,6 +1126,141 @@ run_elefansa <- function(case) {
               paste(sprintf("%.4f", rn), collapse = " ")))
 }
 
+# lfqresample (lfqResample): set.seed(seed), then lfqResample(lfq, sampSize); or, with
+# boot_seeds, lfqResample(lfq, boot = list(seed = <seeds>)), which sets each seed itself.
+run_lfqresample <- function(case) {
+  dir <- case_dir("lfqresample", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  args <- list(lfq = lfq)
+  if (nzchar(case$sampSize)) args$sampSize <- as.numeric(case$sampSize)
+  seeds <- if (nzchar(case$boot_seeds)) eval_r(case$boot_seeds) else NULL
+  if (!is.null(seeds)) args$boot <- list(seed = seeds)
+  writeLines(c("name,value",
+               if (nzchar(case$seed)) paste0("seed,", num(as.numeric(case$seed))),
+               paste0("sampSize,", num(if (is.null(args$sampSize)) NA else args$sampSize)),
+               if (!is.null(seeds)) paste0("boot_seed,", num(seeds))),
+             file.path(dir, "options.csv"))
+
+  res <- call_r(dir, case$case, function() {
+    if (nzchar(case$seed)) set.seed(as.numeric(case$seed))
+    out <- do.call(lfqResample, args)
+    list(out = out, state = .Random.seed[-1])
+  })
+  if (is.null(res)) return(invisible())
+  writeLines(c("state", sprintf("%d", res$state)), file.path(dir, "state.csv"))
+  out <- if (is.null(seeds)) list(res$out) else res$out
+  for (I in seq_along(out)) {
+    o <- out[[I]]
+    stopifnot(is.matrix(o$catch), identical(o$midLengths, lfq$midLengths))
+    write_wide(file.path(dir, if (is.null(seeds)) "catch.csv" else sprintf("catch_%d.csv", I)),
+               o$midLengths, o$dates, o$catch)
+  }
+  cat(sprintf("%-26s %d data set(s), %g fish in the first\n", case$case, length(out),
+              sum(out[[1]]$catch)))
+}
+
+# elefan_ga_boot (ELEFAN_GA_boot): the resamples' fits, read from bootSummary's argument (res,
+# unrounded) by a trace on entry; with parallel = FALSE, each resample's data (lfqResample's
+# result), generations and generator state, read by traces on exit of lfqResample and
+# ELEFAN_GA; and what ELEFAN_GA_boot returns.
+run_elefan_ga_boot <- function(case) {
+  dir <- case_dir("elefan_ga_boot", case$case)
+  lfq <- load_lfq(case$source)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+
+  bounds_arg <- function(text) {
+    if (!nzchar(text)) return(NULL)
+    p <- eval(str2lang(text), list(lfq = lfq), globalenv())
+    stopifnot(all(names(p) %in% ELEFAN_GA_PARAMS))
+    lapply(p, as.numeric)
+  }
+  args <- list(low_par = bounds_arg(case$low_par), up_par = bounds_arg(case$up_par))
+  args <- args[!vapply(args, is.null, TRUE)]
+  for (name in c("seasonalised", "addl_sqrt", "flagging_out", "parallel")) {
+    if (nzchar(case[[name]])) args[[sub("_", ".", name)]] <- as.logical(case[[name]])
+  }
+  for (name in c("popSize", "maxiter", "run", "pmutation", "pcrossover", "elitism", "MA",
+                 "agemax", "seed", "nresamp", "bin_size")) {
+    if (nzchar(case[[name]])) args[[name]] <- as.numeric(case[[name]])
+  }
+  arg_rows <- unlist(lapply(names(args), function(nm) {
+    v <- args[[nm]]
+    if (is.list(v)) paste0(sub("_par$", "", nm), "_", names(v), ",", num(unlist(v)))
+    else paste(nm, if (is.logical(v)) toupper(as.character(v)) else num(v), sep = ",")
+  }))
+  writeLines(c("name,value", arg_rows), file.path(dir, "args.csv"))
+  parallel <- isTRUE(args$parallel)
+  if (parallel) args$no_cores <- 2
+
+  for (v in c(".parrotfish_res", ".parrotfish_fits", ".parrotfish_lfqb")) {
+    if (exists(v, envir = globalenv())) rm(list = v, envir = globalenv())
+  }
+  assign(".parrotfish_fits", list(), envir = globalenv())
+  assign(".parrotfish_lfqb", list(), envir = globalenv())
+  ns <- asNamespace("TropFishR")
+  capture.output(suppressMessages({
+    trace("bootSummary", where = ns, print = FALSE,
+          tracer = quote(assign(".parrotfish_res", res, envir = globalenv())))
+    trace("ELEFAN_GA", print = FALSE, exit = quote(if (exists("fit", inherits = FALSE))
+      assign(".parrotfish_fits", c(get(".parrotfish_fits", envir = globalenv()),
+        list(list(iter = fit@iter, nsol = nrow(fit@solution), ncohort = lfq$ncohort,
+                  state = .Random.seed[-1]))), envir = globalenv())))
+    trace("lfqResample", print = FALSE, exit = quote(if (!is.null(lfqList$midLengths))
+      assign(".parrotfish_lfqb", c(get(".parrotfish_lfqb", envir = globalenv()),
+        list(lfqList)), envir = globalenv())))
+  }))
+  on.exit(suppressMessages({
+    untrace("bootSummary", where = ns)
+    untrace("ELEFAN_GA")
+    untrace("lfqResample")
+  }))
+  time <- system.time(res <- call_r(dir, case$case, function() {
+    out <- NULL
+    capture.output(out <- do.call(ELEFAN_GA_boot, c(list(lfq = lfq), args)))
+    out
+  }))[["elapsed"]]
+
+  # the fits R made before it stopped (or all of them)
+  fits <- get(".parrotfish_fits", envir = globalenv())
+  lfqbs <- get(".parrotfish_lfqb", envir = globalenv())
+  if (!parallel) {
+    for (x in seq_along(lfqbs)) {
+      write_wide(file.path(dir, sprintf("resample_%d.csv", x)), lfqbs[[x]]$midLengths,
+                 lfqbs[[x]]$dates, lfqbs[[x]]$catch)
+    }
+    if (length(fits) > 0) {
+      writeLines(c("x,iter,n_solutions,ncohort", vapply(seq_along(fits), function(x)
+        paste(x, fits[[x]]$iter, fits[[x]]$nsol, fits[[x]]$ncohort, sep = ","), "")),
+        file.path(dir, "fits.csv"))
+      writeLines(c("x,state", unlist(lapply(seq_along(fits), function(x)
+        paste(x, sprintf("%d", fits[[x]]$state), sep = ",")))),
+        file.path(dir, "state.csv"))
+    }
+  }
+  if (is.null(res)) return(invisible())
+
+  raw <- do.call(rbind, get(".parrotfish_res", envir = globalenv()))
+  nc <- ncol(raw)
+  colnames(raw)[c(nc - 1, nc)] <- c("seed", "Rn_max")
+  writeLines(c(paste(c("x", colnames(raw)), collapse = ","),
+               vapply(seq_len(nrow(raw)), function(x) paste(c(x, num(raw[x, ])), collapse = ","), "")),
+             file.path(dir, "resamples.csv"))
+  # what ELEFAN_GA_boot returns besides bootRaw and seed (which resamples.csv has): the
+  # summary (not ported yet, #30's follow-up), as what,name,value rows
+  vec_rows <- function(what, v) paste(what, names(v), num(unname(v)), sep = ",")
+  mat_rows <- function(what, m) unlist(lapply(rownames(m), function(r)
+    paste(paste0(what, "_", r), colnames(m), num(m[r, ]), sep = ",")))
+  writeLines(c("what,name,value",
+               paste("Rn_max", seq_along(res$Rn_max), num(res$Rn_max), sep = ","),
+               vec_rows("maxDen", res$maxDen), vec_rows("median", res$median),
+               mat_rows("CI", res$CI), mat_rows("multiCI", res$multiCI)),
+             file.path(dir, "boot.csv"))
+  cat(sprintf("%-26s %d resamples, Rn_max %s, %.1f s\n", case$case, nrow(raw),
+              paste(sprintf("%.3f", raw[, nc]), collapse = " "), time))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1125,7 +1278,9 @@ RUNNERS <- list(
   ageatlength = run_ageatlength,
   catchcurve = run_catchcurve,
   gensa = run_gensa,
-  elefansa = run_elefansa
+  elefansa = run_elefansa,
+  lfqresample = run_lfqresample,
+  elefan_ga_boot = run_elefan_ga_boot
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

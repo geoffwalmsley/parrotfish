@@ -3,15 +3,21 @@
 //! Ports TropFishR's `lfqRestructure` ([`restructure`]) and the score of a set of growth curves,
 //! `lfqFitCurves` ([`fit_curves`], which draws them with [`crate::growth`]'s VBGF), the
 //! optimisers `ELEFAN_GA` ([`ga`], on [`crate::ga`]'s genetic algorithm) and `ELEFAN_SA`
-//! ([`sa`], on [`crate::gensa`]'s simulated annealing), and the response surface analysis and
-//! K-scan `ELEFAN` ([`rsa`], with [`crate::roptim`]'s `optimize`).
+//! ([`sa`], on [`crate::gensa`]'s simulated annealing), the response surface analysis and
+//! K-scan `ELEFAN` ([`rsa`], with [`crate::roptim`]'s `optimize`), and the bootstrapped
+//! `ELEFAN_GA_boot` ([`boot`], on [`crate::lfq::lfq_resample`]).
 
+pub mod boot;
 pub mod fit_curves;
 pub mod ga;
 pub mod restructure;
 pub mod rsa;
 pub mod sa;
 
+pub use boot::{
+    BootFit, BootMonitor, BootProgress, ElefanGaBoot, ElefanGaBootOptions, elefan_ga_boot,
+    elefan_ga_boot_resample,
+};
 pub use fit_curves::{
     CurvePoint, FitCurves, FitCurvesData, FitCurvesOptions, GrowthParams, lfq_fit_curves,
 };

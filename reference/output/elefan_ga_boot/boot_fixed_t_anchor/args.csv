@@ -1,0 +1,15 @@
+name,value
+low_Linf,8
+low_K,0.10000000000000001
+low_t_anchor,0.29999999999999999
+up_Linf,15
+up_K,5
+up_t_anchor,0.29999999999999999
+seasonalised,FALSE
+parallel,FALSE
+popSize,16
+maxiter,6
+run,3
+MA,7
+seed,99
+nresamp,3

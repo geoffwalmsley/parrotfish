@@ -1,6 +1,6 @@
 //! Length-frequency data: TropFishR's `lfq` object; [`lfq_create`], which makes it from
-//! individual length measurements; and [`lfq_modify`], which re-bins, subsets and aggregates
-//! it.
+//! individual length measurements; [`lfq_modify`], which re-bins, subsets and aggregates it;
+//! and [`lfq_resample`], which resamples it for the bootstrap.
 
 use std::io::Read;
 
@@ -14,6 +14,8 @@ mod create;
 pub use create::{CreateOptions, LengthUnit, MAX_LENGTH_CLASSES, Measurements, lfq_create};
 mod modify;
 pub use modify::{Aggregate, ModifyOptions, lfq_modify};
+mod resample;
+pub use resample::{lfq_resample, lfq_resample_seeds};
 
 /// Length-frequency (LFQ) data: counts per length class and sampling date.
 ///

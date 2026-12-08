@@ -1,0 +1,16 @@
+name,value
+low_Linf,8
+low_K,0.10000000000000001
+low_t_anchor,0
+up_Linf,15
+up_K,5
+up_t_anchor,1
+seasonalised,FALSE
+parallel,TRUE
+popSize,30
+maxiter,20
+run,10
+pmutation,0.20000000000000001
+MA,7
+seed,1
+nresamp,4
