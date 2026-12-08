@@ -11,11 +11,12 @@ results or behaviour.
 
 | TropFishR | Rust | Status | Parity with R |
 | --- | --- | --- | --- |
-| `lfqRestructure` | `parrotfish_core::elefan::lfq_restructure` | Ported | 18/18 reference cases; every score bit-identical to R on x86_64 |
-| `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | Unit tests only; reference cases come with `lfqFitCurves` |
+| `lfqRestructure` | `parrotfish_core::elefan::lfq_restructure` | Ported | 18/18 reference cases; every score bit-identical to R |
+| `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not age at length, weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R on x86_64 Linux, 21188/21221 on aarch64 macOS |
+| `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | none | Not ported: input is a ready catch matrix in the wide CSV layout | |
-| `VBGF`, `lfqFitCurves` | none | Phase 2 | |
+| `lfqFitCurves` | none | Phase 2 | |
 | `ELEFAN_GA`, `ELEFAN_SA`, `ELEFAN` | none | Phase 2 | |
 
 The binding crates are stubs that only expose the version; Phase 3 adds their APIs.
@@ -29,16 +30,19 @@ crates/
   parrotfish-core/            pure Rust, compiles to wasm32; all the arithmetic lives here
     src/lfq.rs                LfqData (TropFishR's lfq object), date_to_year_decimal
     src/wide.rs               the wide CSV layout (read_wide_csv)
-    src/rnum.rs               R's sum() and mean()
+    src/rnum.rs               R's sum() and mean(), and its exp(), sin() and ^
     src/error.rs              Error, the crate's error type
+    src/growth/               growth functions that several families use
+      vbgf.rs                 length_at_age (VBGF.R)
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
-    tests/parity.rs           R parity tests over reference/cases.csv
+    tests/parity.rs           R parity tests over reference/cases/
     examples/                 restructure_mock.rs: the README example
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack
 .github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
 reference/                    R reference setup and committed outputs (reference/README.md)
+  cases/                      the reference cases, a file per TropFishR function
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
 .claude/skills/               port-from-r, update-technical-docs, ticket
@@ -46,7 +50,8 @@ reference/                    R reference setup and committed outputs (reference
 
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan` now; mortality,
 selectivity and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
-`rnum` and `Error`.
+`rnum`, `Error`, and `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
+all use).
 
 ## Data model
 
@@ -150,34 +155,114 @@ neighbours inside the sample, `AF = count / (window sum / 3)`, and `Fs = AF / mp
 `peaks_mat` has at most 2 runs per sample, so the runs are numbered 3, 4 (first sample) and 7, 8
 (third); `ASP = 25/52 + 655/442 = 1735/884`. R's output agrees with these fractions to 2e-16.
 
+## VBGF
+
+`length_at_age(&VbgfParams, t)` ports `VBGF(param, t = t)` (`R/VBGF.R`, lines 68-99 at the
+pinned commit): length at age for the generalised, seasonalised VBGF of Somers (1988), as
+TropFishR computes it (lines 98-99):
+
+```
+L(t) = Linf * (1 - exp(-(K*D*(t - t0) + S(t) - S(t0)))) ^ (1/D)
+S(x) = ((C*K*D)/(2*pi)) * sin(2*pi*(x - ts))
+```
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$Linf` | `VbgfParams::linf` | Asymptotic length; required |
+| `param$K` | `VbgfParams::k` | Growth coefficient, per year; required |
+| `param$t0` | `VbgfParams::t0` | Age at length 0; default 0 |
+| `param$t_anchor` | `VbgfParams::t_anchor` | ELEFAN's anchor (the time of year a cohort has length 0); replaces `t0`; default none |
+| `param$C` | `VbgfParams::c` | Amplitude of the seasonal oscillation; default 0 |
+| `param$ts` | `VbgfParams::ts` | Onset of the oscillation; default 0 |
+| `param$D` | `VbgfParams::d` | Surface factor; default 1 |
+| `t`, the result | `t`, `Vec<f64>` | Ages, and one length per age |
+
+`VbgfParams::new(linf, k)` sets R's defaults (lines 82-88). The Rust keeps R's order of
+operations: `(K*D)*(t - t0)`, `((C*K)*D)/(2*pi)`, `(2*pi)*(t - ts)`, and `(a + b) - c` for the
+sum. Not ported, for other tickets: age at length (`VBGF(param, L = L)`, with its lookup table
+when `C > 0` or `D != 1`; #29), the VBGF for weight (`Winf`, `b`), the form with `L0`, and
+`na.rm`.
+
+### R behaviour reproduced on purpose
+
+1. **The `S(t0)` term** (line 99). The project brief's equation leaves it out; TropFishR's code
+   is followed. Without it, 13 of the 26 reference cases fail.
+2. **`t_anchor` replaces `t0`** whenever the list has it (line 88), even when `t0` is given too
+   (`vbgf_t0_and_t_anchor`).
+3. **Only the first age is checked** (line 76): R stops when `t` is empty or `t[1]` is NA
+   (`vbgf_no_ages`, `vbgf_first_age_na`), but a missing age later gives a missing length
+   (`vbgf_missing_and_infinite`).
+4. **Infinite ages give NaN**, not `Linf`, even when `C = 0`: `sin(Inf)` is NaN, and so is
+   `0 * NaN` (`vbgf_missing_and_infinite`). R also warns "NaNs produced" (see "Warnings").
+5. **Ages before `t0`** make `1 - exp(...)` negative, and the power decides the sign: negative
+   lengths for `D = 1`, positive for `D = 0.5` (`1/D = 2`), NaN for `D = 0.7` or `D = 2`
+   (`vbgf_defaults`, `vbgf_d_half`, `vbgf_d07`, `vbgf_d2`).
+6. **R's `exp()` and `sin()` of a vector special-case tiny arguments** (R 4.6.1,
+   `src/main/arithmetic.c`: `math1_ari`, line 1211, with `Rexp`, line 1300, and `Rsin`, line
+   1329). `exp(x)` is `1 + x` where `|x| <= 2^-26`, which is not always the double nearest
+   `e^x`: `exp(-2^-26)` comes out one unit in the last place low. `sin(x)` is `x` where
+   `|x| <= sqrt(3 DBL_EPSILON)`, and `sin(-0)` is +0. `rnum::exp` and `rnum::sin` reproduce
+   them (`vbgf_near_t0`, `vbgf_near_ts`). They change lengths within about 1e-8 years of `t0`
+   or `ts`, by about 1e-16.
+7. **A single age takes the C library's `exp()` and `sin()`.** TropFishR is byte-compiled, and
+   R's byte code calls C's `exp` and `sin` directly for an argument of length 1 (R 4.6.1,
+   `src/main/eval.c`: `FastMath1`, line 5096, and `math1funs`, line 5256), without the
+   shortcuts of 6. So `VBGF(list(Linf = 1, K = 1, t0 = 0), t = 2^-26)` is `2^-26 - 2^-53`, but
+   the same age in a longer vector gives `2^-26` (`vbgf_near_t0_single`, `vbgf_near_t0`).
+   `length_at_age` takes `f64::exp` and `f64::sin` when `t` has one element. `sin(2*pi*(t0-ts))`
+   always has length 1.
+8. **R's `^` multiplies out small integer powers** (R 4.6.1: `R_POW` in
+   `src/main/arithmetic.h`, line 35, and `R_pow` in `arithmetic.c`, line 204): `x * x` for
+   `1/D = 2`, and `x * x * x` for `1/D = 3` and `x * x * x * x` for `1/D = 4` where
+   `|x| <= 11`; C's `pow` (not `powl`, which R uses only on 64-bit Windows) otherwise
+   (`vbgf_d_half`, `vbgf_d_third`, `vbgf_d_quarter`). `rnum::pow` reproduces it, with R's rules
+   for zero, NaN and infinite arguments. With `D = 1` the power is `pow(x, 1)`, which is `x`
+   exactly in R and in Rust.
+
+6 and 7 matter for `lfqFitCurves`, which calls `VBGF` once per cohort with the sampling times
+in its range, sometimes a single one.
+
 ## Parity testing
 
 ### Reference outputs
 
-`reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the cases of
-`reference/cases.csv` and writes the outputs to `reference/output/`, which are committed
-(`reference/README.md`). `crates/parrotfish-core/tests/parity.rs` reads each case's `input.csv`,
-runs the port and compares. It also checks that the outputs come from the pinned commit and that
-every output folder has a case.
+`reference/run_r_reference.sh` runs the pinned TropFishR in Docker on the reference cases and
+writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
+come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`): a cases
+file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
+`RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
+R writes the inputs it used next to its results (the data, the `param` list, the ages), and
+`crates/parrotfish-core/tests/parity.rs`, which has one comparison per family (`FAMILIES`),
+reads them, runs the port and compares at the family's tiers. One summary covers every family.
+The tests also check that the outputs come from the pinned commit, that every cases file has a
+comparison, that case names are unique across families, and that every output folder has a
+case.
 
 ### Tolerance tiers
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; whether R stops, and why | identical |
-| `CLOSE` | `rcounts`, `ASP` | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; whether R stops, and why | identical |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
 
 `CLOSE` is not `EXACT` because R's own results differ between platforms in the last bits (see
-"Summation"), and the later phases call `exp` and `sin`, whose last bit depends on the maths
-library. Its margin is wide on both sides: platform noise is about 1e-15, while a real change of
-the algorithm shows up at 1e-2 or more. Moving step F's sums after the clearing of the -1 scores
-(reproduced behaviour 4) fails 15 of the 18 cases.
+"Summation"), and the VBGF calls `exp`, `sin` and `pow`, whose last bit depends on the maths
+library (see "Maths library"). Its margin is wide on both sides: platform noise is about 1e-15,
+while a real change of the algorithm shows up at 1e-2 or more. Moving step F's sums after the
+clearing of the -1 scores (`lfqRestructure`, reproduced behaviour 4) fails 15 of the 18 cases;
+leaving out the VBGF's `S(t0)` term fails 13 of the 26, and ignoring `t_anchor` 12.
 
-At present every `rcounts` value and `ASP` is bit-identical to R; the summary reports the count
-of identical values per case. A fall in that count is worth a look even while `CLOSE` passes.
+Every `rcounts` value, `ASP` and decimal year is bit-identical to R. The VBGF's lengths are all
+bit-identical on x86_64 Linux, and 21188 of 21221 on aarch64 macOS (see "Maths library"). The
+summary reports the identical values per case and per family, the platform Rust ran on and, for
+the VBGF, the largest difference in units in the last place and as a share of `CLOSE`'s
+margin. A fall in an
+identical count is worth a look even while `CLOSE` passes. R's `exp()` and `sin()` shortcuts
+(VBGF, reproduced behaviours 6 and 7) move lengths by about 1e-16, below `CLOSE`'s margin: the
+identical counts and the unit tests catch a change there, not the tier.
 
 ### Running
 
@@ -204,6 +289,28 @@ Effect: identical to R on x86_64 for all 18 cases. With plain double reductions 
 two-pass mean, as R computes on macOS arm64), 64-100% of the scores per case were identical, the
 others differed by at most 8.9e-16, and `ASP` by at most 1.4e-14 (measured 2026-11-24).
 
+### Maths library
+
+R's `exp`, `sin` and `pow` come from the C library: glibc 2.39 in the reference image (Ubuntu
+24.04, x86_64). Rust's `f64::exp`, `f64::sin` and `f64::powf` call the platform's C library on
+native targets (glibc on Linux, Apple's libm on macOS) and a Rust port of musl's libm on wasm32.
+Two libraries can round a result differently in the last bit. In the VBGF, that difference grows
+where `1 - exp(...)` cancels (ages near `t0`), and through `^ (1/D)`.
+
+Effect, measured 2026-11-24 on the 26 VBGF cases (21221 lengths), all within `CLOSE`:
+
+| Rust on | Lengths bit-identical to R | Largest difference |
+| --- | --- | --- |
+| x86_64 Linux, glibc 2.39 (as CI) | 21221/21221 | none |
+| aarch64 macOS | 21188/21221 | Relative 7.1e-15 (45 ulp), at lengths near 0 where `1 - exp(...)` cancels; at most 0.17% of `CLOSE`'s margin |
+| wasm32 (musl's libm) | not measured | |
+
+### Warnings
+
+R's `warning()`s are recorded by the reference script (`warnings.txt`) and shown in the parity
+summary; Rust has no warnings. One case warns: `VBGF` with infinite ages (`sin(Inf)`, "NaNs
+produced"); `length_at_age` returns the same NaN without a warning.
+
 ### Input validation
 
 TropFishR does not check its input. `LfqData::new` rejects data R would accept but compute
@@ -215,36 +322,39 @@ nonsense from:
 | Mid-lengths not finite or not strictly increasing | Not checked; `lfqFitCurves` derives its length bins from them | `InvalidMidLength` |
 | Negative or infinite counts | Not checked; scored like any other count | `InvalidCount` |
 | `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`) |
+| `K` or `Linf` left out of `VBGF`'s `param` | Stops ("Please provide a K parameter", "You have to provide either Linf or Winf.") | Not representable: `VbgfParams::new` takes both |
 
-No reference case covers these, since R has no defined result for them.
+No reference case covers these, since R has no defined result for them, or Rust cannot express
+them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
+R computes a result from them, and so does Rust, with the same NaN or infinities.
 
 ### Errors
 
-`lfq_restructure` fails where `lfqRestructure` stops, with reworded messages:
+The ported functions fail where R stops, with reworded messages:
 
-| R `stop()` | Rust |
-| --- | --- |
-| "MA must be an odd integer" (even `MA`, including 0) | `InvalidMovingAverage` |
-| "Sample i (Date: d) contains only zeros! ..." | `EmptySample` (sample counted from 1 in the message) |
+| R function | R `stop()` | Rust |
+| --- | --- | --- |
+| `lfqRestructure` | "MA must be an odd integer" (even `MA`, including 0) | `InvalidMovingAverage` |
+| `lfqRestructure` | "Sample i (Date: d) contains only zeros! ..." | `EmptySample` (sample counted from 1 in the message) |
+| `VBGF` | "Either length L or age t has to be provided to calculate the corresponding." (`t` empty, or `t[1]` NA) | `MissingFirstAge` |
+| `VBGF` | "You have to provide either Linf or Winf." (`Linf` NA) | `MissingLinf` |
+
+`VBGF` checks the ages before `Linf`, and so does `length_at_age`.
 
 ## Notes for Phase 2
 
 Read from the pinned R source; each is a point where the project brief and TropFishR differ, and
 TropFishR is followed.
 
-- **Seasonal VBGF** (`R/VBGF.R`): Somers (1988) with the `t0` term,
-  `L(t) = Linf * (1 - exp(-(K * (t - t0) + S(t) - S(t0))))` with
-  `S(t) = (C K / 2 pi) sin(2 pi (t - ts))`. The brief's equation leaves out `S(t0)`. ELEFAN
-  anchors the curves with `t_anchor` (the time of year a cohort has length 0) rather than `t0`.
 - **The score** (`R/lfqFitCurves.R`): `Rn = fESP = 10^(ESP / ASP) / 10`, not `ESP / ASP` (that is
   `fASP`). `ESP` counts each positive peak at most once per cohort (`flagging.out = TRUE`).
 - **The optimisers** (`ELEFAN_GA` with the GA package, `ELEFAN_SA` with GenSA) use R's random
   numbers, so their results cannot match R's draw for draw. The deterministic part, the score of
   given parameters (`lfqFitCurves`), can be compared at `CLOSE`; how to accept the optimiser
   itself is to be decided in Phase 2.
-- **Maths library**: R's `exp` and `sin` come from the platform's C library (glibc in the
-  reference image); Rust's come from the platform's on native targets and from a Rust port of
-  musl's libm on wasm32. The last bits can differ.
+- **VBGF per cohort**: `lfqFitCurves` calls `VBGF` once per cohort with the sampling times in
+  its range (`t.ct`). Pass `length_at_age` exactly that vector: a single time takes C's `exp`
+  and `sin` (VBGF, reproduced behaviour 7).
 
 ## Development
 

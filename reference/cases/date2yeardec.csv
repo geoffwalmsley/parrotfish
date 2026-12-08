@@ -1,0 +1,7 @@
+case,dates,covers
+date2yeardec_tests,"as.Date(c('2021-01-01', '2020-03-01', '2021-07-02', '2015-01-01', '2016-02-29', '2019-07-15', '2020-12-31'))","test-dates.R"
+date2yeardec_2023_2024,"seq(as.Date('2022-12-25'), as.Date('2025-01-07'), by = 'day')","Every day of a common year (2023) and a leap year (2024), with the year ends"
+date2yeardec_1900,"seq(as.Date('1899-12-25'), as.Date('1901-01-07'), by = 'day')","1900: a century year that is not a leap year; dates before 1970"
+date2yeardec_2000,"seq(as.Date('1999-12-25'), as.Date('2001-01-07'), by = 'day')","2000: a century year that is a leap year (divisible by 400)"
+date2yeardec_2100,"seq(as.Date('2099-12-25'), as.Date('2101-01-07'), by = 'day')","2100: a century year that is not a leap year"
+date2yeardec_data,"sort(unique(c(alba$dates, synLFQ4$dates, synLFQ5$dates, synLFQ6$dates, synLFQ7$dates, synLFQ8$dates)))","The sampling dates of the data sets of the lfqRestructure cases, which lfqFitCurves converts"

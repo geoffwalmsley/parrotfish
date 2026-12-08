@@ -1,28 +1,49 @@
-//! R parity: runs the port on every case in `reference/cases.csv` and compares the results with
-//! TropFishR's outputs in `reference/output/` (`reference/README.md`), at the tolerance tiers of
-//! TECHNICAL.md, "Tolerance tiers":
+//! R parity: runs the port on every reference case and compares the results with TropFishR's
+//! outputs in `reference/output/` (`reference/README.md`), at the tolerance tiers of
+//! TECHNICAL.md, "Tolerance tiers".
 //!
-//! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; R's errors.
-//! - `CLOSE`: `rcounts` and `ASP`, `|rust - r| <= 1e-12 |r| + 1e-12`.
+//! The cases come in families, one per TropFishR function: `reference/cases/<family>.csv` lists
+//! them, `reference/output/<family>/<case>/` holds R's outputs, and [`FAMILIES`] has the
+//! comparison of each.
+//!
+//! - `EXACT`: `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`;
+//!   R's errors.
+//! - `CLOSE`: `rcounts`, `ASP` and the VBGF's lengths, `|rust - r| <= 1e-12 |r| + 1e-12`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
 // EXACT comparisons are meant exactly; R writes peaks_mat as doubles.
 #![allow(clippy::float_cmp, clippy::cast_precision_loss)]
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use chrono::NaiveDate;
 use parrotfish_core::elefan::{RestructureOptions, Restructured, lfq_restructure};
+use parrotfish_core::growth::{VbgfParams, length_at_age};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
-use parrotfish_core::{Error, LfqData};
+use parrotfish_core::{Error, LfqData, date_to_year_decimal};
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
 
 fn close(rust: f64, r: f64) -> bool {
     (rust - r).abs() <= CLOSE_REL * r.abs() + CLOSE_ABS
+}
+
+/// Bit-identical, counting NaN as equal to NaN (R's NA and NaN are both NaN in Rust).
+fn identical(rust: f64, r: f64) -> bool {
+    rust == r || (rust.is_nan() && r.is_nan())
+}
+
+/// Units in the last place between two finite doubles of the same sign.
+fn ulps(a: f64, b: f64) -> u64 {
+    if a == b || a.is_nan() || b.is_nan() || a.is_sign_negative() != b.is_sign_negative() {
+        return 0;
+    }
+    a.to_bits().abs_diff(b.to_bits())
 }
 
 fn reference_dir() -> PathBuf {
@@ -33,28 +54,81 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// One row of a cases file: its cells by column name.
 struct Case {
     name: String,
-    ma: usize,
-    addl_sqrt: bool,
+    cells: HashMap<String, String>,
 }
 
-fn cases() -> Vec<Case> {
-    let mut rdr = csv::Reader::from_path(reference_dir().join("cases.csv")).unwrap();
+impl Case {
+    fn get(&self, column: &str) -> &str {
+        self.cells
+            .get(column)
+            .unwrap_or_else(|| panic!("case {}: no column {column}", self.name))
+    }
+}
+
+/// A family of reference cases: one TropFishR function.
+struct Family {
+    /// `reference/cases/<name>.csv` and `reference/output/<name>/`.
+    name: &'static str,
+    /// The R function, for the summary.
+    r_function: &'static str,
+    /// Compares one case with R's outputs in its folder.
+    check: fn(&Case, &Path) -> Result<Checked, String>,
+}
+
+const FAMILIES: [Family; 3] = [
+    Family {
+        name: "restructure",
+        r_function: "lfqRestructure",
+        check: check_restructure,
+    },
+    Family {
+        name: "vbgf",
+        r_function: "VBGF",
+        check: check_vbgf,
+    },
+    Family {
+        name: "date2yeardec",
+        r_function: "date2yeardec",
+        check: check_date2yeardec,
+    },
+];
+
+/// A case that matches R: its summary line, and how many of its values are bit-identical.
+struct Checked {
+    line: String,
+    identical: usize,
+    values: usize,
+}
+
+impl Checked {
+    fn error(line: String) -> Self {
+        Self {
+            line,
+            identical: 0,
+            values: 0,
+        }
+    }
+}
+
+fn cases(family: &str) -> Vec<Case> {
+    let path = reference_dir().join("cases").join(format!("{family}.csv"));
+    let mut rdr =
+        csv::Reader::from_path(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let header = rdr.headers().unwrap().clone();
-    let col = |name: &str| header.iter().position(|h| h == name).unwrap();
-    let (case, ma, sqrt) = (col("case"), col("MA"), col("addl_sqrt"));
     rdr.records()
         .map(|rec| {
             let rec = rec.unwrap();
+            let cells: HashMap<String, String> = header
+                .iter()
+                .zip(rec.iter())
+                .map(|(h, v)| (h.to_owned(), v.to_owned()))
+                .collect();
             Case {
-                name: rec[case].to_owned(),
-                ma: rec[ma].parse().unwrap(),
-                addl_sqrt: match &rec[sqrt] {
-                    "TRUE" => true,
-                    "FALSE" => false,
-                    other => panic!("addl_sqrt must be TRUE or FALSE, got {other}"),
-                },
+                name: cells["case"].clone(),
+                cells,
             }
         })
         .collect()
@@ -65,6 +139,31 @@ fn read_table(path: &Path) -> Result<WideTable, String> {
     read_wide_csv(file).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A number as R writes it: `%.17g`, `NA`, `NaN`, `Inf`, `-Inf`.
+fn parse_r_number(s: &str) -> Result<f64, String> {
+    match s {
+        "NA" => Ok(f64::NAN),
+        _ => s.parse().map_err(|e| format!("'{s}': {e}")),
+    }
+}
+
+/// The lines after the header of a one-column file R wrote.
+fn read_column(path: &Path) -> Result<Vec<String>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(text.lines().skip(1).map(str::to_owned).collect())
+}
+
+/// R's error message, if R stopped; and its warnings, for the summary.
+fn r_conditions(dir: &Path) -> (Option<String>, String) {
+    let error = fs::read_to_string(dir.join("error.txt"))
+        .ok()
+        .map(|e| e.trim().to_owned());
+    let warnings = fs::read_to_string(dir.join("warnings.txt"))
+        .map(|w| format!(" (R warns: {})", w.trim().replace('\n', "; ")))
+        .unwrap_or_default();
+    (error, warnings)
+}
+
 /// R's `stop()` message for the error Rust returned.
 fn same_error(rust: &Error, r_message: &str) -> bool {
     match rust {
@@ -73,42 +172,44 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             "Sample {} (Date: {date}) contains only zeros",
             index + 1
         )),
+        Error::MissingFirstAge => r_message.contains("Either length L or age t has to be provided"),
+        Error::MissingLinf => r_message.contains("You have to provide either Linf or Winf"),
         _ => false,
     }
 }
 
-/// Compares one case; the summary line, or what differs.
-fn check_restructure(case: &Case) -> Result<String, String> {
-    let dir = reference_dir().join("output/restructure").join(&case.name);
-    if !dir.is_dir() {
-        return Err(format!(
-            "no R output; run reference/run_r_reference.sh {}",
-            case.name
-        ));
+/// Compares Rust's result with R's error, when R stopped.
+fn compare_error<T>(result: Result<T, Error>, r_error: &str) -> Result<Checked, String> {
+    match result {
+        Err(e) if same_error(&e, r_error) => Ok(Checked::error(format!("both stop: {e}"))),
+        Err(e) => Err(format!("R stops with '{r_error}', Rust with '{e}'")),
+        Ok(_) => Err(format!("R stops with '{r_error}', Rust does not")),
     }
-    let input = fs::read_to_string(dir.join("input.csv")).map_err(|e| e.to_string())?;
-    let lfq = LfqData::from_csv_str(&input).map_err(|e| format!("input.csv: {e}"))?;
-    let result = lfq_restructure(
-        &lfq,
-        RestructureOptions {
-            ma: case.ma,
-            addl_sqrt: case.addl_sqrt,
-        },
-    );
-
-    if let Ok(r_error) = fs::read_to_string(dir.join("error.txt")) {
-        let r_error = r_error.trim();
-        return match result {
-            Err(e) if same_error(&e, r_error) => Ok(format!("both stop: {e}")),
-            Err(e) => Err(format!("R stops with '{r_error}', Rust with '{e}'")),
-            Ok(_) => Err(format!("R stops with '{r_error}', Rust does not")),
-        };
-    }
-    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
-    compare(&rust, &dir)
 }
 
-fn compare(rust: &Restructured, dir: &Path) -> Result<String, String> {
+// ---- lfqRestructure ----------------------------------------------------------------------
+
+fn check_restructure(case: &Case, dir: &Path) -> Result<Checked, String> {
+    let input = fs::read_to_string(dir.join("input.csv")).map_err(|e| e.to_string())?;
+    let lfq = LfqData::from_csv_str(&input).map_err(|e| format!("input.csv: {e}"))?;
+    let options = RestructureOptions {
+        ma: case.get("MA").parse().map_err(|e| format!("MA: {e}"))?,
+        addl_sqrt: match case.get("addl_sqrt") {
+            "TRUE" => true,
+            "FALSE" => false,
+            other => return Err(format!("addl_sqrt must be TRUE or FALSE, got {other}")),
+        },
+    };
+    let result = lfq_restructure(&lfq, options);
+
+    if let (Some(r_error), _) = r_conditions(dir) {
+        return compare_error(result, &r_error);
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    compare_restructure(&rust, dir)
+}
+
+fn compare_restructure(rust: &Restructured, dir: &Path) -> Result<Checked, String> {
     let rcounts = read_table(&dir.join("rcounts.csv"))?.values;
     let peaks = read_table(&dir.join("peaks_mat.csv"))?.values;
     let summary = fs::read_to_string(dir.join("summary.csv")).map_err(|e| e.to_string())?;
@@ -150,32 +251,181 @@ fn compare(rust: &Restructured, dir: &Path) -> Result<String, String> {
     }
 
     if problems.is_empty() {
-        Ok(format!(
-            "rcounts {identical}/{} identical (max |diff| {max_abs:.1e}), peaks_mat identical, ASP |diff| {:.1e}",
-            rcounts.len(),
-            (rust.asp - r_asp).abs()
-        ))
+        Ok(Checked {
+            line: format!(
+                "rcounts {identical}/{} identical (max |diff| {max_abs:.1e}), peaks_mat identical, ASP |diff| {:.1e}",
+                rcounts.len(),
+                (rust.asp - r_asp).abs()
+            ),
+            identical,
+            values: rcounts.len(),
+        })
     } else {
         problems.truncate(10);
         Err(problems.join("; "))
     }
 }
 
-#[test]
-fn restructure_matches_tropfishr() {
-    let cases = cases();
+// ---- VBGF --------------------------------------------------------------------------------
+
+/// The param list R passed to VBGF (`param.csv`), with R's defaults for the rest.
+fn read_vbgf_params(dir: &Path) -> Result<VbgfParams, String> {
+    let text = fs::read_to_string(dir.join("param.csv")).map_err(|e| e.to_string())?;
+    let mut given = BTreeMap::new();
+    for line in text.lines().skip(1) {
+        let (name, value) = line
+            .split_once(',')
+            .ok_or_else(|| format!("param.csv: '{line}'"))?;
+        given.insert(name.to_owned(), parse_r_number(value)?);
+    }
+    let required = |name: &str| {
+        given
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("param.csv: no {name}"))
+    };
+    let mut par = VbgfParams::new(required("Linf")?, required("K")?);
+    for (name, &value) in &given {
+        match name.as_str() {
+            "Linf" | "K" => {}
+            "t0" => par.t0 = value,
+            "t_anchor" => par.t_anchor = Some(value),
+            "C" => par.c = value,
+            "ts" => par.ts = value,
+            "D" => par.d = value,
+            other => return Err(format!("param.csv: unknown parameter {other}")),
+        }
+    }
+    Ok(par)
+}
+
+fn check_vbgf(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let par = read_vbgf_params(dir)?;
+    let t = read_column(&dir.join("t.csv"))?
+        .iter()
+        .map(|v| parse_r_number(v))
+        .collect::<Result<Vec<f64>, _>>()?;
+    let result = length_at_age(&par, &t);
+
+    let (r_error, warnings) = r_conditions(dir);
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error);
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    let r_lt = read_column(&dir.join("Lt.csv"))?
+        .iter()
+        .map(|v| parse_r_number(v))
+        .collect::<Result<Vec<f64>, _>>()?;
+    if rust.len() != r_lt.len() {
+        return Err(format!("{} lengths, R {}", rust.len(), r_lt.len()));
+    }
+
+    let mut problems = Vec::new();
+    let (mut identical_n, mut max_abs, mut max_ulps, mut max_margin) = (0, 0.0_f64, 0, 0.0_f64);
+    for (i, (&a, &b)) in rust.iter().zip(&r_lt).enumerate() {
+        if identical(a, b) {
+            identical_n += 1;
+        } else if a.is_finite() && b.is_finite() && close(a, b) {
+            max_abs = max_abs.max((a - b).abs());
+            max_ulps = max_ulps.max(ulps(a, b));
+            max_margin = max_margin.max((a - b).abs() / (CLOSE_REL * b.abs() + CLOSE_ABS));
+        } else {
+            problems.push(format!("Lt[{i}] (t = {}): {a} vs R {b}", t[i]));
+        }
+    }
+    if problems.is_empty() {
+        Ok(Checked {
+            line: format!(
+                "Lt {identical_n}/{} identical (max |diff| {max_abs:.1e}, {max_ulps} ulp, {:.2}% of CLOSE){warnings}",
+                r_lt.len(),
+                100.0 * max_margin
+            ),
+            identical: identical_n,
+            values: r_lt.len(),
+        })
+    } else {
+        problems.truncate(10);
+        Err(problems.join("; "))
+    }
+}
+
+// ---- date2yeardec ------------------------------------------------------------------------
+
+fn check_date2yeardec(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let rows = read_column(&dir.join("yeardec.csv"))?;
+    let mut problems = Vec::new();
+    for row in &rows {
+        let (date, r_value) = row
+            .split_once(',')
+            .ok_or_else(|| format!("yeardec.csv: '{row}'"))?;
+        let date =
+            NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|e| format!("{date}: {e}"))?;
+        let r_value = parse_r_number(r_value)?;
+        let rust = date_to_year_decimal(date);
+        if rust != r_value {
+            problems.push(format!("{date}: {rust} vs R {r_value}"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(Checked {
+            line: format!("{0}/{0} identical", rows.len()),
+            identical: rows.len(),
+            values: rows.len(),
+        })
+    } else {
+        problems.truncate(10);
+        Err(problems.join("; "))
+    }
+}
+
+// ---- the tests ---------------------------------------------------------------------------
+
+/// Runs every family; the summary of each, and the names of the cases that differ from R.
+fn check_family(family: &Family) -> (String, Vec<String>) {
+    let cases = cases(family.name);
     let mut lines = Vec::new();
     let mut failures = Vec::new();
+    let (mut identical, mut values) = (0, 0);
     for case in &cases {
-        match check_restructure(case) {
-            Ok(line) => lines.push(format!("  {:<20} ok    {line}", case.name)),
+        let dir = reference_dir()
+            .join("output")
+            .join(family.name)
+            .join(&case.name);
+        let result = if dir.is_dir() {
+            (family.check)(case, &dir)
+        } else {
+            Err(format!(
+                "no R output; run reference/run_r_reference.sh {}",
+                case.name
+            ))
+        };
+        match result {
+            Ok(checked) => {
+                identical += checked.identical;
+                values += checked.values;
+                lines.push(format!("  {:<26} ok    {}", case.name, checked.line));
+            }
             Err(e) => {
-                lines.push(format!("  {:<20} FAIL  {e}", case.name));
+                lines.push(format!("  {:<26} FAIL  {e}", case.name));
                 failures.push(case.name.clone());
             }
         }
     }
+    let mut summary = format!(
+        "{}: {}/{} reference cases match R, {} failing; {identical}/{values} values bit-identical\n",
+        family.r_function,
+        cases.len() - failures.len(),
+        cases.len(),
+        failures.len()
+    );
+    for line in &lines {
+        writeln!(summary, "{line}").unwrap();
+    }
+    (summary, failures)
+}
 
+#[test]
+fn port_matches_tropfishr() {
     let provenance = fs::read_to_string(reference_dir().join("output/provenance.txt"))
         .unwrap_or_else(|_| "no reference/output/provenance.txt".into());
     let now = std::time::SystemTime::now()
@@ -194,21 +444,35 @@ fn restructure_matches_tropfishr() {
     for line in provenance.lines() {
         writeln!(summary, "# R reference: {line}").unwrap();
     }
+    // exp, sin and pow come from the platform's maths library, so the identical counts of
+    // VBGF depend on it.
+    let target_env = if cfg!(target_env = "gnu") {
+        "-gnu"
+    } else if cfg!(target_env = "musl") {
+        "-musl"
+    } else if cfg!(target_env = "msvc") {
+        "-msvc"
+    } else {
+        ""
+    };
     writeln!(
         summary,
-        "# CLOSE: |rust - r| <= {CLOSE_REL:e} |r| + {CLOSE_ABS:e}\n"
+        "# Rust: {}-{}{target_env} (exp, sin and pow from its maths library)",
+        std::env::consts::ARCH,
+        std::env::consts::OS,
     )
     .unwrap();
     writeln!(
         summary,
-        "lfqRestructure: {}/{} reference cases match R, {} failing",
-        cases.len() - failures.len(),
-        cases.len(),
-        failures.len()
+        "# CLOSE: |rust - r| <= {CLOSE_REL:e} |r| + {CLOSE_ABS:e}"
     )
     .unwrap();
-    for line in &lines {
-        writeln!(summary, "{line}").unwrap();
+
+    let mut failures = Vec::new();
+    for family in &FAMILIES {
+        let (family_summary, family_failures) = check_family(family);
+        write!(summary, "\n{family_summary}").unwrap();
+        failures.extend(family_failures);
     }
     print!("{summary}");
     fs::write(repo_root().join(".parity-summary.txt"), &summary).unwrap();
@@ -230,13 +494,48 @@ fn reference_outputs_come_from_the_pinned_commit() {
 }
 
 #[test]
-fn every_reference_output_has_a_case() {
-    let names: Vec<String> = cases().into_iter().map(|c| c.name).collect();
-    for entry in fs::read_dir(reference_dir().join("output/restructure")).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
+fn every_cases_file_has_a_family_and_case_names_are_unique() {
+    let families: Vec<&str> = FAMILIES.iter().map(|f| f.name).collect();
+    for entry in fs::read_dir(reference_dir().join("cases")).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let family = file.strip_suffix(".csv").unwrap_or(&file);
         assert!(
-            names.contains(&name),
-            "reference/output/restructure/{name} is not in cases.csv; delete it"
+            families.contains(&family),
+            "reference/cases/{file} has no comparison in parity.rs (FAMILIES)"
         );
+    }
+    let mut seen = HashMap::new();
+    for family in &FAMILIES {
+        for case in cases(family.name) {
+            if let Some(other) = seen.insert(case.name.clone(), family.name) {
+                panic!(
+                    "case {} is in both cases/{other}.csv and cases/{}.csv",
+                    case.name, family.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_reference_output_has_a_case() {
+    for entry in fs::read_dir(reference_dir().join("output")).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_dir() {
+            continue; // provenance.txt, r-package-versions.csv
+        }
+        let family = entry.file_name().into_string().unwrap();
+        assert!(
+            FAMILIES.iter().any(|f| f.name == family),
+            "reference/output/{family} is not a family of cases; delete it"
+        );
+        let names: Vec<String> = cases(&family).into_iter().map(|c| c.name).collect();
+        for case in fs::read_dir(entry.path()).unwrap() {
+            let name = case.unwrap().file_name().into_string().unwrap();
+            assert!(
+                names.contains(&name),
+                "reference/output/{family}/{name} is not in cases/{family}.csv; delete it"
+            );
+        }
     }
 }

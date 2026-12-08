@@ -4,8 +4,8 @@ Runs TropFishR in Docker, so no local R install is needed, and writes the output
 parity tests compare against (`crates/parrotfish-core/tests/parity.rs`).
 
 ```sh
-./reference/run_r_reference.sh                     # build the image, run every case in cases.csv
-./reference/run_r_reference.sh mock_ma3 alba_ma7   # only the named cases
+./reference/run_r_reference.sh                     # build the image, run every case in cases/
+./reference/run_r_reference.sh mock_ma3 vbgf_d2    # only the named cases, of any family
 ./reference/fetch_tropfishr.sh                     # clone the R source to reference/TropFishR, to read it
 ```
 
@@ -29,23 +29,73 @@ for every ported function, rerun every case, and record the changes in `TECHNICA
 
 ## Cases
 
-Each row of [`cases.csv`](cases.csv) is one call of `lfqRestructure`:
+The cases come in families, one per TropFishR function. Each family has a cases file,
+`cases/<family>.csv`, with one row per call of the function and the function's arguments as
+columns; a runner in `RUNNERS` of [`r/run_reference.R`](r/run_reference.R); and a comparison in
+`FAMILIES` of `crates/parrotfish-core/tests/parity.rs`. Its outputs go to
+`output/<family>/<case>/`. Case names are unique across families, so the command line names
+cases without their family. Every cases file has a `case` column (the name) and a `covers`
+column (why the case exists: the example, test or R behaviour it exercises).
+
+| Family | Cases file | TropFishR | Rust |
+| --- | --- | --- | --- |
+| `restructure` | [`cases/restructure.csv`](cases/restructure.csv) | `lfqRestructure` | `parrotfish_core::elefan::lfq_restructure` |
+| `vbgf` | [`cases/vbgf.csv`](cases/vbgf.csv) | `VBGF` (length at age) | `parrotfish_core::growth::length_at_age` |
+| `date2yeardec` | [`cases/date2yeardec.csv`](cases/date2yeardec.csv) | `date2yeardec` | `parrotfish_core::date_to_year_decimal` |
+
+To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
+`FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
+no comparison.
+
+### restructure
 
 | Column | Meaning |
 | --- | --- |
-| `case` | Case name. Outputs go to `output/restructure/<case>/` |
 | `source` | `data:<name>`: a TropFishR data set; `csv:<file>`: a file in `input/`, in the wide CSV layout |
 | `MA`, `addl_sqrt` | The arguments (`addl_sqrt` is `TRUE` or `FALSE`) |
-| `covers` | Why the case exists: the example, test or R behaviour it exercises |
 
 Cases cover every `MA` the TropFishR examples, vignettes and tests use (5, 7, 9, 11, 15), the
 data sets they use (`alba`, `synLFQ4` to `synLFQ8`), `addl.sqrt`, both ways `lfqRestructure`
 stops, and the hand-checked mock data of the unit tests (`input/mock.csv`, derived in
 `TECHNICAL.md`, "lfqRestructure").
 
+### vbgf
+
+| Column | Meaning |
+| --- | --- |
+| `Linf`, `K`, `t0`, `t_anchor`, `C`, `ts`, `D` | The `param` list. An empty cell leaves the parameter out, so R's default applies; `NA` passes NA |
+| `t` | The ages: an R expression, such as `seq(0, 6, 0.1)` |
+
+Cases cover the examples and tests of `VBGF.R`, R's defaults, the parameters of the
+`lfqRestructure` example and of `synLFQ4` and `synLFQ7`, decimal-year ages and anchors as
+`lfqFitCurves` passes them, `t_anchor` replacing `t0`, `D` values that reach each branch of R's
+`^`, ages where R's `exp()` and `sin()` take their shortcuts (one age, and several), missing and
+infinite ages, and the two ways `VBGF` stops for length at age.
+
+### date2yeardec
+
+| Column | Meaning |
+| --- | --- |
+| `dates` | The dates: an R expression giving a `Date` vector, such as `seq(as.Date('1999-12-25'), as.Date('2001-01-07'), by = 'day')` |
+
+Cases cover the dates of TropFishR's tests, every day of a common and a leap year, the year
+ends and leap days of 1900, 2000 and 2100 (century years that are and are not leap years), and
+the sampling dates of the data sets.
+
+The R expressions of `t` and `dates` are evaluated with TropFishR attached (so `synLFQ4$dates`
+works), and R writes the values they gave, which the Rust test reads: the two sides start from
+the same numbers whatever R's `seq()` or parser does.
+
 ## Outputs
 
-`output/restructure/<case>/` holds:
+`output/<family>/<case>/` holds the family's files below, and in every family:
+
+| File | Content |
+| --- | --- |
+| `error.txt` | Instead of the results, R's message when the function stops |
+| `warnings.txt` | Only when R warns |
+
+`output/restructure/<case>/`:
 
 | File | Content |
 | --- | --- |
@@ -53,12 +103,25 @@ stops, and the hand-checked mock data of the unit tests (`input/mock.csv`, deriv
 | `rcounts.csv` | `lfq$rcounts`, the restructured scores |
 | `peaks_mat.csv` | `lfq$peaks_mat`, the numbered peaks |
 | `summary.csv` | `ASP`, `MA`, `addl_sqrt` |
-| `error.txt` | Instead of the three above, R's message when `lfqRestructure` stops |
-| `warnings.txt` | Only when R warns (no case does yet) |
 
-Numbers are written with `%.17g`, which round-trips every double exactly. The wide layout is a
-header of `length` and the sampling dates (`YYYY-MM-DD`), then one row per length class: its
-mid-length and one value per date.
+`output/vbgf/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `param.csv` | The `param` list passed to `VBGF`, as `name,value` rows. The Rust test reads it |
+| `t.csv` | The ages passed to `VBGF` (column `t`). The Rust test reads them |
+| `Lt.csv` | The lengths at age (column `Lt`) |
+
+`output/date2yeardec/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `yeardec.csv` | The dates (`YYYY-MM-DD`) and their decimal years (`date,yeardec`) |
+
+Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
+computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
+the sampling dates (`YYYY-MM-DD`), then one row per length class: its mid-length and one value per
+date.
 
 The outputs are committed so the tests run without Docker. Never edit them by hand, and only
 commit a rerun when the R outputs are meant to change (new cases, a new pinned commit), never to

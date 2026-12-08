@@ -73,6 +73,16 @@ pub enum Error {
         date: NaiveDate,
     },
 
+    /// There are no ages, or the first age is missing (NaN). R: `VBGF` checks only the first
+    /// age, `t[1]`, and stops with "Either length L or age t has to be provided to calculate
+    /// the corresponding."; a missing age after the first gives a missing length.
+    #[error("VBGF needs ages, and the first must not be missing (NaN)")]
+    MissingFirstAge,
+
+    /// `Linf` is missing (NaN). R: `VBGF` stops with "You have to provide either Linf or Winf.".
+    #[error("Linf is missing (NaN)")]
+    MissingLinf,
+
     /// A CSV file could not be read.
     #[error("CSV line {line}: {message}")]
     Csv {
