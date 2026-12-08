@@ -9,7 +9,7 @@ pub mod catch_curve;
 pub mod empirical;
 
 pub use catch_curve::{
-    Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, RegressionLine, RegressionPoints,
-    SelectionOgive, catch_curve,
+    Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, Rebinned, RegressionLine,
+    RegressionPoints, SelectionOgive, catch_curve,
 };
 pub use empirical::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, MEstimate, m_empirical};

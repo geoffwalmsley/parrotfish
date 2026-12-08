@@ -1,0 +1,8 @@
+name,value
+catch_columns,1 2 3
+cumulative,FALSE
+calc_ogive,FALSE
+reg_int,
+reg_num,1
+auto,TRUE
+binSize,4

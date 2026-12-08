@@ -13,6 +13,7 @@ use crate::wide::read_wide_csv;
 mod create;
 pub use create::{CreateOptions, LengthUnit, MAX_LENGTH_CLASSES, Measurements, lfq_create};
 mod modify;
+pub(crate) use modify::rebin_breaks;
 pub use modify::{Aggregate, ModifyOptions, lfq_modify};
 mod resample;
 pub use resample::{lfq_resample, lfq_resample_seeds};

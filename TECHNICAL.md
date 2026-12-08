@@ -20,7 +20,7 @@ results or behaviour.
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 34/34 reference cases (47893 values); every mid-length, date and count bit-identical to R |
 | `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 72/72 reference cases (13194 values); every mid-length, date and count bit-identical to R |
-| `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, the selection ogive, `FM` (not `binSize` #49, `boot` #50, age data #51, `identify()`, the plot) | 43/43 reference cases; 2178/2199 values bit-identical to R on aarch64 macOS, the rest within 24 ulp |
+| `catchCurve` (length-frequency data) | `parrotfish_core::mortality::catch_curve` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive, `FM` (not `boot` #50, age data #51, `identify()`, the plot) | 58/58 reference cases; 4274/4301 values bit-identical to R on aarch64 macOS, the rest within 24 ulp |
 | `lm(y ~ x)`, `summary.lm`, `qt`, `pt` (R's stats) | `parrotfish_core::rstats::lm_line`, `qt`, `pt` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS; `qt` with `pt` by series, not `pbeta` (#48) | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`) | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
@@ -77,7 +77,7 @@ crates/
       boot.rs                 elefan_ga_boot: bootstrapped ELEFAN_GA (ELEFAN_GA_boot.R, bootFits)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
-      catch_curve.rs          catch_curve (catchCurve.R): Z and the selection ogive
+      catch_curve.rs          catch_curve (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
@@ -895,10 +895,11 @@ The steps, with their lines in `lfqModify.R`, in R's order whatever the order of
    "%Y") %in% years`).
 3. Lines 100-110: keep the classes from `Lmin` and up to `Lmax`.
 4. Lines 180-247: re-bin. The breaks are `seq(0, max(midLengths) + bin_size, by = bin_size)` and
-   the new mid-lengths `breaks + bin_size/2`; each sample's mid-lengths are binned as `lfqCreate`
-   bins lengths (`create::bin_sample` and `create::seq_by`, shared: the same R code, with its
-   quirks, `lfqCreate`'s reproduced behaviours 1, 4 and 6); then the empty classes at both ends
-   are dropped.
+   the new mid-lengths `breaks + bin_size/2` (`modify::rebin_breaks`, with the width check of
+   line 183; shared with `catchCurve`'s `binSize`, whose `rebinCatch` runs the same two lines);
+   each sample's mid-lengths are binned as `lfqCreate` bins lengths (`create::bin_sample` and
+   `create::seq_by`, shared: the same R code, with its quirks, `lfqCreate`'s reproduced
+   behaviours 1, 4 and 6); then the empty classes at both ends are dropped.
 5. Lines 253-368: aggregate. `by(t(catch), <key>, FUN = colSums)` sums the samples of each year,
    quarter or month, in their order (`rnum::sum`, as `colSums()` sums in long double); then the
    empty classes at both ends are dropped.
@@ -1758,10 +1759,11 @@ same way): `lfqFitCurves`, the VBGF, `ga()` and R's generator add 86 KB (36 KB g
 ## catchCurve
 
 `catch_curve(mid_lengths, Catch, &CatchCurveGrowth, &CatchCurveOptions)` ports `catchCurve(param,
-catch_columns, cumulative, calc_ogive, reg_int, reg_num, auto)` (`R/catchCurve.R`, lines
-232-683 at the pinned commit) for length-frequency data: total mortality Z from the
-length-converted catch curve (Pauly 1983, 1984) or its cumulative form (Jones and van Zalinge
-1981), and the selection ogive. Not ported: `binSize` (#49), `boot` and its arguments
+catch_columns, cumulative, calc_ogive, reg_int, reg_num, auto, binSize)` (`R/catchCurve.R`,
+lines 232-683 at the pinned commit, and its internal `rebinCatch`, lines 689-710) for
+length-frequency data: total mortality Z from the length-converted catch curve (Pauly 1983,
+1984) or its cumulative form (Jones and van Zalinge 1981), and the selection ogive. Not
+ported: `boot` and its arguments
 (`agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `CI`; #50), age-composition
 data (`param$age`, #51), choosing the points on a plot (`identify()`) and the plot.
 
@@ -1774,13 +1776,23 @@ data (`param$age`, #51), choosing the points on a plot (`identify()`) and the pl
 | `catch_columns` | `CatchCurveOptions::catch_columns` (`Option<Vec<usize>>`, 0-based) | The columns to use; several are summed |
 | `cumulative`, `calc_ogive` | `CatchCurveOptions::cumulative`, `calc_ogive` | |
 | `reg_int` and `reg_num` | `RegressionPoints::Lines(Vec<(usize, usize)>)`, 0-based | First and last point of each line; `reg_num` is the number of pairs |
-| `auto = TRUE` | `RegressionPoints::Auto` | One line, chosen as R chooses it |
+| `auto = TRUE` | `RegressionPoints::Auto` | One line, chosen as R chooses it (also `CatchCurveOptions::default()`) |
+| `binSize` | `CatchCurveOptions::bin_size` (`Option<f64>`; `None` or NaN is R's `NA`) | Re-bin the classes first |
+| the result's `midLengths` and `catch`, with `binSize` | `CatchCurve::rebinned`: `Rebinned { mid_lengths, catch, vector }` | The re-binned classes (the catch as a matrix; `vector` says R's was a vector) |
 | `t_midL` or `ln_Linf_L`; `lnC_dt` or `lnC` | `CatchCurve::x`, `y` | The points |
 | `reg_int`, `linear_mod`, `Z`, `se`, `confidenceInt`, `FM` | `CatchCurve::lines`: `RegressionLine { points, fit, intercept, slope, se_slope, z, se, conf_int, fm }` | One per line |
 | `intercept`, `linear_mod_sel`, `Sobs`, `ln_1_S_1`, `Sest`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` | `CatchCurve::ogive`: `SelectionOgive` | With `calc_ogive` |
 
 The steps, with their lines in `catchCurve.R`:
 
+0. Lines 262-269 and 689-710, `binSize` (`rebin_catch`): R stops if `binSize` is below
+   `midLengths[2] - midLengths[1]`; the breaks are `seq(0, max(midLengths) + binSize, by =
+   binSize)` (`lfq::rebin_breaks`, shared with `lfqModify`); each mid-length goes to class
+   `findInterval(midLengths, breaks)`; `rowsum()` sums the catch rows of each class; the sums go
+   into a zero matrix of one row per break (`new[as.integer(rownames(agg)), ] <- agg`); the
+   mid-lengths are `breaks + binSize/2`; and the classes from the first to the last whose
+   `rowSums(na.rm = TRUE)` is not 0 are kept (all of them when none is). A vector stays a
+   vector, a matrix a matrix. Everything below runs on the re-binned classes.
 1. Lines 272-275: the classes, `as.numeric(as.character(midLengths))` after dropping what
    follows a `+` (`rformat::as_character`, `rformat::as_numeric`): 15 significant digits, and
    NA for a mid-length R writes as `1e+05`.
@@ -1859,11 +1871,37 @@ The steps, with their lines in `catchCurve.R`:
 12. **`calc_ogive` with `cumulative` is checked after the regressions** (line 612): R stops
     only once the lines are fitted, so an error of `lm()` comes first
     (`catchcurve_ogive_cumulative`).
+13. **`binSize` re-bins with `rebinCatch`, not with `lfqModify`'s code.** TropFishR's comment
+    says it re-bins "as lfqModify with bin_size", and its test checks that on synLFQ7
+    (`catchcurve_binsize_test`), but the two agree only on the breaks and the width check
+    (lines 690-692 and `lfqModify.R` 183-186, which Rust shares as `lfq::rebin_breaks`). The
+    rest differs, and Rust follows `rebinCatch` step by step:
 
-Measured on the 43 cases (2199 values: points, lines, ogive), all within `CLOSE`: 2178
-bit-identical on aarch64 macOS. The other 21 are within 24 ulp: `log`, `exp` and `sin` of
-Apple's libm (the points, and through them the fits and `Sobs`, where `dt` cancels), and `qt`
-(confidence intervals 1 to 3 ulp; see "Student's t quantile").
+    | | `rebinCatch` (`catchCurve`) | `lfqModify(bin_size = )` |
+    | --- | --- | --- |
+    | Class of a mid-length | `findInterval()`: any order (`catchcurve_binsize_unsorted`) | counts per class with `which()`, then `rep(bin.breaks, counts)` against the counts in their order: only right for increasing mid-lengths |
+    | Summing | `rowsum()`: in double, row by row (`catchcurve_binsize_fractional`: 2 of 10 sums differ from `sum()`'s) | `aggregate(..., sum)`: in long double |
+    | Classes told apart | by number | by `as.character()` of the break (15 significant digits), merged back by exact value |
+    | A missing catch | its class is missing (`na.rm = FALSE`; `catchcurve_binsize_na_catch`) | 0 |
+    | Empty classes at the ends | `rowSums(na.rm = TRUE) != 0`, so catches that cancel out make an empty class | `rowSums(na.rm = TRUE) == 0` (Rust: every count 0, as counts are not negative) |
+    | A negative mid-length | class 0, which `new[0, ]` drops: R stops ("number of items to replace is not a multiple of replacement length"; `catchcurve_binsize_negative`), unless every mid-length is negative, when nothing is assigned and one empty class is left | `aggregate()` stops ("arguments must have same length") |
+    | A catch of another length | `rowsum()` stops ("incorrect length for 'group'"; `catchcurve_binsize_length_mismatch`) | not possible (`LfqData`) |
+
+    So `bin_size` in `lfqModify` and `binSize` in `catchCurve` give the same classes and sums
+    only for increasing mid-lengths with no missing catch and sums exact in double, which
+    synLFQ7's whole numbers are.
+14. **Re-binning starts the classes at 0**, as in `lfqModify` (its reproduced behaviour 6):
+    `binSize = 2` moves synLFQ7's classes 8, 10, ... to 9, 11, ... (`catchcurve_binsize2_vector`),
+    and `seq()`'s breaks are compared exactly with the mid-lengths, so with `binSize = 0.3` the
+    break `3 * 0.3 = 0.8999999999999999` is below the mid-length 0.9, and the mid-length
+    `0.1 + 2 * 0.1 = 0.30000000000000004` above the break 0.3 (`catchcurve_binsize_fuzz`).
+
+Measured on the 58 cases (4301 values: the re-binned classes and catch, points, lines, ogive),
+all within `CLOSE`: 4274 bit-identical on aarch64 macOS. 21 others, in the cases without
+`binSize`, are within 24 ulp: `log`, `exp` and `sin` of Apple's libm (the points, and through
+them the fits and `Sobs`, where `dt` cancels), and `qt` (confidence intervals 1 to 3 ulp; see
+"Student's t quantile"). The other 6, in the `binSize` cases, are within 4.4e-16 (the same
+causes); every re-binned mid-length and catch is bit-identical.
 
 ## R's statistics (rstats)
 
@@ -1923,7 +1961,7 @@ as the vignette does.
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
 | `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `PATH` | `gensa` and `elefansa` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
 `gensa` and `elefansa` are `EXACT` on x86_64 Linux: there, every point GenSA evaluates, every
@@ -2126,7 +2164,7 @@ integer, which needs `n` above about 2^48, beyond any population the ported meth
 
 `age_at_length` adds C's `log` (closed form) and the VBGF's `exp` and `sin` (its lookup
 table), and `catch_curve` `log` and `exp`. Effect, measured 2026-12-09 on aarch64 macOS, all
-within `CLOSE`: 1268 of 1270 ages and 2178 of 2199 catch curve values bit-identical; the
+within `CLOSE`: 1268 of 1270 ages and 4274 of 4301 catch curve values bit-identical; the
 largest differences 8 ulp (an age near `t0`) and 24 ulp (`Sobs`, where `dt` subtracts nearly
 equal ages). The x86_64 Linux counts are in CI's parity summary.
 
@@ -2308,6 +2346,8 @@ nonsense from:
 | `reg_num` other than the number of lines in `reg_int` | Fewer: the extra lines are ignored (but count for the ogive's `grep()`); more: "subscript out of bounds", or a single `reg_int` vector used for every line | Not representable: one line per pair; an empty list is `NoRegressionLine` |
 | `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable |
 | `catchCurve` with no mid-lengths | Stops in `strsplit` | `EmptyData` |
+| `catchCurve`'s `binSize` 0 or negative | 0: `seq()` stops ("invalid '(to - from)/by'"); negative: stops at the width check unless the mid-lengths decrease, then stops in `seq()` or `findInterval()`, or leaves a single empty class | `InvalidBinSize`, after the width check as R (no case) |
+| `catchCurve`'s `binSize` with age data | Stops ("binSize requires length-frequency data (midLengths).") | Not representable: `catch_curve` takes length data only |
 | `ELEFAN_SA`'s bounds infinite (`low_par = list(Linf = -Inf)`) | GenSA runs, and its visits wrap with `dMod` into an infinite range: NaN parameters | `InfiniteBound` |
 | `ELEFAN_SA`'s `init_par`, `low_par`, `up_par` with an unknown name (a typo such as `linf`) | Ignored: the default applies | Not representable (`SaParams`) |
 | `ELEFAN_SA`'s `SA_time` and GenSA's `max.time` | CPU time (`clock()`) | The clock in `SaHooks::clock`, or the system's monotonic (wall) clock; `ClockRequired` on wasm32 without one |
@@ -2372,6 +2412,12 @@ The ported functions fail where R stops, with reworded messages:
 | `VBGF(L = )` | `if`: "missing value where TRUE/FALSE needed" (`C` or `D` NA) | `MissingVbgfParameter` |
 | `VBGF(L = )` (`seq`) | "'from' must be a finite number", "wrong sign in 'by' argument", "'by' argument is much too small" (the lookup table) | `InvalidLookupTable` with `LookupTableError::NotFinite`, `WrongSign`, `TooMany` |
 | `VBGF(L = )` (`findInterval`) | "'vec' must be sorted non-decreasingly and not contain NAs" (`D != 1`) | `LookupTableUnsorted` |
+| `catchCurve` (`rebinCatch`) | "The specified binSize is smaller than the bin size in your data. This is not possible!" | `BinSizeBelowClassWidth` |
+| `catchCurve` (`rebinCatch`) | "missing value where TRUE/FALSE needed" (`binSize` with one length class) | `SingleLengthClass` |
+| `catchCurve` (`rebinCatch`) | "missing value where TRUE/FALSE needed" (a missing first or second mid-length), `seq()`: "'to' must be a finite number" (a missing or infinite mid-length) | `NonFiniteMidLength` |
+| `catchCurve` (`rebinCatch`, `seq`) | "'to' must be a finite number" (an infinite `binSize`) | `InvalidBinSize` |
+| `catchCurve` (`rebinCatch`) | "number of items to replace is not a multiple of replacement length" (a negative mid-length with others), `seq()`: "wrong sign in 'by' argument" (every mid-length below `-binSize`) | `NegativeMidLength` |
+| `catchCurve` (`rowsum`) | "incorrect length for 'group'" (`binSize` with a catch of another length than the mid-lengths) | `CatchLengthMismatch` |
 | `catchCurve` | "catch_columns selects columns of a catch matrix, but the catch is a vector ..." | `CatchColumnsWithVector` |
 | `catchCurve` | "catch_columns has to contain column numbers of the catch matrix (between 1 and n)." | `InvalidCatchColumn` |
 | `catchCurve` | "The catch curve with constant time interval is not applicable to length-frequency data. Please provide a catch vector." (a matrix without `catch_columns`) | `CatchMatrixWithoutColumns` |

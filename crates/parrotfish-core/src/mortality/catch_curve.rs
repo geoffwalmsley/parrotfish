@@ -11,11 +11,14 @@
 //! ([`crate::rstats::qt`]). The ages come from the inverse of the VBGF
 //! ([`crate::growth::age_at_length`]), seasonal when `C` is not 0.
 //!
+//! With `binSize` ([`CatchCurveOptions::bin_size`]) the length classes are first re-binned as
+//! TropFishR's internal `rebinCatch` does it.
+//!
 //! Not ported: the age-based catch curves (`param$age`), choosing the points on a plot
-//! (`identify()`), `binSize`, `boot` and the plot. The R behaviours reproduced on purpose are
+//! (`identify()`), `boot` and the plot. The R behaviours reproduced on purpose are
 //! listed in TECHNICAL.md, "catchCurve".
 
-use ndarray::ArrayView2;
+use ndarray::{Array2, ArrayView2, Axis};
 
 use crate::error::{Error, Result};
 use crate::growth::{VbgfParams, age_at_length};
@@ -99,6 +102,9 @@ pub struct CatchCurveOptions {
     /// `param$M`, natural mortality, if the data has a single one: each line's fishing
     /// mortality is then `Z - M`.
     pub m: Option<f64>,
+    /// `binSize`: re-bin the length classes into classes this wide, from 0, before anything
+    /// else (TropFishR's `rebinCatch`). `None` or NaN (R's default `NA`) keeps the classes.
+    pub bin_size: Option<f64>,
 }
 
 impl CatchCurveOptions {
@@ -110,8 +116,31 @@ impl CatchCurveOptions {
             calc_ogive: false,
             points,
             m: None,
+            bin_size: None,
         }
     }
+}
+
+impl Default for CatchCurveOptions {
+    /// R's defaults, with `auto = TRUE` for the points of the regression line: R's own default
+    /// chooses them on a plot (`identify()`), which Rust has no counterpart of.
+    fn default() -> Self {
+        Self::new(RegressionPoints::Auto)
+    }
+}
+
+/// The length classes and catch after re-binning ([`CatchCurveOptions::bin_size`]): R's
+/// result's `midLengths` and `catch`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rebinned {
+    /// The mid-lengths of the new classes, `binSize` wide from 0, without the empty classes at
+    /// both ends.
+    pub mid_lengths: Vec<f64>,
+    /// The catch of each new class: a row per class, a column per sample (one column for a
+    /// catch vector). A class with a missing (NaN) catch has a missing catch.
+    pub catch: Array2<f64>,
+    /// Whether the catch was a vector, as R's result keeps it.
+    pub vector: bool,
 }
 
 /// A regression line of the catch curve and the mortality it gives.
@@ -189,18 +218,23 @@ pub struct CatchCurve {
     pub lines: Vec<RegressionLine>,
     /// The selection ogive, with `calc_ogive`.
     pub ogive: Option<SelectionOgive>,
+    /// The re-binned length classes and catch, with [`CatchCurveOptions::bin_size`].
+    pub rebinned: Option<Rebinned>,
 }
 
 /// The length-converted catch curve: TropFishR's `catchCurve(param, catch_columns, cumulative,
-/// calc_ogive, reg_int, reg_num, auto)` (`R/catchCurve.R`) for length-frequency data
+/// calc_ogive, reg_int, reg_num, auto, binSize)` (`R/catchCurve.R`) for length-frequency data
 /// (`param$midLengths`), without the plot.
 ///
-/// Fails as R stops, in R's order: with `catch_columns` for a catch vector or beyond the
-/// matrix, a catch matrix without `catch_columns`, a catch of another length than the
-/// mid-lengths, a missing `Linf` or `K`, lengths `VBGF` cannot convert to ages (a single length
+/// Fails as R stops, in R's order: re-binning ([`CatchCurveOptions::bin_size`]) a single length
+/// class, with a `bin_size` below the width of the first class, mid-lengths that are not finite
+/// or are negative, or a catch of another length than the mid-lengths; with `catch_columns`
+/// for a catch vector or beyond the matrix, a catch matrix without `catch_columns`, a catch of
+/// another length than the mid-lengths, a missing `Linf` or `K`, lengths `VBGF` cannot convert to ages (a single length
 /// class, for one), points of a regression line beyond the catch curve or equal, no point for
 /// `auto`, a regression `lm()` cannot fit, and a selection ogive for the cumulative catch
-/// curve. Rust also rejects empty mid-lengths and an empty list of lines.
+/// curve. Rust also rejects empty mid-lengths, an empty list of lines and a `bin_size` that is
+/// not positive.
 pub fn catch_curve(
     mid_lengths: &[f64],
     catch: Catch<'_>,
@@ -217,6 +251,39 @@ pub fn catch_curve(
             n_samples,
         });
     }
+    // Lines 262-269: if(!is.na(binSize)) { rb <- rebinCatch(res$midLengths, res$catch,
+    // binSize); res$midLengths <- rb$midLengths; res$catch <- rb$catch }
+    let rebinned = match options.bin_size.filter(|b| !b.is_nan()) {
+        Some(bin_size) => Some(rebin_catch(mid_lengths, catch, bin_size)?),
+        None => None,
+    };
+    let mut res = match &rebinned {
+        Some(rb) if rb.vector => {
+            let v = rb
+                .catch
+                .as_slice()
+                .expect("a new one-column array is contiguous");
+            catch_curve_classes(&rb.mid_lengths, Catch::Vector(v), growth, options)?
+        }
+        Some(rb) => catch_curve_classes(
+            &rb.mid_lengths,
+            Catch::Matrix(rb.catch.view()),
+            growth,
+            options,
+        )?,
+        None => catch_curve_classes(mid_lengths, catch, growth, options)?,
+    };
+    res.rebinned = rebinned;
+    Ok(res)
+}
+
+/// [`catch_curve`] from line 271 on, once the classes are re-binned.
+fn catch_curve_classes(
+    mid_lengths: &[f64],
+    catch: Catch<'_>,
+    growth: &CatchCurveGrowth,
+    options: &CatchCurveOptions,
+) -> Result<CatchCurve> {
     // classes <- as.character(res$midLengths); classes.num <- as.numeric(do.call(rbind,
     // strsplit(classes, split = "\\+"))[, 1]): the mid-lengths to 15 significant digits, and
     // NA for those R writes with a positive exponent ("1e+05" splits into "1e" and "05")
@@ -403,6 +470,94 @@ pub fn catch_curve(
         y: yvar,
         lines,
         ogive,
+        rebinned: None,
+    })
+}
+
+/// `rebinCatch(midLengths, catch, binSize)` (`R/catchCurve.R`, lines 689-710): the catches
+/// summed in classes `binSize` wide from 0, without the empty classes at both ends.
+///
+/// The breaks are `lfqModify`'s ([`crate::lfq::rebin_breaks`]), but the rest is not: R puts
+/// each mid-length in a class with `findInterval` and sums with `rowsum`, where `lfqModify`
+/// counts the lengths per class and sums with `aggregate`. So the sums accumulate in double,
+/// not long double; a missing catch makes its class's catch missing, not 0; classes are told
+/// apart by number, not by their break to 15 significant digits; the mid-lengths need not be
+/// in order; and the empty classes are found with `rowSums(na.rm = TRUE) != 0`, so catches that
+/// cancel out make an empty class (TECHNICAL.md, "catchCurve").
+fn rebin_catch(mid_lengths: &[f64], catch: Catch<'_>, bin_size: f64) -> Result<Rebinned> {
+    // if(binSize < midLengths[2] - midLengths[1]) stop(...)
+    // breaks <- seq(0, max(midLengths) + binSize, by = binSize)
+    let breaks = crate::lfq::rebin_breaks(mid_lengths, bin_size)?;
+    let nb = breaks.len();
+    // bin <- findInterval(midLengths, breaks): the number of breaks at or below each
+    // mid-length, 0 below the first. The breaks increase (binSize > 0), and no mid-length is
+    // missing (rebin_breaks stops).
+    let bin: Vec<usize> = mid_lengths
+        .iter()
+        .map(|&l| breaks.partition_point(|&b| b <= l))
+        .collect();
+    // isVec <- is.null(dim(catch)); catchM <- as.matrix(catch)
+    let (catch_m, vector) = match catch {
+        Catch::Vector(v) => (
+            Array2::from_shape_vec((v.len(), 1), v.to_vec()).expect("n x 1 holds n values"),
+            true,
+        ),
+        Catch::Matrix(m) => (m.to_owned(), false),
+    };
+    // agg <- rowsum(catchM, bin): stops with "incorrect length for 'group'" unless there is a
+    // catch per mid-length
+    if catch_m.nrows() != bin.len() {
+        return Err(Error::CatchLengthMismatch {
+            classes: bin.len(),
+            catch: catch_m.nrows(),
+        });
+    }
+    // rowsum_matrix (R's unique.c): per column, each row added to its group's sum in row
+    // order, in double (not long double, as sum() and aggregate() would), from 0; NA
+    // propagates (na.rm = FALSE). Groups are bin numbers 0..=nb.
+    let p = catch_m.ncols();
+    let mut agg = Array2::<f64>::zeros((nb + 1, p));
+    let mut present = vec![false; nb + 1];
+    for (row, &g) in catch_m.rows().into_iter().zip(&bin) {
+        present[g] = true;
+        for (sum, &x) in agg.row_mut(g).iter_mut().zip(row) {
+            *sum += x;
+        }
+    }
+    // new <- matrix(0, nrow = length(breaks), ncol = ncol(catchM))
+    // new[as.integer(rownames(agg)), ] <- agg: R drops the index 0 (the mid-lengths below 0),
+    // so with other groups the rows selected are fewer than agg's and R stops ("number of
+    // items to replace is not a multiple of replacement length"); alone, nothing is assigned.
+    let mut new = Array2::<f64>::zeros((nb, p));
+    if present[0] {
+        if p > 0 && present[1..].iter().any(|&x| x) {
+            let below = bin
+                .iter()
+                .position(|&g| g == 0)
+                .expect("group 0 is present");
+            return Err(Error::NegativeMidLength(mid_lengths[below]));
+        }
+    } else {
+        for g in (1..=nb).filter(|&g| present[g]) {
+            new.row_mut(g - 1).assign(&agg.row(g));
+        }
+    }
+    // midLengths <- breaks + binSize / 2
+    let mut mid_new: Vec<f64> = breaks.iter().map(|&b| b + bin_size / 2.0).collect();
+    // nonzero <- which(rowSums(new, na.rm = TRUE) != 0): rowSums accumulates in long double
+    // if(length(nonzero) > 0) keep <- min(nonzero):max(nonzero)
+    let nonzero = |i: usize| rnum::sum(new.row(i).iter().copied().filter(|v| !v.is_nan())) != 0.0;
+    if let (Some(lo), Some(hi)) = (
+        (0..nb).find(|&i| nonzero(i)),
+        (0..nb).rfind(|&i| nonzero(i)),
+    ) {
+        new = new.select(Axis(0), &(lo..=hi).collect::<Vec<_>>());
+        mid_new = mid_new[lo..=hi].to_vec();
+    }
+    Ok(Rebinned {
+        mid_lengths: mid_new,
+        catch: new,
+        vector,
     })
 }
 
@@ -759,5 +914,188 @@ mod tests {
         let ogive = res.unwrap().ogive.unwrap();
         assert_eq!(ogive.sobs.len(), 1);
         assert_eq!(ogive.fit.rank, 1);
+    }
+
+    fn rebin(ml: &[f64], catch: &[f64], bin_size: f64) -> Result<Rebinned> {
+        rebin_catch(ml, Catch::Vector(catch), bin_size)
+    }
+
+    #[test]
+    fn rebins_as_test_bootstrap_assessment_does() {
+        // expect_equal(rebinCatch(1:6 + 0.5, rep(1, 6), 2)$catch, c(1, 2, 2, 1)): breaks
+        // seq(0, 8.5, by = 2) = 0, 2, 4, 6, 8; the class [8, 10) is empty, and dropped
+        let ml: Vec<f64> = (1..=6).map(|i| f64::from(i) + 0.5).collect();
+        let rb = rebin(&ml, &[1.0; 6], 2.0).unwrap();
+        assert_eq!(rb.mid_lengths, [1.0, 3.0, 5.0, 7.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [1.0, 2.0, 2.0, 1.0]);
+        assert!(rb.vector);
+        // expect_error(rebinCatch(seq(1, 11, 2), rep(1, 6), 1), "smaller")
+        let ml: Vec<f64> = (0..6).map(|i| 1.0 + 2.0 * f64::from(i)).collect();
+        assert_eq!(
+            rebin(&ml, &[1.0; 6], 1.0),
+            Err(Error::BinSizeBelowClassWidth {
+                bin_size: 1.0,
+                width: 2.0
+            })
+        );
+    }
+
+    #[test]
+    fn rebinning_sums_in_double_and_keeps_missing_catches() {
+        // rowsum() adds in double: 0.1 + 0.2 + 0.3 is 0.6000000000000001 (sum() gives 0.6)
+        let rb = rebin(&[0.5, 1.5, 2.5, 4.5], &[0.1, 0.2, 0.3, 1.0], 4.0).unwrap();
+        assert_eq!(rb.mid_lengths, [2.0, 6.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [0.1 + 0.2 + 0.3, 1.0]);
+        assert_eq!(rb.catch[[0, 0]], 0.600_000_000_000_000_1);
+        // na.rm = FALSE: a missing catch makes its class missing (lfqModify would give 0)
+        let rb = rebin(&[1.0, 2.0, 3.0, 4.0], &[1.0, f64::NAN, 3.0, 4.0], 2.0).unwrap();
+        assert_eq!(rb.mid_lengths, [1.0, 3.0, 5.0]);
+        let c = rb.catch.column(0).to_vec();
+        assert_eq!((c[0], c[2]), (1.0, 4.0));
+        assert!(c[1].is_nan());
+    }
+
+    #[test]
+    fn rebinning_drops_classes_whose_catches_cancel_at_the_ends() {
+        // rowSums(new, na.rm = TRUE) != 0: 1 + -1 is an empty class; zero classes inside stay
+        let rb = rebin(
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            &[1.0, -1.0, 1.0, 0.0, 0.0, 3.0],
+            2.0,
+        )
+        .unwrap();
+        // classes [0, 2): 1; [2, 4): -1 + 1 = 0; [4, 6): 0; [6, 8): 3
+        assert_eq!(rb.mid_lengths, [1.0, 3.0, 5.0, 7.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [1.0, 0.0, 0.0, 3.0]);
+        // at the start: [2, 4) has 1 + -1 = 0, and goes with the empty [0, 2)
+        let rb = rebin(&[2.0, 3.0, 4.0, 5.0], &[1.0, -1.0, 2.0, 0.0], 2.0).unwrap();
+        assert_eq!(rb.mid_lengths, [5.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [2.0]);
+        // all zero: every class is kept
+        let rb = rebin(&[1.0, 2.0, 3.0, 4.0], &[0.0; 4], 2.0).unwrap();
+        assert_eq!(rb.mid_lengths, [1.0, 3.0, 5.0, 7.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [0.0; 4]);
+    }
+
+    #[test]
+    fn rebinning_takes_mid_lengths_in_any_order_and_keeps_a_matrix() {
+        // findInterval puts each mid-length in its class, in order or not
+        let rb = rebin(&[3.0, 1.0, 2.0, 4.0], &[1.0, 2.0, 3.0, 4.0], 2.0).unwrap();
+        assert_eq!(rb.mid_lengths, [1.0, 3.0, 5.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [2.0, 4.0, 4.0]);
+        // a catch matrix stays one, even with one column (drop = FALSE)
+        let m = array![[1.0, 5.0], [2.0, 6.0], [3.0, 7.0], [4.0, 8.0]];
+        let rb = rebin_catch(&[1.0, 2.0, 3.0, 4.0], Catch::Matrix(m.view()), 2.0).unwrap();
+        assert_eq!(rb.catch, array![[1.0, 5.0], [5.0, 13.0], [4.0, 8.0]]);
+        assert!(!rb.vector);
+        let m = array![[1.0], [2.0], [3.0], [4.0]];
+        let rb = rebin_catch(&[1.0, 2.0, 3.0, 4.0], Catch::Matrix(m.view()), 2.0).unwrap();
+        assert_eq!(rb.catch, array![[1.0], [5.0], [4.0]]);
+        assert!(!rb.vector);
+    }
+
+    #[test]
+    fn rebinning_negative_mid_lengths() {
+        // with others: findInterval gives 0, which new[0, ] drops, and R stops
+        assert_eq!(
+            rebin(&[-1.5, -0.5, 0.5, 1.5], &[1.0, 2.0, 3.0, 4.0], 1.0),
+            Err(Error::NegativeMidLength(-1.5))
+        );
+        // alone: nothing is assigned, so a single empty class (R: midLengths 1, catch 0)
+        let rb = rebin(&[-1.5, -0.5], &[1.0, 2.0], 2.0).unwrap();
+        assert_eq!(rb.mid_lengths, [1.0]);
+        assert_eq!(rb.catch.column(0).to_vec(), [0.0]);
+        // every one below -binSize: seq() stops ("wrong sign in 'by' argument")
+        assert_eq!(
+            rebin(&[-5.0, -4.0], &[1.0, 2.0], 2.0),
+            Err(Error::NegativeMidLength(-5.0))
+        );
+    }
+
+    #[test]
+    fn rebinning_stops_where_r_stops() {
+        // if(NA): a single class, or a missing first or second mid-length
+        assert_eq!(rebin(&[5.0], &[3.0], 2.0), Err(Error::SingleLengthClass));
+        assert!(matches!(
+            rebin(&[1.0, f64::NAN, 3.0], &[1.0; 3], 2.0),
+            Err(Error::NonFiniteMidLength(w)) if w.is_nan()
+        ));
+        // seq(): 'to' must be a finite number
+        assert!(matches!(
+            rebin(&[1.0, 2.0, f64::NAN], &[1.0; 3], 2.0),
+            Err(Error::NonFiniteMidLength(w)) if w.is_nan()
+        ));
+        assert_eq!(
+            rebin(&[1.0, 2.0, f64::INFINITY], &[1.0; 3], 2.0),
+            Err(Error::NonFiniteMidLength(f64::INFINITY))
+        );
+        assert_eq!(
+            rebin(&[1.0, 2.0], &[1.0; 2], f64::INFINITY),
+            Err(Error::InvalidBinSize(f64::INFINITY))
+        );
+        // rowsum(): incorrect length for 'group'
+        assert_eq!(
+            rebin(&[1.0, 2.0, 3.0], &[1.0; 2], 2.0),
+            Err(Error::CatchLengthMismatch {
+                classes: 3,
+                catch: 2
+            })
+        );
+        // Rust's own: a bin size that is not positive (R: seq() stops for 0)
+        assert_eq!(
+            rebin(&[2.0, 2.0], &[1.0; 2], 0.0),
+            Err(Error::InvalidBinSize(0.0))
+        );
+        assert_eq!(
+            rebin(&[2.0, 1.0], &[1.0; 2], -1.0),
+            Err(Error::InvalidBinSize(-1.0))
+        );
+    }
+
+    #[test]
+    fn bin_size_rebins_before_the_catch_curve() {
+        // test-bootstrap-assessment.R: catchCurve(lfq, binSize = 4) is catchCurve of the
+        // re-binned data; and binSize = NA does not re-bin
+        let (ml, catch) = length_catch();
+        let growth = CatchCurveGrowth::new(60.0, 0.4);
+        let options = CatchCurveOptions {
+            bin_size: Some(4.0),
+            ..lines(&[(2, 10)])
+        };
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &options).unwrap();
+        let rb = res.rebinned.clone().unwrap();
+        assert_eq!(rb.mid_lengths.len(), 13);
+        let direct = catch_curve(
+            &rb.mid_lengths,
+            Catch::Vector(rb.catch.as_slice().unwrap()),
+            &growth,
+            &lines(&[(2, 10)]),
+        )
+        .unwrap();
+        assert_eq!(res.lines, direct.lines);
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&res.x), bits(&direct.x));
+        assert_eq!(bits(&res.y), bits(&direct.y));
+        let na = CatchCurveOptions {
+            bin_size: Some(f64::NAN),
+            ..lines(&[(2, 19)])
+        };
+        let res = catch_curve(&ml, Catch::Vector(&catch), &growth, &na).unwrap();
+        assert!(res.rebinned.is_none());
+        assert_eq!(res.x.len(), 26);
+        // the re-binning comes first: R stops there before it looks at catch_columns
+        let below = CatchCurveOptions {
+            bin_size: Some(1.0),
+            catch_columns: Some(vec![0]),
+            ..lines(&[(2, 10)])
+        };
+        assert_eq!(
+            catch_curve(&ml, Catch::Vector(&catch), &growth, &below),
+            Err(Error::BinSizeBelowClassWidth {
+                bin_size: 1.0,
+                width: 2.0
+            })
+        );
+        assert_eq!(CatchCurveOptions::default().points, RegressionPoints::Auto);
     }
 }

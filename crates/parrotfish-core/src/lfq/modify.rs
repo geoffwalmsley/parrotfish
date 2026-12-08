@@ -232,6 +232,61 @@ fn subset_lengths(catch: &Catch, rows: &[usize]) -> Result<Catch> {
     }
 }
 
+/// The breaks of the new length classes, `bin_size` wide from 0: `lfqModify.R`, lines 183-186,
+/// and `rebinCatch` in `catchCurve.R`, lines 690-692, which are the same R:
+///
+/// ```r
+/// if(bin_size < midLengths[2] - midLengths[1]) stop("The specified bin_size is smaller ...")
+/// bin.breaks <- seq(0, max(midLengths) + bin_size, by = bin_size)
+/// ```
+///
+/// Fails as R stops, in R's order: a single length class (`midLengths[2]` is NA, and `if(NA)`
+/// stops), a missing first or second mid-length (the same), `bin_size` below the width of the
+/// first class, a mid-length that is not finite (`max()` is, and `seq()` stops: "'to' must be a
+/// finite number"), an infinite `bin_size` or one whose sum with the largest mid-length
+/// overflows (the same), and every mid-length below `-bin_size` ("wrong sign in 'by'
+/// argument"). Rust also rejects a `bin_size` that is not positive (Rust's [`seq_by`] needs
+/// `by > 0`): R stops in `seq()` for 0, and for a negative one that passes the width check (the
+/// mid-lengths decrease) stops in `seq()` or `findInterval()`, or bins nothing.
+pub(crate) fn rebin_breaks(mid_lengths: &[f64], bin_size: f64) -> Result<Vec<f64>> {
+    // if(bin_size < midLengths[2]-midLengths[1]): with one length class midLengths[2] is NA,
+    // and if(NA) stops.
+    if mid_lengths.len() < 2 {
+        return Err(Error::SingleLengthClass);
+    }
+    let width = mid_lengths[1] - mid_lengths[0];
+    if width.is_nan() {
+        return Err(Error::NonFiniteMidLength(width));
+    }
+    if bin_size < width {
+        return Err(Error::BinSizeBelowClassWidth { bin_size, width });
+    }
+    // max(midLengths): NaN if any is (R's NA or NaN), then seq() stops with "'to' must be a
+    // finite number", as for an infinite one.
+    let max_length = if mid_lengths.iter().any(|l| l.is_nan()) {
+        f64::NAN
+    } else {
+        mid_lengths
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    if !max_length.is_finite() {
+        return Err(Error::NonFiniteMidLength(max_length));
+    }
+    let to = max_length + bin_size;
+    // seq() stops with "'to' must be a finite number": an infinite bin_size, or an overflow;
+    // and with "invalid '(to - from)/by'" for 0
+    if !to.is_finite() || bin_size <= 0.0 {
+        return Err(Error::InvalidBinSize(bin_size));
+    }
+    seq_by(0.0, to, bin_size).map_err(|e| match e {
+        // "wrong sign in 'by' argument": every mid-length is below -bin_size
+        Error::LminAboveLengths { .. } => Error::NegativeMidLength(mid_lengths[0]),
+        e => e,
+    })
+}
+
 /// The re-binning (`lfqModify.R`, lines 180-247): new length classes `bin_size` wide from 0,
 /// binned as `lfqCreate` bins lengths, without the empty classes at both ends.
 #[allow(clippy::float_cmp)]
@@ -241,31 +296,9 @@ fn rebin(
     dates: &[NaiveDate],
     bin_size: f64,
 ) -> Result<(Catch, Vec<f64>)> {
-    // Line 183: if(bin_size < midLengths[2]-midLengths[1]) stop(...); with one length class,
-    // midLengths[2] is NA, and if(NA) stops.
-    if mid_lengths.len() < 2 {
-        return Err(Error::SingleLengthClass);
-    }
-    let width = mid_lengths[1] - mid_lengths[0];
-    if bin_size < width {
-        return Err(Error::BinSizeBelowClassWidth { bin_size, width });
-    }
-
-    // Line 186: bin.breaks <- seq(0, max(midLengths) + bin_size, by=bin_size)
-    let max_length = mid_lengths
-        .iter()
-        .copied()
-        .fold(f64::NEG_INFINITY, f64::max);
-    let to = max_length + bin_size;
-    // seq() stops with "'to' must be a finite number": an infinite bin_size, or an overflow
-    if !to.is_finite() {
-        return Err(Error::InvalidBinSize(bin_size));
-    }
-    let breaks = seq_by(0.0, to, bin_size).map_err(|e| match e {
-        // "wrong sign in 'by' argument": every mid-length is below -bin_size
-        Error::LminAboveLengths { .. } => Error::NegativeMidLength(mid_lengths[0]),
-        e => e,
-    })?;
+    // Lines 183-186: the width check and bin.breaks <- seq(0, max(midLengths) + bin_size,
+    // by=bin_size), as catchCurve's rebinCatch does them
+    let breaks = rebin_breaks(mid_lengths, bin_size)?;
     // Line 187: midLengthsNEW <- bin.breaks + bin_size/2
     let mid_new: Vec<f64> = breaks.iter().map(|&b| b + bin_size / 2.0).collect();
 
