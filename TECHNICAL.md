@@ -59,7 +59,7 @@ crates/
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/ga.rs                 ga: GA 3.2.5's genetic algorithm (ga.R and its C++ operators)
     src/roptim.rs             optimize: R's one-dimensional optimiser (Brent_fmin)
-    src/gensa.rs              gensa: GenSA 1.1.15's simulated annealing (Engine.cpp), its ran2 and lgammafn
+    src/gensa.rs              gensa: GenSA 1.1.15's simulated annealing (Engine.cpp) and its ran2
     src/gensa/lbfgsb.rs       L-BFGS-B as GenSA runs it (Utils.cpp's setulb), with LINPACK's dpofa and dtrsl
     src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
     src/error.rs              Error, the crate's error type
@@ -1310,8 +1310,8 @@ piecewise-constant function like ELEFAN's score, re-annealing, `nb.stop.improvem
    `dMod`, and moved up by 1e-10 when it lands within 1e-10 of the lower bound.
 7. **`nb.stop.improvement`, `max.time` and `max.call` are checked only after each evaluation
    of a Markov chain** (`checkStoping`), not inside a local search.
-8. **`visita` calls R's `lgammafn`**, at `2.5 - 1/(qv - 1)` = 1.88..., ported from R 4.6.1's
-   `gamma.c` and `chebyshev.c` for `0 < x <= 10`. L-BFGS-B's settings are GenSA's: 5
+8. **`visita` calls R's `lgammafn`**, at `2.5 - 1/(qv - 1)` = 1.88...: `rstats::gamma::lgammafn`,
+   R 4.6.1's `lgamma.c`, `gamma.c` and `chebyshev.c` (#64). L-BFGS-B's settings are GenSA's: 5
    corrections, `factr = 1000`, `pgtol = 1e-6`, at most `6n` calls of `setulb` (within 100 and
    1000).
 

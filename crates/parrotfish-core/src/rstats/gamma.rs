@@ -1,4 +1,5 @@
-//! R's gamma and beta function helpers (R 4.6.1, `src/nmath/`) that Student's t needs:
+//! R's gamma and beta function helpers (R 4.6.1, `src/nmath/`) that Student's t needs, and
+//! GenSA's `visita` (`lgammafn`):
 //! `gammafn` (`gamma.c`), `lgammafn` (`lgamma.c`), `lgammacor` (`lgammacor.c`),
 //! `chebyshev_eval` (`chebyshev.c`), `lbeta` (`lbeta.c`), `lgamma1p`, `log1pmx` and `logcf`
 //! (`pgamma.c`), `stirlerr` (`stirlerr.c`), `bd0` (`bd0.c`) and `sinpi` (`cospi.c`, R's own:
@@ -927,6 +928,9 @@ mod tests {
         assert_eq!(gammafn(12.0), 39_916_800.0);
         assert!(gammafn(0.0).is_nan() && gammafn(-2.0).is_nan());
         assert!((lgammafn(0.5) - PI.sqrt().ln()).abs() < 1e-15);
+        // lgamma(1.5) = log(sqrt(pi) / 2); lgamma(3.5) = log(15 sqrt(pi) / 8)
+        assert!((lgammafn(1.5) - (PI.sqrt() / 2.0).ln()).abs() < 1e-15);
+        assert!((lgammafn(3.5) - (15.0 * PI.sqrt() / 8.0).ln()).abs() < 1e-14);
         assert!((lgammafn(30.0) - (1..30).map(f64::from).map(f64::ln).sum::<f64>()).abs() < 1e-12);
         // lgamma1p(a) = lgamma(a + 1)
         assert!((lgamma1p(0.25) - lgammafn(1.25)).abs() < 1e-15);
