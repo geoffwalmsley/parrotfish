@@ -4,11 +4,15 @@
 import {
   LfqData,
   elefanGa,
+  elefanRsa,
+  elefanSa,
   lfqFitCurves,
   lfqRestructure,
   version,
   type CurveFit,
   type ElefanGaOptions,
+  type ElefanRsaOptions,
+  type ElefanSaOptions,
   type FitCurvesOptions,
   type FittedPar,
   type GaFit,
@@ -23,10 +27,17 @@ import {
   type ParrotfishErrorKind,
   type RestructureOptions,
   type Restructured,
+  type RsaFit,
+  type RsaProgress,
+  type SaFit,
+  type SaProgress,
+  type SaStop,
 } from "../../pkg-node/parrotfish_wasm.js";
-import { ElefanGaWorker, type ElefanGaWorkerOptions } from "../../js/elefan-client.js";
+import { ElefanGaWorker, ElefanWorker, type ElefanGaWorkerOptions } from "../../js/elefan-client.js";
 import {
+  serveElefan,
   serveElefanGa,
+  type ElefanSaWorkerOptions,
   type FromWorkerMessage,
   type StartMessage,
   type WorkerScope,
@@ -115,7 +126,61 @@ const solution: Matrix = ga.solution;
 const searched: GrowthPar = ga.lowPar;
 lfqFitCurves(lfq, ga.par, { ma: 7 });
 
+// elefanRsa: a grid or R's default ranges, a progress callback per cell, and the result.
+const rsaOptions: ElefanRsaOptions = {
+  linfFix: null,
+  linfRange: [18, 20, 22],
+  kRange: new Float64Array([0.5, 1]),
+  C: 0,
+  ts: 0,
+  ma: 5,
+  addlSqrt: false,
+  agemax: null,
+  flaggingOut: true,
+  method: "cross",
+  crossDate: "2024-01-15",
+  crossMidLength: 15.5,
+  crossMax: false,
+  progress: (p: RsaProgress) => p.cell < p.nCells / 2 || p.score < 0.5,
+};
+const rsa: RsaFit = elefanRsa(lfq, rsaOptions);
+elefanRsa(lfq);
+elefanRsa(lfq, { linfFix: 20, progress: (p) => console.log(p.row, p.column, p.Linf, p.K, p.tAnchor, p.ESP) });
+const grid: Matrix = rsa.scoreMat;
+const [bestRow, bestColumn]: [number, number] = rsa.best;
+const rsaNames: string[] = [...rsa.linfNames, ...rsa.kNames];
+const rsaPar: number = rsa.par.C + rsa.par.ts + rsa.RnMax + rsa.espMat.data[0] + rsa.tAnchorMat.data[0];
+const rsaCancelled: boolean = rsa.cancelled;
+lfqFitCurves(lfq, rsa.par);
+
+// elefanSa: R's default start or none (null), a time limit or none, and the result.
+const saOptions: ElefanSaOptions = {
+  seasonalised: true,
+  initPar: null,
+  lowPar: { Linf: 10 },
+  upPar: { C: 1 },
+  saTime: null,
+  maxit: 100,
+  nbStopImprovement: 20,
+  saTemp: 1e5,
+  ma: 7,
+  addlSqrt: false,
+  agemax: null,
+  flaggingOut: true,
+  seed: 1,
+  progress: (p: SaProgress) => p.iter < 10 || p.RnMax < 0.5,
+};
+const sa: SaFit = elefanSa(lfq, saOptions);
+elefanSa(lfq);
+elefanSa(lfq, { progress: (p) => console.log(p.iter, p.maxit, p.temperature, p.evaluations, p.par.Linf) });
+const saStop: SaStop = sa.stop;
+const trace: Float64Array = sa.scoreTrace;
+const saPar: number = sa.par.phiL + sa.iter + sa.seed + sa.ncohort + sa.agemax;
+lfqFitCurves(lfq, sa.par, { ma: 7 });
+
 // The worker: a Web Worker, options without a monitor, progress, cancel and stop.
+declare const scope: WorkerScope;
+declare const api: typeof import("../../pkg-node/parrotfish_wasm.js");
 const fits = new ElefanGaWorker(
   () => new Worker(new URL("./elefan-worker.js", import.meta.url), { type: "module" }),
 );
@@ -130,14 +195,33 @@ const fitted: Promise<GaFit> = fits.fit(lfq, workerOptions, {
 fits.fit(lfq.toArrays());
 const busy: boolean = fits.busy;
 fits.terminate();
-declare const scope: WorkerScope;
-declare const api: typeof import("../../pkg-node/parrotfish_wasm.js");
+// ElefanWorker runs any of the three; ElefanGaWorker is one, with fit.
+const anyFit = new ElefanWorker(() => new Worker(new URL("./elefan-worker.js", import.meta.url), { type: "module" }));
+const asWorker: ElefanWorker = fits;
+const inWorkerRsa: Promise<RsaFit> = anyFit.elefanRsa(lfq, { linfRange: [18, 20] }, {
+  onProgress: (p) => console.log(p.cell, p.nCells),
+  stopSignal: stopEarly.signal,
+});
+const saInWorker: ElefanSaWorkerOptions = { maxit: 50, saTime: null };
+const inWorkerSa: Promise<SaFit> = anyFit.elefanSa(lfq, saInWorker, {
+  onProgress: (p) => console.log(p.iter, p.RnMax),
+  signal: cancel.signal,
+});
+const inWorkerGa: Promise<GaFit> = anyFit.elefanGa(lfq, workerOptions);
+serveElefan(api, scope);
 serveElefanGa(api, scope);
 const start: StartMessage = { type: "start", id: 1, lfq: lfq.toArrays(), options: workerOptions };
+const startSa: StartMessage<"sa"> = {
+  type: "start",
+  id: 2,
+  method: "sa",
+  lfq: lfq.toArrays(),
+  options: saInWorker,
+};
 function onReply(message: FromWorkerMessage): number | undefined {
   switch (message.type) {
     case "progress":
-      return message.generation.iter;
+      return "iter" in message.progress ? message.progress.iter : message.progress.cell;
     case "result":
       return message.result.RnMax;
     case "error":
@@ -163,6 +247,24 @@ elefanGa(lfq, { progress: (g: GaProgress) => "stop" });
 fits.fit(lfq, { progress: () => true });
 // @ts-expect-error: not a reason to stop
 const notAStop: GaStop = "converged";
+// @ts-expect-error: R's name, not the option's
+elefanRsa(lfq, { Linf_range: [18, 20] });
+// @ts-expect-error: TropFishR's two methods
+elefanRsa(lfq, { method: "optimize" });
+// @ts-expect-error: crossDate is a string
+elefanRsa(lfq, { crossDate: new Date() });
+// @ts-expect-error: R's name, not the option's
+elefanSa(lfq, { SA_time: 10 });
+// @ts-expect-error: initPar is GrowthPar, with TropFishR's names
+elefanSa(lfq, { initPar: { linf: 20 } });
+// @ts-expect-error: camelCase stop names
+const notASaStop: SaStop = "sa_time";
+// @ts-expect-error: a progress function cannot be posted to a worker
+anyFit.elefanSa(lfq, { progress: () => true });
+// @ts-expect-error: elefanRsa's progress is a cell, not a temperature step
+anyFit.elefanRsa(lfq, {}, { onProgress: (p) => p.iter });
+// @ts-expect-error: not a method
+const notAMethod: StartMessage = { type: "start", id: 3, method: "vpa", lfq: lfq.toArrays(), options: {} };
 
 // @ts-expect-error: LfqData is made by fromCsv or fromArrays
 new LfqData();
@@ -189,5 +291,6 @@ export {
   v, mids, dates, counts, n, years, scores, rows, cols, asp, sqrt, kindOf, kinds, notAKind,
   curveTimes, lengths, cohorts, score, hits, phiL, stop, best, solution, searched, fitted, busy,
   start, onReply,
-  notAStop,
+  notAStop, grid, bestRow, bestColumn, rsaNames, rsaPar, rsaCancelled, saStop, trace, saPar,
+  asWorker, inWorkerRsa, inWorkerSa, inWorkerGa, startSa, notASaStop, notAMethod,
 };

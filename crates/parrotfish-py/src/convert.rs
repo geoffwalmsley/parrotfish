@@ -249,3 +249,23 @@ pub(crate) fn count(name: &str, value: i64) -> PyResult<usize> {
 fn repr(value: &Bound<'_, PyAny>) -> String {
     value.repr().map_or_else(|_| "?".into(), |r| r.to_string())
 }
+
+/// A whole number of type `T` from a Python integer, or a [`crate::ParrotfishError`] naming
+/// the range (`maxit`, `seed`, ...).
+pub(crate) fn whole<T>(name: &str, value: i64, range: &str) -> PyResult<T>
+where
+    T: TryFrom<i64>,
+{
+    T::try_from(value).map_err(|_| {
+        invalid(format!(
+            "{name} must be an integer from {range}, got {value}"
+        ))
+    })
+}
+
+/// One date (`cross.date`), read as [`dates_vec`] reads each date.
+pub(crate) fn one_date(name: &str, value: &Bound<'_, PyAny>) -> PyResult<NaiveDate> {
+    let list = pyo3::types::PyList::new(value.py(), [value])?;
+    let dates = dates_vec(name, list.as_any())?;
+    Ok(dates[0])
+}

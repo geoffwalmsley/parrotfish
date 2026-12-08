@@ -1,7 +1,8 @@
 //! Progress and cancellation of a fit that runs without the GIL: the Python side of a
-//! [`parrotfish_core::ga::GaMonitor`] (and later of `ELEFAN_SA`'s monitor).
+//! [`parrotfish_core::ga::GaMonitor`], and of the progress hooks of `ELEFAN` and `ELEFAN_SA`.
 //!
-//! Once per step of the fit (a generation of `ELEFAN_GA`), [`Progress::report`] takes the GIL
+//! Once per step of the fit (a generation of `ELEFAN_GA`, a cell of `ELEFAN`'s grid, a
+//! temperature step of `ELEFAN_SA`), [`Progress::report`] takes the GIL
 //! back, runs Python's signal handlers (so Ctrl-C raises `KeyboardInterrupt`), then calls the
 //! caller's `progress` callback, if any, with a dictionary. The fit stops when a signal handler
 //! or the callback raises (the exception is raised from the fitting function, and the partial

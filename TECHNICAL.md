@@ -26,7 +26,7 @@ results or behaviour.
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`); `ga_parallel` evaluates each generation in parallel with the same results | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
-| `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with` | Ported, without plotting and the progress bar | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R on aarch64 macOS but 13 `K` values of the default grid (1 ulp, `exp`) and 2 `phiL` (1 ulp, `log10`) |
+| `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with`, `elefan_with_progress` | Ported, without plotting; the progress bar is a hook per cell (`elefan_with_progress`) | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R on aarch64 macOS but 13 `K` values of the default grid (1 ulp, `exp`) and 2 `phiL` (1 ulp, `log10`) |
 | R's `optimize` (stats) | `parrotfish_core::roptim::optimize` | Ported (`Brent_fmin`) | 22/22 reference cases; every point evaluated and every result bit-identical to R |
 | R's `as.character` and `as.numeric` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` | Ported, with x86_64's `long double` arithmetic | 6/6 reference cases (2778 numbers); every string and number bit-identical to R |
 | GenSA's `GenSA()` (GenSA 1.1.15) | `parrotfish_core::gensa::gensa` | Ported: what `ELEFAN_SA` uses (`smooth`, `high.dim`; not `threshold.stop`, a constraint function, `simple.function`), with its L-BFGS-B | 10/10 reference cases: every point evaluated, the value, `par` and the count bit-identical to R on x86_64 Linux; on aarch64 macOS 3 runs part from R's path at a visiting step (`PATH`), with the same results |
@@ -35,11 +35,14 @@ results or behaviour.
 | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max` unrounded), without the summary (`maxDen`, `median`, `CI`, `multiCI`: #53), `outfile` and the cluster | 10/10 reference cases (42948 values): each resample's data, estimates, generations and generator state bit-identical to R; `phiL` and `Rn_max` bit-identical but 3 `phiL` (1 ulp, `log10`) on aarch64 macOS |
 
 The Python package exposes `LfqData`, `lfqRestructure` (`parrotfish.elefan.restructure`),
-`lfqFitCurves` (`fit_curves`) and `ELEFAN_GA` (`fit_ga`), and runs their reference cases (18, 38
-and 21) through Python (see "Python API"); `ELEFAN` and `ELEFAN_SA` are not bound yet. The WebAssembly package
-exposes the same in JavaScript (`LfqData`, `lfqRestructure`, `lfqFitCurves`, `elefanGa`), with
-a Web Worker for fitting off the main thread, and runs the same reference cases through
-JavaScript (see "WebAssembly API").
+`lfqFitCurves` (`fit_curves`), `ELEFAN` (`fit_rsa`), `ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA`
+(`fit_sa`), and runs their reference cases (18, 38, 25, 21 and 15) through Python (see "Python
+API"). The WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqRestructure`,
+`lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`), with a Web Worker that runs any of the
+three fits off the main thread, and runs the same reference cases through JavaScript (see
+"WebAssembly API"); `ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by outcome,
+since wasm32's maths library is not glibc's (see "Maths library"). The other ported functions
+are not bound yet.
 
 ## Repository layout
 
@@ -96,7 +99,7 @@ crates/
     src/lib.rs                the module _core and ParrotfishError
     src/convert.rs            numpy and Python objects to and from parrotfish-core's types
     src/lfq.rs                LfqData
-    src/elefan.rs             restructure, fit_curves, fit_ga
+    src/elefan.rs             restructure, fit_curves, fit_rsa, fit_ga, fit_sa
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
     python/parrotfish/        the package: __init__.py, elefan.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, fits, and R parity of each function
@@ -107,14 +110,17 @@ crates/
     src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
       restructure.rs          lfqRestructure
       fit_curves.rs           lfqFitCurves
+      rsa.rs                  elefanRsa (ELEFAN), its grid, method and progress callback
       ga.rs                   elefanGa (ELEFAN_GA), its progress callback and the seed
+      sa.rs                   elefanSa (ELEFAN_SA), its clock, progress callback and the seed
       params.rs               the growth parameters and their bounds as objects
+      progress.rs             JsProgress: a progress callback that may stop a fit, or throw
     src/error.rs              errors as ParrotfishError, with their kind
     src/convert.rs            JavaScript values to Rust and back
     js/                       the Web Worker, copied into pkg/ by `npm run build:web`
       elefan-worker.js        the worker's entry point (the web build)
-      elefan-protocol.js      the worker side: runs elefanGa, posts progress, result, error
-      elefan-client.js        ElefanGaWorker, the main-thread side: fit, cancel, stop early
+      elefan-protocol.js      the worker side: runs a start message's fit, posts progress, result, error
+      elefan-client.js        ElefanWorker and ElefanGaWorker, the main-thread side: fit, cancel, stop early
       *.d.ts                  their TypeScript types, and the message protocol
     tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
     package.json              npm scripts for the builds and tests, and TypeScript (dev only)
@@ -989,9 +995,10 @@ The steps, with their lines in `lfqModify.R`, in R's order whatever the order of
 addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` (`R/ELEFAN.R`,
 lines 201-423 at the pinned commit): the response surface analysis over a grid of `Linf` and `K`,
 or the K-scan with `Linf_fix`. Not ported: the plots (`plot`, `contour`, `add.values`,
-`rsa.colors`, `plot_title`, `plot.score`) and the progress bar (`hide.progressbar`);
-`elefan_with` calls an observer after every fit instead, for progress reports. It draws no
-random numbers, and matches R exactly.
+`rsa.colors`, `plot_title`, `plot.score`) and the text progress bar (`hide.progressbar`):
+`elefan_with_progress` calls a hook after every cell instead (see "Progress and cancellation"
+below), and `elefan_with` an observer after every fit, for the parity tests. It draws no random
+numbers, and matches R exactly.
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -1076,6 +1083,23 @@ The steps, with R's line numbers:
     the end).
 11. **With no positive peak (`ASP = 0`) every score is NaN**, `max()` of none is -Inf (R warns)
     and R stops on `[1, ]` (`elefan_no_peaks`).
+
+### Progress and cancellation
+
+R advances its progress bar after each cell of the grid (`setTxtProgressBar(pb, counter)`, line
+325). `elefan_with_progress` calls its hook at the same point, with an `ElefanProgress`: the
+cells done and their number, the cell (row of `K`, column of `Linf`, 0-based), its `Linf`, `K`,
+`t_anchor`, `ESP` and score (`round(10^(ESP/ASP)/10, 3)`, as in `score_mat`). The cells come in
+R's order: `Linf` in the outer loop, so column by column. Returning `ControlFlow::Break(())`
+stops the fit, which R cannot do: the cells not reached are NaN in `esp`, `t_anchor` and
+`score_mat`, the estimates are those of the best cell scored (steps 6 and 7 as in R, over the
+cells reached), and `ElefanFit::cancelled` is true. A break after the last cell changes nothing.
+A unit test checks that the hook sees every cell with the values of the whole fit, and that a
+stopped fit keeps the cells reached. A cell takes one `optimise` (about 15 scores) or one lookup
+of the cross method, well under a millisecond on the reference data, so cancelling between
+cells is prompt. With the `parallel` feature (as in Python), the hook sees a batch's cells
+together once the batch is scored (see "Performance"), still within milliseconds. Python's `fit_rsa` and JavaScript's `elefanRsa` call a `progress` callback here
+(see "Python API" and "WebAssembly API").
 
 ### R's optimize (roptim)
 
@@ -1233,8 +1257,9 @@ GenSA checks `max.time` in `checkStoping`, after each evaluation of the Markov c
 inside a local search (L-BFGS-B), which can run over. Rust checks at the same points. R
 measures CPU time (`clock()`). Rust measures the clock passed in `SaHooks::clock`, or the
 system's monotonic clock (`std::time::Instant`) when none is passed. A time limit without a
-clock fails on `wasm32-unknown-unknown`, which has none (`Error::ClockRequired`); the browser
-passes `performance.now()`. GenSA's `max.call` is likewise checked only there, so a local
+clock fails on `wasm32-unknown-unknown`, which has none (`Error::ClockRequired`), so
+JavaScript's `elefanSa` passes `performance.now()` (`Date.now()` where there is no
+`performance`). GenSA's `max.call` is likewise checked only there, so a local
 search runs over it (R: 309 evaluations with `max.call = 150`, `gensa_maxcall`).
 
 `SaHooks::on_iteration` is called after each temperature step (each `stepRecord`), with the
@@ -1295,6 +1320,10 @@ from R's 20 starts and 0.5056 from 100 others. That is why the test runs five se
 "90% within the range", also fails on synLFQ4 (87/100). It was written before the control run
 and replaced once the control showed that R's own algorithm scores 77/100. Both results are
 reported in #13's pull request.
+
+Through JavaScript (wasm32), whose maths library replays few of R's runs, rules 2 and 3 are
+checked by `elefan_sa_statistics.test.mjs` (opt-in; see "Maths library" for its results), with
+the control share measured above.
 
 ## GenSA::GenSA() (gensa)
 
@@ -1488,7 +1517,9 @@ on all cores, with the same results (see "Performance").
 | `lfq$midLengths`, `lfq$dates`, `lfq$catch` | `.mid_lengths`, `.dates`, `.catch` (new numpy arrays) | `mid_lengths()`, `dates()`, `catch()` |
 | `lfqRestructure(lfq, MA = 5, addl.sqrt = FALSE)` | `parrotfish.elefan.restructure(lfq, ma=5, addl_sqrt=False)` | `elefan::lfq_restructure` |
 | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax = NULL, flagging.out = TRUE)` | `parrotfish.elefan.fit_curves(lfq, par=None, *, agemax=None, flagging_out=True, ma=5, addl_sqrt=False)` | `lfq_restructure`, then `FitCurvesData::new(..).fit(..)` |
+| `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` | `parrotfish.elefan.fit_rsa(lfq, *, linf_fix=None, linf_range=None, k_range=None, C=0.0, ts=0.0, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, method="optimise", cross_date=None, cross_mid_length=None, cross_max=False, progress=None)` | `elefan::elefan_with_progress` |
 | `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)` | `parrotfish.elefan.fit_ga(lfq, *, seasonalised=False, low_par=None, up_par=None, pop_size=100, maxiter=200, run=50, pmutation=0.1, pcrossover=0.8, elitism=None, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=None, progress=None)` | `elefan::elefan_ga` |
+| `ELEFAN_SA(lfq, seasonalised, init_par, low_par, up_par, SA_time, maxit, nb.stop.improvement, SA_temp, MA, addl.sqrt, agemax, flagging.out)` | `parrotfish.elefan.fit_sa(lfq, *, seasonalised=False, init_par={"Linf": 50, "K": 0.5, "t_anchor": 0.5, "C": 0, "ts": 0}, low_par=None, up_par=None, sa_time=60.0, maxit=None, nb_stop_improvement=None, sa_temp=1e5, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=100377, progress=None)` | `elefan::elefan_sa_with` |
 | `stop()` | `parrotfish.ParrotfishError`, a `ValueError`, with the Rust message | `parrotfish_core::Error` |
 
 Names are Python's (`snake_case`); docstrings give TropFishR's. Each function returns a
@@ -1517,10 +1548,27 @@ out `rcounts`, `peaks_mat` and `ASP`, which R's result carries: `restructure` gi
 keyword-only (R's are positional too), so that a long list of numbers cannot be passed in the
 wrong order; `fit_curves` takes `par` by position, as R's second argument.
 
-`fit_rsa` (`ELEFAN`, #12) and `fit_sa` (`ELEFAN_SA`, #13) will follow the same pattern: an
-`LfqData`, TropFishR's arguments in `snake_case` after `*`, `par` dicts by TropFishR's names, a
-`TypedDict` result with the estimates flat and `par`, and, for `fit_sa`, `seed` and `progress`
-as `fit_ga` has them (`src/progress.rs` is not specific to the GA).
+`fit_rsa` (`RsaFit`, #61) returns the estimates flat and as `par` (all six: R's `par` always
+has `C` and `ts`), `Rn_max`, `ncohort` and `agemax`, and the grid: `score_mat` (a row per `K`,
+a column per `Linf`, as R's), `linfs` and `ks`, R's dimnames (`linf_names`, `k_names`), `best`
+(the best cell, `(row, column)`, 0-based) and what R keeps internal but a plot of the surface
+needs: each cell's `ESP` and `t_anchor` (`esp_mat`, `t_anchor_mat`). `cancelled` says the
+progress callback stopped the fit (below). `method` is `"optimise"` or `"cross"`; `"cross"`
+takes `cross_date` (a date, as `LfqData` reads one) and `cross_mid_length`, or `cross_max=True`,
+and raises R's message without them. `C` keeps TropFishR's capital, as in `par`.
+
+`fit_sa` (`SaFit`, #61) returns what `fit_ga` returns of the estimates (`par` as R's: `C` and
+`ts` only when seasonalised, then `phiL`), with `seed`, `iter` (temperature steps), `stop`
+(`"maxit"`, `"sa_time"`, `"nb_stop_improvement"`, `"max_call"` or `"cancelled"`) and
+`score_trace`, the score (`fESP`) of every evaluation in order, the data of R's score graph
+(`plot.score`). `init_par`'s default is R's, and `init_par=None` is R's
+`NULL` (each start then from `init_par_ALL`, `Linf` the largest mid-length); a parameter left
+out of a dict takes R's default likewise. `sa_time=None` sets no time limit; with both
+`sa_time=None` and `maxit=None` the run ends at GenSA's own limits. `seed` is GenSA's
+(`GenSA`'s `seed`, default 100377 as R's, which `ELEFAN_SA` cannot change), a whole number from
+0 to 2^32 - 1. `sa_time` runs on the system's monotonic clock (`std::time::Instant`); R
+measures CPU time (see "ELEFAN_SA", "Time limit, progress and cancellation"). `verbose`,
+`plot` and `plot.score` are not taken.
 
 ### Conversions
 
@@ -1546,9 +1594,13 @@ as `fit_ga` has them (`src/progress.rs` is not specific to the GA).
   R's list does. Any other key raises `ParrotfishError`, so a misspelt parameter (`linf`)
   cannot silently take its default, where R ignores it; `par` also takes `phiL`, and ignores
   it. `fit_curves` raises `ParrotfishError` without `Linf`, `K` or `t_anchor`, as R stops.
-- **Counts** (`pop_size`, `maxiter`, `run`, `elitism`) are Python integers; a negative one
-  raises `ParrotfishError`, since Rust cannot represent it (`usize`).
-- `restructure`, `fit_curves` and `fit_ga` release the GIL while they compute.
+- **Counts** (`pop_size`, `maxiter`, `run`, `elitism`, `maxit`, `nb_stop_improvement`) are
+  Python integers; one out of the core's range (a negative `usize`, a `seed` above 2^32 - 1)
+  raises `ParrotfishError`, naming the argument and its range.
+- **Grids** (`linf_range`, `k_range`) are any sequence of numbers, read as `numpy.asarray(x,
+  dtype="float64")`.
+- `restructure`, `fit_curves`, `fit_rsa`, `fit_ga` and `fit_sa` release the GIL while they
+  compute.
 
 ### The seed, progress and Ctrl-C
 
@@ -1580,11 +1632,23 @@ with a callback that returns `False` (on a time budget, say). Signal handlers ru
 main thread, so in a fit on another thread Ctrl-C is not seen until the fit returns; a callback
 can stop it.
 
+`fit_rsa` and `fit_sa` do the same at each step of theirs: `fit_rsa` after each cell of the
+grid (`ElefanProgress`, where R advances its progress bar; see "ELEFAN", "Progress and
+cancellation"), with a dict (`RsaProgress`) of `cell` (from 1), `n_cells`, `row`, `column`,
+`Linf`, `K`, `t_anchor`, `ESP` and `score`; `fit_sa` after each temperature step
+(`SaHooks::on_iteration`), with `iter`, `maxit`, `temperature`, `evaluations`, `Rn_max` and
+`par` (the best so far, the parameters fitted only). Returning `False` stops `fit_rsa` with the
+cells reached (`cancelled` is `True`; the others are NaN) and `fit_sa` with the best fit so far
+(`stop = "cancelled"`; its evaluations are the first of a longer run's, a test checks). An
+exception, and Ctrl-C, stop both and propagate. A cell takes well under a millisecond, and a
+temperature step up to tens of milliseconds, so both stop promptly.
+
 While a fit runs, other Python threads run (a test counts a thread's loop during a fit).
 
 ### Layout for later slices
 
-`_core` is flat (`LfqData`, `ParrotfishError`, `restructure`, `fit_curves`, `fit_ga`); each family of methods is a
+`_core` is flat (`LfqData`, `ParrotfishError`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`,
+`fit_sa`); each family of methods is a
 Python module that re-exports its functions, as `parrotfish-core` has a module per family:
 `parrotfish.elefan` now, `parrotfish.mortality` for `M_empirical` later. `_core.pyi` types `_core` and
 must change with it; CI checks it against the built module (mypy's `stubtest`).
@@ -1610,12 +1674,28 @@ checks that the progress callback saw every generation with the result's best an
 `test_fit.py` tests the arguments, results and errors of both, the seed, progress, cancelling,
 Ctrl-C (`_thread.interrupt_main` from a timer thread) and the GIL.
 
+`test_parity_fit_rsa.py` runs the 25 `ELEFAN` cases at the tiers of the Rust comparison
+(`tests/parity/elefan.rs`): `score_mat`'s names and the estimates' `Linf`, `K`, `C`, `ts`,
+`ncohort` and `agemax` `EXACT`; `score_mat`, `t_anchor`, `phiL` and `Rn_max` `CLOSE`, and each
+cell's `ESP` and `t_anchor` `CLOSE` to R's last evaluation of that cell (R's evaluations of the
+score, which the Rust test compares one by one, are not in the Python API); R's stops as
+`ParrotfishError`; and that `progress` sees every cell in R's order with the result's values.
+`test_parity_fit_sa.py` runs the 15 `ELEFAN_SA` cases at the tiers of `tests/parity/elefansa.rs`:
+`EXACT` on x86_64 Linux with glibc (as CI), `PATH` elsewhere (`score_trace` identical up to the
+first evaluation that differs, the estimates within `PATH`, the counts identical); the cases
+with 20 starts replay the first. `test_fit_rsa_sa.py` tests the arguments, defaults (R's
+`init_par` and `None`), results, errors, the seed, the stops, progress, cancelling, Ctrl-C and
+the GIL of `fit_rsa` and `fit_sa`.
+
 The fits run in a debug build in CI. `elefan_ga_defaults_synLFQ5` (TropFishR's defaults: 90
 generations of 100 individuals on 1750 cells) took 4 of the 7.5 seconds of every parity case
 before #14, and 0.45 of 2.2 seconds after (measured 2026-12-09, aarch64 macOS, debug build). It
 is still marked `slow` and left out by
 default (`addopts` in `pyproject.toml`); `uv run pytest -m slow` runs it, `uv run pytest -m ""`
-everything. `elefan_ga_defaults_alba` covers TropFishR's defaults in the default run. The wheel was also tested
+everything. So are `sa_synlfq5_starts` and `sa_synlfq4_starts` (2.3 and 2.2 s; the other 13
+`ELEFAN_SA` cases take 1.6 s together). The `ELEFAN` and `ELEFAN_SA` tests (#61) add 3 seconds
+to the default run: 85 tests, 4.0 s of 8.4 s (measured 2026-12-09, aarch64 macOS, debug
+build). `elefan_ga_defaults_alba` covers TropFishR's defaults in the default run. The wheel was also tested
 on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch64 macOS).
 
 ## WebAssembly API
@@ -1638,9 +1718,13 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `lfqFitCurves(lfq, par, { ma, addlSqrt, agemax, flaggingOut })` | `elefan::lfq_restructure`, then `elefan::lfq_fit_curves` | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax, flagging.out)` |
 | `{ Linf, K, tAnchor, C, ts }` | `GrowthParams`, `PartialGrowthParams` | `par = list(Linf, K, t_anchor, C, ts)`, `low_par`, `up_par` |
 | `{ ESP, fASP, fESP, RnMax, agemax, ncohort, curves: { t, Lt, cohort, relAge }, anchors, hit }` | `FitCurves` | `ESP`, `fASP`, `fESP`, `Rn_max`, `agemax`, `ncohort`, `Lt` (`anchors`, `hit`: R's `tAs`, `hit`, internal) |
+| `elefanRsa(lfq, { linfFix, linfRange, kRange, C, ts, ma, addlSqrt, agemax, flaggingOut, method, crossDate, crossMidLength, crossMax, progress })` | `elefan::elefan_with_progress` | `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` |
+| `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, scoreMat, linfs, ks, linfNames, kNames, best, espMat, tAnchorMat, cancelled }` | `ElefanFit` | `par` (flat, and as R's list), `Rn_max`, `score_mat` and its dimnames; the grid, the best cell and each cell's `ESP` and `t_anchor` (internal in R) |
 | `elefanGa(lfq, { seasonalised, lowPar, upPar, popSize, maxiter, run, pmutation, pcrossover, elitism, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_ga` | `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)`; `progress` for `monitor` |
 | `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, lowPar, upPar }` | `ElefanGa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the bounds searched (R's internal `min`, `max`) |
 | `{ iter, stop, bestFitness, meanFitness, solution, population, fitness }` (in the same object) | `Ga` | `fit` (not returned by R): `iter`, `summary[, c("max", "mean")]`, `solution`, `population`, `fitness` |
+| `elefanSa(lfq, { seasonalised, initPar, lowPar, upPar, saTime, maxit, nbStopImprovement, saTemp, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_sa_with` | `ELEFAN_SA(lfq, seasonalised, init_par, low_par, up_par, SA_time, maxit, nb.stop.improvement, SA_temp, MA, addl.sqrt, agemax, flagging.out)`; `seed` is GenSA's |
+| `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, iter, stop, scoreTrace }` | `ElefanSa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the score of each evaluation (`plot.score`'s data) |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -1655,7 +1739,13 @@ Conventions, which later functions keep:
 - **Options** are an object, with TropFishR's defaults for those left out. An unknown key (`MA`,
   `addl_sqrt`, `popsize`) is an error rather than ignored, so a misspelt option cannot silently
   fall back to its default. `null` is R's `NULL` where R takes one (`agemax`, `elitism`,
-  `lowPar`, `upPar`, `seed`), and means the default.
+  `lowPar`, `upPar`, `seed`, `linfFix`, `linfRange`, `kRange`, `crossDate`,
+  `crossMidLength`, `maxit`, `nbStopImprovement`), and means the default. Where R's default is
+  not `NULL`, a left-out option (`undefined`) takes R's default, and `null` is R's `NULL`:
+  `elefanSa`'s `initPar` (R's list when left out; with `null` each parameter starts at
+  `init_par_ALL`'s value, `Linf` the largest mid-length) and `saTime` (60 seconds when left out,
+  no limit with `null`). An option that cannot be `NULL` in R (`pmutation`, `C`, `ts`,
+  `method`, `crossMax`, `seasonalised`, `saTemp`) throws on `null`.
 - **Names and shapes are the Python API's** (`fit_curves`, `fit_ga`; see "Python API"), with
   JavaScript's camelCase for its `snake_case`: the growth parameters and the scores keep
   TropFishR's names, as in R's `par` lists and the literature (`Linf`, `K`, `tAnchor`, `C`,
@@ -1668,19 +1758,31 @@ Conventions, which later functions keep:
   estimates flat (`C` and `ts` 0 when not seasonalised) and as R's `par` (`C` and `ts` only
   when seasonalised, then `phiL`), the bounds searched as `lowPar` and `upPar`, and the run;
   not `rcounts`, `peaks_mat` and `ASP`, which `lfqRestructure` gives. `stop` is `"run"`,
-  `"maxFitness"`, `"maxiter"` or `"cancelled"`. `cohort` counts from 0 (an index into
+  `"maxFitness"`, `"maxiter"` or `"cancelled"`; `elefanSa`'s is `"maxit"`, `"saTime"`,
+  `"nbStopImprovement"`, `"maxCall"` or `"cancelled"`. `elefanRsa` returns the estimates flat
+  and as R's `par` (all six), `scoreMat` with a row per `K` and a column per `Linf` (as R's),
+  and `best` as `[row, column]`, 0-based. `cohort` counts from 0 (an index into
   `anchors`), as in the core and Python; R's `ct` counts from 1.
 - **The seed** (see "ELEFAN_GA", "The seed"): `seed` is a whole number from -2^31 to 2^31 - 1,
   as R's `set.seed` takes; -2^31, R's `NA`, throws `InvalidSeed`. Without one, `elefanGa` draws
   32 bits with `crypto.getRandomValues` (through `js_sys`, from `globalThis.crypto`, which
   browsers, workers and Node.js 20 have) and turns them into a seed with
   `rrandom::seed_from_random_bits`; the result's `seed` reports it, so the run can be repeated.
+  `elefanSa`'s `seed` is GenSA's, a whole number from 0 to 2^32 - 1, 100377 (R's, which
+  `ELEFAN_SA` cannot change) when left out or `null`: GenSA's runs are repeatable from its
+  default, so nothing is drawn.
 - **Progress** is a function (`progress`, as in Python; R's `monitor` can only watch) called
   once per generation with `{ iter, maxiter, bestFitness, meanFitness, run }` (`GaProgress`,
   Python's dict), where R calls `monitor(object)`. Returning `false` (exactly, as Python's `is
   False`) stops the run there (`stop` is `"cancelled"`), with the result `maxiter` set to that
   generation would give; anything else (`undefined`, `true`, `0`) goes on. An exception it
-  throws stops the run and is rethrown as it is.
+  throws stops the run and is rethrown as it is. `elefanRsa` calls it after each cell of the
+  grid with `{ cell, nCells, row, column, Linf, K, tAnchor, ESP, score }` (`RsaProgress`;
+  `cell` from 1), and `false` stops the fit with the cells reached (`cancelled` is `true`, the
+  others NaN; see "ELEFAN", "Progress and cancellation"); `elefanSa` after each temperature step
+  with `{ iter, maxit, temperature, evaluations, RnMax, par }` (`SaProgress`), and `false`
+  stops it with the best fit so far (`stop` is `"cancelled"`). `elefanSa`'s `saTime` runs on
+  `performance.now()`, or `Date.now()` where there is no `performance`.
 - **Results** are plain objects of numbers, strings, booleans, `Float64Array`s and objects of them: they can be
   posted to and from a Web Worker (structured clone, and the arrays' buffers can be
   transferred). `LfqData` is a class whose data lives in WebAssembly memory; `toArrays()` gives
@@ -1695,17 +1797,18 @@ Conventions, which later functions keep:
   from the variant's name (its derived `Debug`), so a variant added to the core has a kind
   without a change to the binding; `ParrotfishErrorKind` in the types lists the kinds the API
   can throw, and grows with it: the fitting functions add `MissingLinf`, `InvalidCohortCount`,
-  `LengthBinsUnsorted`, `InvalidSeed`, `InvalidGaSetting`, `NoFitness` and
-  `TooFewPositiveProbabilities`. An object that is not an `LfqData` where one is expected fails
+  `LengthBinsUnsorted`, `InvalidSeed`, `InvalidGaSetting`, `NoFitness`,
+  `TooFewPositiveProbabilities`, `InvalidCrossGrid`, `EmptyElefanGrid`, `NoElefanScore`,
+  `InconsistentBounds`, `InfiniteBound` and `NonFiniteStart`. An object that is not an `LfqData` where one is expected fails
   in wasm-bindgen's glue, with a plain `Error`. A structured clone of an `Error` keeps `name`
   and `message` but not `kind`, so the worker posts `{ name, kind, message }` instead.
 
-The binding is laid out as the core: a module per TropFishR function under `src/elefan/`, and
-`params.rs` for the growth parameters and their bounds. `ELEFAN` (#12) and `ELEFAN_SA` (#13)
-take the same data, parameters, bounds and restructuring options, so their bindings reuse
-`params.rs`, `read_restructure_options` and `read_fit_curves_options`, return their estimates
-flat and as `par` in the same shape, and `ELEFAN_SA`, whose core will take a monitor too, can
-follow `elefanGa`'s `progress` and worker.
+The binding is laid out as the core: a module per TropFishR function under `src/elefan/`,
+`params.rs` for the growth parameters and their bounds, and `progress.rs` for the progress
+callback the three fits share (`JsProgress`: calls the function, keeps what it throws, and
+stops on `false`). `elefanRsa` and `elefanSa` (#61) reuse `params.rs` and the restructuring
+and scoring options of `elefanGa`, and return their estimates flat and as `par` in the same
+shape.
 
 ### Fitting in a Web Worker
 
@@ -1718,21 +1821,27 @@ so it is tested with the bindings:
 - `elefan-worker.js`, the worker's entry point: loads the module (`init()`) and serves fits. A
   page starts it with `new Worker(new URL("parrotfish-wasm/elefan-worker.js",
   import.meta.url), { type: "module" })`, which bundlers such as Vite follow.
-- `elefan-protocol.js`, the worker side (`serveElefanGa(api, scope, ready)`): for each `start`
-  message it runs `elefanGa(LfqData.fromArrays(lfq), options)` with a `progress` function that
-  posts a `progress` message (the `GaProgress`) per generation, then posts `result` or `error`. It takes the
-  module as an argument, so the Node.js tests run it on the `--target nodejs` build in a
+- `elefan-protocol.js`, the worker side (`serveElefan(api, scope, ready)`; `serveElefanGa` is
+  the same function, under its name from before #61): for each `start` message it runs the
+  message's `method`, `"rsa"`, `"ga"` (the default) or `"sa"`, as
+  `elefanRsa`, `elefanGa` or `elefanSa(LfqData.fromArrays(lfq), options)`, with a `progress`
+  function that posts a `progress` message per step (a cell, a generation, a temperature
+  step), then posts `result` or `error`; an unknown method is an `error`. It takes the module
+  as an argument, so the Node.js tests run it on the `--target nodejs` build in a
   `worker_threads` worker.
-- `elefan-client.js`, the main-thread side: `new ElefanGaWorker(() => new Worker(...))`, then
-  `fit(lfq, options, { onProgress, signal, stopSignal })`, a promise of the result. One fit
-  runs at a time per `ElefanGaWorker`; a second `fit` while one runs rejects (make another
-  `ElefanGaWorker` to fit in parallel). Errors come back as `Error`s with their `name` and
-  `kind`. It takes a Web Worker or a Node.js `Worker`.
+- `elefan-client.js`, the main-thread side: `new ElefanWorker(() => new Worker(...))`, then
+  `elefanRsa`, `elefanGa` or `elefanSa(lfq, options, { onProgress, signal, stopSignal })`, a
+  promise of the result. `ElefanGaWorker`, the client before #61, extends `ElefanWorker` and
+  keeps its `fit`, which is `elefanGa`. One fit runs at a time per worker; a second while one
+  runs rejects (make another `ElefanWorker` to fit in parallel). Errors come back as `Error`s
+  with their `name` and `kind`. It takes a Web Worker or a Node.js `Worker`.
 
-The messages (`elefan-protocol.d.ts`) are `start` (`id`, `lfq` as arrays, `options` without
-`progress`, a function, which a structured clone cannot copy, and an optional `stop` flag) to
-the worker, and `progress`, `result` and `error` (each with the fit's `id`) back; the client's
-`onProgress` takes the place of `progress`. There is no `cancel` message: the worker reads no message
+The messages (`elefan-protocol.d.ts`) are `start` (`id`, `method`, `lfq` as arrays, `options`
+without `progress`, a function, which a structured clone cannot copy, and an optional `stop`
+flag) to the worker, and `progress` (with the fit's progress object as `progress`), `result`
+and `error` (each with the fit's `id`) back; the client's `onProgress` takes the place of
+`progress`. Before #61 a `progress` message carried `generation`; only the client read it, and
+`ElefanGaWorker`'s API is unchanged. There is no `cancel` message: the worker reads no message
 while a fit runs. Ending a fit early from the main thread needs either a flag the worker can
 read during the call, a `SharedArrayBuffer`, or a fit split into steps that return to the
 worker's event loop between generations. Browsers give `SharedArrayBuffer` only to
@@ -1743,10 +1852,10 @@ cross-origin isolated pages, which need the `Cross-Origin-Opener-Policy` and
 
 | | Cancel (`signal`) | Stop early (`stopSignal`) |
 | --- | --- | --- |
-| How | Terminates the worker; the next fit makes a new one | Sets a flag on a `SharedArrayBuffer` (`Atomics`), which the worker's `progress` reads each generation, returning `false` once it is set |
-| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far (`stop` is `"cancelled"`), that of `maxiter` set to that generation |
-| When | At once, even within a generation (0.3 ms in Chrome, below) | After the current generation (milliseconds) |
-| Needs | Nothing: works on any host and in Node.js | `ElefanGaWorker.canStopEarly`: `SharedArrayBuffer`, so a cross-origin isolated page, or Node.js |
+| How | Terminates the worker; the next fit makes a new one | Sets a flag on a `SharedArrayBuffer` (`Atomics`), which the worker's `progress` reads each step, returning `false` once it is set |
+| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far: `elefanGa`'s `stop` is `"cancelled"` (that of `maxiter` set to that generation), `elefanSa`'s too (the best fit so far), and `elefanRsa`'s `cancelled` is `true` (the cells reached) |
+| When | At once, even within a step (0.3 ms in Chrome, below) | After the current step (milliseconds) |
+| Needs | Nothing: works on any host and in Node.js | `ElefanWorker.canStopEarly`: `SharedArrayBuffer`, so a cross-origin isolated page, or Node.js |
 | Costs | A new worker, which loads and compiles the module again (tens of milliseconds) | |
 
 A page that cannot stop early can still show the best fitness so far from the progress
@@ -1784,8 +1893,11 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `restructure.test.mjs` | All 18 `lfqRestructure` cases, `mock_ma3`, `alba_ma7` and `synLFQ5_ma11` among them; each also through `toArrays` and `fromArrays` |
 | `fitcurves.test.mjs` | All 38 `lfqFitCurves` cases (659 parameter sets, and the curve points of the one-set cases), R's stops as their kinds |
 | `elefan_ga.test.mjs` | The `ELEFAN_GA` cases: everything the Rust test compares but the generator's state; `progress` sees each generation. `elefan_ga_defaults_synLFQ5` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1` (`npm run test:full`); the other 20 run in about 2 s |
-| `api.test.mjs`, `elefan-api.test.mjs` | The conversions, the defaults, the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions) and every error kind |
-| `worker.test.mjs` | `ElefanGaWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread, a drawn seed, errors, one fit at a time, cancelling, stopping early, a worker that fails to load |
+| `elefan_rsa.test.mjs` | All 25 `ELEFAN` cases at the tiers of `tests/parity/elefan.rs`: `scoreMat`'s names and the estimates' `Linf`, `K`, `C`, `ts`, `ncohort` and `agemax` `EXACT`; `scoreMat`, `tAnchor`, `phiL`, `RnMax`, and each cell's `ESP` and `tAnchor` (against R's last evaluation of the cell) `CLOSE`; R's stops as their kinds; `progress` sees every cell with the result's values. 0.9 s |
+| `elefan_sa.test.mjs` | The 15 `ELEFAN_SA` cases, each at `PATH` or by outcome (`OUTCOME`, see "Tolerance tiers"), and R's stops as their kinds. `sa_synlfq5_starts` and `sa_synlfq4_starts` run only with `PARROTFISH_FULL_PARITY=1`; the other 13 run in 1.8 s |
+| `elefan_sa_statistics.test.mjs` | Opt-in (`PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node`; 62 s): #10's rules 2 and 3 for `elefanSa` on wasm32 (see "ELEFAN_SA", "Acceptance") |
+| `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`) and every error kind |
+| `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the three fits, a drawn seed, errors, one fit at a time, cancelling, stopping early, an unknown method, a worker that fails to load |
 
 `types.ts` is a compile-time test of the types, the worker's included: `tsc` checks that each
 use of the API type-checks, and that each misuse marked `@ts-expect-error` does not. The types
@@ -1797,13 +1909,21 @@ Effect on results: on wasm32, all 18 `lfqRestructure` cases match R, and every `
 calls no maths library function but `sqrt`, which IEEE 754 rounds exactly everywhere. All 38
 `lfqFitCurves` cases and all 21 `ELEFAN_GA` cases match R at their tiers, with the estimates,
 solutions and populations bit-identical; scores and lengths differ in the last bits where the
-maths library does (see "Maths library").
+maths library does (see "Maths library"). All 25 `ELEFAN` cases match R at their tiers, with
+6445 of the 6447 values compared bit-identical (the other two within `CLOSE`). `ELEFAN_SA`
+parts from R's path on wasm32 in 11 of its 12 runs, and 5 of them end at other estimates, so
+they are accepted by outcome (see "Maths library" and "Tolerance tiers"; measured 2026-12-09,
+Node.js 24).
 
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
 one codegen unit): `parrotfish_wasm_bg.wasm` is 266,731 bytes, 118,777 gzipped (`gzip -9`),
 up from 181,013 and 82,833 on `main` before the fitting functions were bound (measured the
 same way): `lfqFitCurves`, the VBGF, `ga()` and R's generator add 86 KB (36 KB gzipped).
+`elefanRsa` and `elefanSa` (#61) add 96 KB (40 KB gzipped), mostly GenSA with its L-BFGS-B,
+`optimize` and R's `as.character`: 367,645 bytes, 159,482 gzipped, up from 271,279 and 119,688
+on `main` (measured 2026-12-09 with wasm-pack 0.12.1 on both, so not comparable byte for byte
+with the figures above).
 
 ## catchCurve
 
@@ -2123,8 +2243,10 @@ one length class); the parity test checks `score` against `fit` on every paramet
   same; the first error in the population's order stops it, as in R. The monitor is called
   between generations, on the calling thread.
 - `ELEFAN`: the cells (each an `optimise` or a cross fit) in batches of four per thread; after
-  each batch, the observer sees its fits in R's order. The first error stops the fit, after the
-  observer has seen the cells before it.
+  each batch, the observer sees its fits, and the progress hook (`elefan_with_progress`) its
+  cells, in R's order, on the calling thread. The first error stops the fit, after the
+  observer has seen the cells before it; a stop from the hook keeps the cells up to the one it
+  was called for and drops the rest of the batch, so the result is the sequential run's.
 
 `parrotfish-py` enables the feature. `wasm32` never runs threads: rayon is not a dependency
 there, and the code takes the sequential path; the Web Worker is the way to fit off the main
@@ -2220,6 +2342,7 @@ as the vignette does.
 | `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, and whether it has a selection ogive; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `PATH` | `gensa` and `elefansa` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
+| `OUTCOME` | `elefansa` through JavaScript (wasm32) where a case fails `PATH` | The scores of the start and the first Markov chain (the first 2n + 1 evaluations) `CLOSE` to R's; `Rn_max` at least R's less 0.01 (#10's margin); `lfqFitCurves` of the estimates gives `fESP` equal to `Rn_max` |
 
 `gensa` and `elefansa` are `EXACT` on x86_64 Linux: there, every point GenSA evaluates, every
 score and every result is bit-identical to R (measured 2026-12-09, `rust:1.97.1-bookworm` in
@@ -2235,6 +2358,15 @@ x86_64 Linux each fails 9 of the 10 `gensa` cases and 11 of the 15 `elefansa` ca
 are R's errors and `maxit = 1`. On aarch64 macOS, at `PATH`, each still fails the same 11
 `elefansa` cases, but only 1 `gensa` case (`gensa_step2`): the smooth test functions reach the
 same minimum, with the same counts, by another path.
+
+`OUTCOME` (#61) applies to the `elefansa` cases through JavaScript only, never to the Rust or
+Python tests. On wasm32 the maths library is a port of musl's, which rounds `exp`, `log`, `sin`
+and `pow` differently from glibc often enough that a run leaves R's path within 5 to 80
+evaluations (see "Maths library"), and 5 of the 12 runs then end at other estimates, which
+`PATH` rejects. `ELEFAN_SA` is accepted by outcome (#10, option C), and `OUTCOME` is that
+acceptance for one run: the options reached GenSA as R's did (the first chain's scores), the
+search did as well as R's, and the estimates score what the fit says. The statistical rules of
+"ELEFAN_SA", "Acceptance" are checked on wasm32 by an opt-in test (see there).
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
@@ -2408,6 +2540,31 @@ evaluation 68 of 142 (`gensa_quad2`), 53 of 67 and 385 of 386. In `elefansa` it 
 of 1307, 96 of 1223, 645 of 700 and 1710 of 2123, in the replay of `sa_synlfq4_starts`'s first start (seen in its result, as the 20-run cases keep no trace), and in 23 of the 60 statistical runs. The
 counts of evaluations are the same, the results agree to within 8e-10 (relative), and `phiL`
 differs by 1 ulp (`log10`) in two cases whose paths do not part. That is the `PATH` tier.
+
+On wasm32 (Rust's port of musl's libm), measured 2026-12-09 through JavaScript (Node.js 24,
+#61). `ELEFAN`: all 25 cases match R at their tiers, and 6445 of the 6447 values compared are
+bit-identical; the other two are a `t_anchor` or `ESP` of one cell (4.4e-16). `ELEFAN_SA`:
+musl's `exp`, `log`, `sin` and `pow` differ from glibc's far more often than Apple's do, so 11
+of the 12 runs that do not stop part from R's path (only `sa_synlfq5_maxit1`, one evaluation,
+does not): at evaluation 5 (`sa_alba_null_init`, `sa_synlfq4_example`, where `pow` makes a
+score of the first chain differ in the last bit), 15 (`sa_synlfq5_test_bounds`,
+`sa_synlfq5_nbstop`, `sa_synlfq5_restart`), 31 (`sa_synlfq5_defaults`), 63
+(`sa_alba_defaults`) and 80 (`sa_alba_options`), and in the replays of the three cases with 20
+starts. Six still end within `PATH`. Five do not, and pass `OUTCOME` (see "Tolerance tiers"):
+`sa_alba_null_init`, `sa_synlfq4_example` and `sa_synlfq4_starts` reach R's `Rn_max` at
+other estimates, and `sa_synlfq5_defaults` and `sa_synlfq5_starts` a higher one (0.2610 and
+0.2744, R 0.2565 and 0.2636). Over #10's statistical runs, on a release build (62 s; opt-in,
+`elefan_sa_statistics.test.mjs`):
+
+| Data | Runs within `PATH` of R's (of 20) | Median `Rn_max`, wasm32 (R) | wasm32 runs within R's widened range (R's own control) |
+| --- | --- | --- | --- |
+| synLFQ5 | 0 | 0.2778 (0.2755) | 99/100 (98) |
+| alba | 10 | 0.6937 (0.6937) | 100/100 (96) |
+| synLFQ4 | 0 | 0.5020 (0.5072) | 87/100 (77) |
+
+So `elefanSa` meets #10's rules 2 and 3 as native Rust does: its runs are as good as R's,
+though few retrace them. Matching R's path on wasm32 would need glibc's `exp`, `log`, `sin` and
+`pow` in Rust for that target (#68).
 
 `ELEFAN_GA_boot` adds nothing to `ELEFAN_GA`'s maths: `lfqResample` uses `+ - * /`, R's
 `sum()` and the generator. Effect, measured 2026-12-09 on its 10 cases (42948 values): on
@@ -2789,7 +2946,9 @@ is followed), and the decisions taken for the ports still to come.
   `crates/parrotfish-wasm/package-lock.json`, installed in the crate's `node_modules`, never
   globally): in `crates/parrotfish-wasm`, `npm ci`, then `npm run build:node` (a debug build for
   Node.js, in `pkg-node/`, git-ignored), `npm test` (`npm run test:full` adds the slow
-  `ELEFAN_GA` case) and `npm run typecheck`.
+  `ELEFAN_GA` and `ELEFAN_SA` cases) and `npm run typecheck`. `elefan_sa_statistics.test.mjs`
+  runs only with `PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node/` (see its
+  header).
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
 
 ### Continuous integration
@@ -2812,10 +2971,10 @@ as steps of this job, not as new jobs.
 | uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |
 | Python lint | `uv run --locked ruff check`, `uv run --locked ruff format --check` |
 | Python build | `uv run --locked maturin develop --locked` (debug profile, into `crates/parrotfish-py/.venv`) |
-| Python tests | `uv run --locked pytest`: conversions, errors, fits, and the reference cases of `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA` but the one marked `slow` |
+| Python tests | `uv run --locked pytest`: conversions, errors, fits, and the reference cases of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA` but the three marked `slow` |
 | Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
 | wasm-pack | `taiki-e/install-action` installs the prebuilt wasm-pack 0.15.1 |
-| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests: R parity of `lfqRestructure`, `lfqFitCurves` and 20 of the 21 `ELEFAN_GA` cases, and the Web Worker in `worker_threads`) and `npm run typecheck`; Node.js is the runner's |
+| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests: R parity of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, 20 of the 21 `ELEFAN_GA` cases and 13 of the 15 `ELEFAN_SA` cases, and the Web Worker in `worker_threads`) and `npm run typecheck`; Node.js is the runner's |
 
 | When | Runs? |
 | --- | --- |

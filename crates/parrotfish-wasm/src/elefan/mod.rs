@@ -1,12 +1,14 @@
 //! ELEFAN ([`parrotfish_core::elefan`]): `lfqRestructure`, the score of a set of growth curves
-//! (`lfqFitCurves`) and the genetic-algorithm fit (`ELEFAN_GA`).
+//! (`lfqFitCurves`), and the three fits: the response surface analysis and K-scan (`ELEFAN`),
+//! the genetic algorithm (`ELEFAN_GA`) and the simulated annealing (`ELEFAN_SA`).
 //!
-//! The modules follow the core's: one per TropFishR function, and [`params`] for the growth
-//! parameters they share. `ELEFAN` (response surface) and `ELEFAN_SA` take the same data,
-//! parameters and restructuring options, so their bindings reuse [`params`] and
-//! `restructure::read_restructure_options`.
+//! The modules follow the core's: one per TropFishR function, [`params`] for the growth
+//! parameters they share, and `progress` for the fits' `progress` option.
 
 pub mod fit_curves;
 pub mod ga;
 pub mod params;
+mod progress;
 pub mod restructure;
+pub mod rsa;
+pub mod sa;

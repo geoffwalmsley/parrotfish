@@ -20,8 +20,8 @@ code and lists every difference from R.
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
-| 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA` and `ELEFAN` done, matching R on every reference case; `ELEFAN_SA` to come |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqRestructure`, `lfqFitCurves` and `ELEFAN_GA`, matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | Not started |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
@@ -47,7 +47,7 @@ dev tools `uv.lock` pins; nothing is installed globally):
 
 ```sh
 uv run maturin develop                       # build the module into .venv (again after Rust changes or `uv sync`)
-uv run pytest                                # Python tests, R parity included (-m slow: the slow case)
+uv run pytest                                # Python tests, R parity included (-m slow: the slow cases)
 uv run ruff check && uv run ruff format --check
 uv run python -m mypy.stubtest parrotfish    # the type stubs match the module
 ```
@@ -58,8 +58,8 @@ The WebAssembly API's tests, from `crates/parrotfish-wasm` (npm installs only Ty
 ```sh
 npm ci                # TypeScript, as package-lock.json pins it
 npm run build:node    # a debug build for Node.js into pkg-node/ (again after Rust changes)
-npm test              # Node tests, R parity of lfqRestructure, lfqFitCurves and ELEFAN_GA included
-npm run test:full     # the same, with the one slow ELEFAN_GA case
+npm test              # Node tests, R parity of lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA and ELEFAN_SA included
+npm run test:full     # the same, with the slow ELEFAN_GA and ELEFAN_SA cases
 npm run typecheck     # tsc checks the TypeScript types
 ```
 
@@ -111,12 +111,33 @@ print(fit_curves(lfq, fit["par"], ma=11)["fESP"])   # the score of those paramet
 Without `seed`, `fit_ga` draws one and returns it as `fit["seed"]`, so the run can be repeated.
 The fit runs without the GIL, and Ctrl-C stops it with `KeyboardInterrupt`.
 
+`fit_rsa` (TropFishR's `ELEFAN`: a grid of `Linf` and `K`) and `fit_sa` (`ELEFAN_SA`: simulated
+annealing) work the same way, progress, stopping and Ctrl-C included:
+
+```python
+import numpy as np
+from parrotfish.elefan import fit_rsa, fit_sa
+
+alba = parrotfish.LfqData.from_csv("reference/output/elefan/elefan_example_optimise/input.csv")
+rsa = fit_rsa(alba, linf_range=np.linspace(10, 20, 10),
+              k_range=np.exp(np.linspace(np.log(0.1), np.log(2), 20)))
+print(rsa["Linf"], rsa["K"], rsa["Rn_max"])   # 11.1111111111111 1.06 0.324, as TropFishR
+rsa["score_mat"]                              # the response surface: a row per K, a column per Linf
+
+sa = fit_sa(lfq, seasonalised=True,           # synLFQ4, as ELEFAN_SA's example
+            init_par={"Linf": 75, "K": 0.5, "t_anchor": 0.5, "C": 0.5, "ts": 0.5},
+            low_par={"Linf": 70, "K": 0.3, "t_anchor": 0, "C": 0, "ts": 0},
+            up_par={"Linf": 90, "K": 0.7, "t_anchor": 1, "C": 1, "ts": 1},
+            sa_time=None, maxit=200, ma=11)
+print(sa["Rn_max"])   # 0.46827110441128095, as TropFishR
+```
+
 The same fit from JavaScript (`npm run build:web`; TECHNICAL.md, "WebAssembly API"), with the
 Python API's names in camelCase:
 
 ```js
-import init, { LfqData, elefanGa, lfqFitCurves } from "parrotfish-wasm";
-import { ElefanGaWorker } from "parrotfish-wasm/elefan-client.js";
+import init, { LfqData, elefanGa, elefanRsa, elefanSa, lfqFitCurves } from "parrotfish-wasm";
+import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
 await init();
 const lfq = LfqData.fromCsv(csvText);   // reference/output/elefan_ga/elefan_ga_example/input.csv
@@ -130,12 +151,17 @@ const fit = elefanGa(lfq, options);
 console.log(fit.Linf, fit.K, fit.RnMax);   // 75.54128182725051 0.589119498845828 0.4166137740137012
 console.log(lfqFitCurves(lfq, fit.par, { ma: 11 }).fESP);   // 0.4166137740137012, with the curves to plot
 
+// ELEFAN and ELEFAN_SA take the same data, with their own options:
+const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5, 0.7], ma: 11 });
+const sa = elefanSa(lfq, { seasonalised: true, lowPar: options.lowPar, upPar: options.upPar,
+  maxit: 200, saTime: null, ma: 11 });
+
 // In a Web Worker, so the page stays responsive, with progress and a cancel button:
-const fits = new ElefanGaWorker(
+const fits = new ElefanWorker(
   () => new Worker(new URL("parrotfish-wasm/elefan-worker.js", import.meta.url), { type: "module" }),
 );
 const cancel = new AbortController();
-const result = await fits.fit(lfq, options, {
+const result = await fits.elefanGa(lfq, options, {   // or fits.elefanRsa, fits.elefanSa
   onProgress: (p) => console.log(p.iter, p.bestFitness),
   signal: cancel.signal,   // cancel.abort() terminates the worker
 });

@@ -1,13 +1,31 @@
-// ElefanGaWorker: runs ELEFAN_GA in a Web Worker (elefan-worker.js) from the main thread, with
-// progress, cancellation and, on cross-origin isolated pages, stopping early.
+// ElefanWorker: runs ELEFAN's fits (elefanRsa, elefanGa, elefanSa) in a Web Worker
+// (elefan-worker.js) from the main thread, with progress, cancellation and, on cross-origin
+// isolated pages, stopping early. ElefanGaWorker is an ElefanWorker with `fit` for elefanGa.
 
-import type { GaFit, GaProgress, LfqArraysInput, LfqData } from "./parrotfish_wasm.js";
-import type { ElefanGaWorkerOptions } from "./elefan-protocol.js";
+import type {
+  GaFit,
+  GaProgress,
+  LfqArraysInput,
+  LfqData,
+  RsaFit,
+  RsaProgress,
+  SaFit,
+  SaProgress,
+} from "./parrotfish_wasm.js";
+import type {
+  ElefanGaWorkerOptions,
+  ElefanRsaWorkerOptions,
+  ElefanSaWorkerOptions,
+} from "./elefan-protocol.js";
 
-export type { ElefanGaWorkerOptions } from "./elefan-protocol.js";
+export type {
+  ElefanGaWorkerOptions,
+  ElefanRsaWorkerOptions,
+  ElefanSaWorkerOptions,
+} from "./elefan-protocol.js";
 
 /** A worker to post fits to: a Web Worker, or a Node.js worker_threads Worker. */
-export type ElefanGaWorkerLike =
+export type ElefanWorkerLike =
   | {
       postMessage(message: unknown): void;
       addEventListener(type: string, listener: (event: any) => void): void;
@@ -19,24 +37,29 @@ export type ElefanGaWorkerLike =
       terminate(): unknown;
     };
 
-/** How to follow and end a fit. */
-export interface FitControl {
-  /** Called with each generation, as the worker finishes it. */
-  onProgress?: (generation: GaProgress) => void;
+/** `ElefanWorkerLike`, under the name it had when the worker ran `elefanGa` only. */
+export type ElefanGaWorkerLike = ElefanWorkerLike;
+
+/** How to follow and end a fit; `P` is what its `progress` gets (a generation by default). */
+export interface FitControl<P = GaProgress> {
+  /** Called after each step of the fit (a cell, a generation, a temperature step), as the worker finishes it. */
+  onProgress?: (progress: P) => void;
   /**
    * Cancels the fit at once: the worker is terminated (and made anew for the next fit), and
    * the promise rejects with the signal's reason.
    */
   signal?: AbortSignal;
   /**
-   * Stops the fit after the current generation: the promise resolves with the result so far
-   * (`stop` is `"cancelled"`), the result `maxiter` set to that generation would give.
-   * Needs `ElefanGaWorker.canStopEarly`; otherwise `fit` rejects.
+   * Stops the fit after the current step: the promise resolves with the result so far
+   * (`elefanGa`: `stop` is `"cancelled"`, the result `maxiter` set to that generation would
+   * give; `elefanSa`: `stop` is `"cancelled"`, the best fit so far; `elefanRsa`: `cancelled`
+   * is `true`, the cells scored so far). Needs `ElefanWorker.canStopEarly`; otherwise the
+   * fit rejects.
    */
   stopSignal?: AbortSignal;
 }
 
-export declare class ElefanGaWorker {
+export declare class ElefanWorker {
   /**
    * Whether `stopSignal` can be used: SharedArrayBuffer is available, which a browser
    * allows only on a cross-origin isolated page (COOP and COEP headers).
@@ -47,11 +70,44 @@ export declare class ElefanGaWorker {
    * @param createWorker Makes the worker, when the first fit starts and again after a cancel:
    *   `() => new Worker(new URL("parrotfish-wasm/elefan-worker.js", import.meta.url), { type: "module" })`.
    */
-  constructor(createWorker: () => ElefanGaWorkerLike);
+  constructor(createWorker: () => ElefanWorkerLike);
 
   /** Whether a fit is running. */
   get busy(): boolean;
 
+  /**
+   * Runs `elefanRsa(lfq, options)` in the worker, one fit at a time: a second fit while one
+   * runs rejects. `lfq` is an `LfqData` (posted as `toArrays()`) or its arrays.
+   */
+  elefanRsa(
+    lfq: LfqData | LfqArraysInput,
+    options?: ElefanRsaWorkerOptions,
+    control?: FitControl<RsaProgress>,
+  ): Promise<RsaFit>;
+
+  /** Runs `elefanGa(lfq, options)` in the worker, one fit at a time. */
+  elefanGa(
+    lfq: LfqData | LfqArraysInput,
+    options?: ElefanGaWorkerOptions,
+    control?: FitControl<GaProgress>,
+  ): Promise<GaFit>;
+
+  /**
+   * Runs `elefanSa(lfq, options)` in the worker, one fit at a time. Its time limit (`saTime`)
+   * is measured with the worker's `performance.now()`.
+   */
+  elefanSa(
+    lfq: LfqData | LfqArraysInput,
+    options?: ElefanSaWorkerOptions,
+    control?: FitControl<SaProgress>,
+  ): Promise<SaFit>;
+
+  /** Terminates the worker; a running fit rejects with an AbortError. */
+  terminate(): void;
+}
+
+/** An ElefanWorker with `fit`, which runs `elefanGa`. */
+export declare class ElefanGaWorker extends ElefanWorker {
   /**
    * Runs `elefanGa(lfq, options)` in the worker, one fit at a time: a second `fit` while one
    * runs rejects. `lfq` is an `LfqData` (posted as `toArrays()`) or its arrays.
@@ -61,7 +117,4 @@ export declare class ElefanGaWorker {
     options?: ElefanGaWorkerOptions,
     control?: FitControl,
   ): Promise<GaFit>;
-
-  /** Terminates the worker; a running fit rejects with an AbortError. */
-  terminate(): void;
 }

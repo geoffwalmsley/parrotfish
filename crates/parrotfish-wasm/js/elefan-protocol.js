@@ -1,20 +1,24 @@
-// The worker side of the ELEFAN_GA Web Worker: runs `elefanGa` for each "start" message,
-// posting "progress" once per generation, then "result" or "error" (types:
+// The worker side of the ELEFAN Web Worker: runs one of the three fits, `elefanRsa`,
+// `elefanGa` or `elefanSa`, for each "start" message, posting "progress" after each step of the
+// fit (a cell of the grid, a generation, a temperature step), then "result" or "error" (types:
 // elefan-protocol.d.ts; TECHNICAL.md, "Fitting in a Web Worker").
 //
 // It takes the package's module as an argument rather than importing it, so the same code
 // serves a browser worker (elefan-worker.js, the `--target web` build) and a Node.js
 // worker_threads worker (the tests, the `--target nodejs` build).
 
+/** The fits a worker runs, by the `method` of a "start" message. */
+const FITS = { rsa: "elefanRsa", ga: "elefanGa", sa: "elefanSa" };
+
 /**
  * Serves fits on `scope` (a worker's global scope, or Node's `parentPort`): every "start"
- * message runs `api.elefanGa` once `ready` resolves.
+ * message runs its fit once `ready` resolves.
  *
  * @param {typeof import("./parrotfish_wasm.js")} api The package's module.
  * @param {{ postMessage(message: unknown): void; addEventListener(type: "message", listener: (event: MessageEvent) => void): void }} scope
  * @param {Promise<unknown>} [ready] Resolves when the WebAssembly module is loaded.
  */
-export function serveElefanGa(api, scope, ready = Promise.resolve()) {
+export function serveElefan(api, scope, ready = Promise.resolve()) {
   scope.addEventListener("message", (event) => {
     const message = event.data;
     if (message?.type !== "start") return;
@@ -25,15 +29,22 @@ export function serveElefanGa(api, scope, ready = Promise.resolve()) {
   });
 }
 
+/** `serveElefan`, under the name it had when the worker ran `elefanGa` only. */
+export const serveElefanGa = serveElefan;
+
 /** Runs one fit and posts its progress and outcome. */
-function run(api, scope, { id, lfq, options, stop }) {
+function run(api, scope, { id, method = "ga", lfq, options, stop }) {
   let data;
   try {
+    const fit = Object.hasOwn(FITS, method) ? api[FITS[method]] : undefined;
+    if (typeof fit !== "function") {
+      throw new TypeError(`unknown method '${method}': the methods are rsa, ga and sa`);
+    }
     data = api.LfqData.fromArrays(lfq);
-    const result = api.elefanGa(data, {
+    const result = fit(data, {
       ...options,
-      progress: (generation) => {
-        scope.postMessage({ type: "progress", id, generation });
+      progress: (progress) => {
+        scope.postMessage({ type: "progress", id, progress });
         // Stop early (false) once the main thread sets the shared flag.
         return stop === undefined || Atomics.load(stop, 0) === 0;
       },

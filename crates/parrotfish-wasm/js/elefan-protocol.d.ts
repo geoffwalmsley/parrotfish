@@ -1,45 +1,67 @@
-// The messages between ElefanGaWorker (elefan-client.js) and the ELEFAN_GA worker
+// The messages between ElefanWorker (elefan-client.js) and the ELEFAN worker
 // (elefan-protocol.js). There is no "cancel" message: a fit is one synchronous WebAssembly call,
 // so the worker reads no message until it ends. The main thread cancels by terminating the
 // worker, or stops early through the shared `stop` flag.
 
 import type {
   ElefanGaOptions,
+  ElefanRsaOptions,
+  ElefanSaOptions,
   GaFit,
   GaProgress,
   LfqArraysInput,
   ParrotfishErrorKind,
+  RsaFit,
+  RsaProgress,
+  SaFit,
+  SaProgress,
 } from "./parrotfish_wasm.js";
 
+/** The options of a fit in a worker: those of `elefanRsa`, without `progress` (a function). */
+export type ElefanRsaWorkerOptions = Omit<ElefanRsaOptions, "progress">;
 /** The options of a fit in a worker: those of `elefanGa`, without `progress` (a function). */
 export type ElefanGaWorkerOptions = Omit<ElefanGaOptions, "progress">;
+/** The options of a fit in a worker: those of `elefanSa`, without `progress` (a function). */
+export type ElefanSaWorkerOptions = Omit<ElefanSaOptions, "progress">;
 
-/** Main thread to worker: run `elefanGa(LfqData.fromArrays(lfq), options)`. */
-export interface StartMessage {
+/** The fits a worker runs: `elefanRsa`, `elefanGa` and `elefanSa`. */
+export type ElefanMethod = "rsa" | "ga" | "sa";
+
+/** Each fit's options in a worker, its progress and its result. */
+export interface ElefanFits {
+  rsa: { options: ElefanRsaWorkerOptions; progress: RsaProgress; result: RsaFit };
+  ga: { options: ElefanGaWorkerOptions; progress: GaProgress; result: GaFit };
+  sa: { options: ElefanSaWorkerOptions; progress: SaProgress; result: SaFit };
+}
+
+/** Main thread to worker: run `method`'s fit on `LfqData.fromArrays(lfq)` with `options`. */
+export interface StartMessage<M extends ElefanMethod = ElefanMethod> {
   type: "start";
   /** Identifies the fit in the worker's replies. */
   id: number;
+  /** The fit: `"rsa"` (`elefanRsa`), `"ga"` (`elefanGa`, the default) or `"sa"` (`elefanSa`). */
+  method?: M;
   lfq: LfqArraysInput;
-  options: ElefanGaWorkerOptions;
+  options: ElefanFits[M]["options"];
   /**
    * A flag on a SharedArrayBuffer: the main thread sets element 0 to a value other than 0
-   * (`Atomics.store`) to stop the fit after the current generation, keeping the result so far.
+   * (`Atomics.store`) to stop the fit after the current step, keeping the result so far.
    */
   stop?: Int32Array;
 }
 
-/** Worker to main thread: a generation is done. */
-export interface ProgressMessage {
+/** Worker to main thread: a step of the fit is done (what its `progress` function gets). */
+export interface ProgressMessage<M extends ElefanMethod = ElefanMethod> {
   type: "progress";
   id: number;
-  generation: GaProgress;
+  progress: ElefanFits[M]["progress"];
 }
 
 /** Worker to main thread: the fit's result. */
-export interface ResultMessage {
+export interface ResultMessage<M extends ElefanMethod = ElefanMethod> {
   type: "result";
   id: number;
-  result: GaFit;
+  result: ElefanFits[M]["result"];
 }
 
 /** An error, posted as a plain object (a cloned Error loses `kind`). */
@@ -67,11 +89,14 @@ export interface WorkerScope {
 }
 
 /**
- * Serves fits on `scope`: every "start" message runs `api.elefanGa` once `ready` resolves,
- * posting "progress" per generation, then "result" or "error".
+ * Serves fits on `scope`: every "start" message runs its method's fit once `ready` resolves,
+ * posting "progress" after each step, then "result" or "error".
  */
-export function serveElefanGa(
+export function serveElefan(
   api: typeof import("./parrotfish_wasm.js"),
   scope: WorkerScope,
   ready?: Promise<unknown>,
 ): void;
+
+/** `serveElefan`, under the name it had when the worker ran `elefanGa` only. */
+export const serveElefanGa: typeof serveElefan;

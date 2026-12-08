@@ -1,9 +1,9 @@
 """ELEFAN (Electronic LEngth Frequency ANalysis): growth parameters from length-frequency data.
 
 Ports TropFishR's ``lfqRestructure`` (:func:`restructure`), the score of growth curves
-``lfqFitCurves`` (:func:`fit_curves`) and the genetic-algorithm fit ``ELEFAN_GA``
-(:func:`fit_ga`). ``ELEFAN`` (response surface analysis) and ``ELEFAN_SA`` (simulated
-annealing) come later, as ``fit_rsa`` and ``fit_sa``.
+``lfqFitCurves`` (:func:`fit_curves`), and its three fits: the response surface analysis and
+K-scan ``ELEFAN`` (:func:`fit_rsa`), the genetic algorithm ``ELEFAN_GA`` (:func:`fit_ga`) and
+the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`).
 
 Growth parameters go in and come out by TropFishR's names: ``Linf``, ``K``, ``t_anchor``,
 ``C``, ``ts`` and ``phiL``, as in R's ``par`` lists.
@@ -14,7 +14,7 @@ from typing import Literal, TypedDict
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import fit_curves, fit_ga, restructure
+from parrotfish._core import fit_curves, fit_ga, fit_rsa, fit_sa, restructure
 
 __all__ = [
     "CurveFit",
@@ -23,8 +23,14 @@ __all__ = [
     "GaProgress",
     "GrowthPar",
     "Restructured",
+    "RsaFit",
+    "RsaProgress",
+    "SaFit",
+    "SaProgress",
     "fit_curves",
     "fit_ga",
+    "fit_rsa",
+    "fit_sa",
     "restructure",
 ]
 
@@ -160,3 +166,122 @@ class GaFit(TypedDict):
     """The last generation, a row per individual."""
     fitness: npt.NDArray[np.float64]
     """The last generation's scores (NaN where missing)."""
+
+
+class RsaProgress(TypedDict):
+    """What :func:`fit_rsa`'s ``progress`` callback gets, after each cell of the grid."""
+
+    cell: int
+    """The cells done, from 1 (R's progress bar ``counter``)."""
+    n_cells: int
+    """The cells of the grid."""
+    row: int
+    """The cell's row in ``score_mat`` (its ``K``), from 0."""
+    column: int
+    """The cell's column in ``score_mat`` (its ``Linf``), from 0."""
+    Linf: float
+    """The cell's ``Linf``."""
+    K: float
+    """The cell's ``K``."""
+    t_anchor: float
+    """The cell's ``t_anchor``."""
+    ESP: float
+    """The cell's explained sum of peaks."""
+    score: float
+    """The cell's score, as in ``score_mat``."""
+
+
+class RsaFit(TypedDict):
+    """What :func:`fit_rsa` returns: TropFishR's ``ELEFAN`` estimates and score surface."""
+
+    Linf: float
+    """The asymptotic length: the best cell's, as R reads it back from ``linf_names``."""
+    K: float
+    """The growth coefficient, per year: the best cell's, from ``k_names`` (2 decimals)."""
+    t_anchor: float
+    """The best cell's ``t_anchor``, to 15 significant digits."""
+    C: float
+    """The amplitude of the seasonal oscillation, as given."""
+    ts: float
+    """The onset of the seasonal oscillation, as given."""
+    phiL: float
+    """The growth performance index ``log10(K) + 2 log10(Linf)``."""
+    Rn_max: float
+    """The best score in ``score_mat``."""
+    par: GrowthPar
+    """R's ``par``: ``Linf``, ``K``, ``t_anchor``, ``C``, ``ts`` and ``phiL``."""
+    ncohort: int
+    """The number of cohorts of :func:`fit_curves` at ``par``."""
+    agemax: float
+    """The oldest relative age of :func:`fit_curves` at ``par``."""
+    score_mat: npt.NDArray[np.float64]
+    """Each cell's score, ``round(10^(ESP/ASP) / 10, 3)``: a row per ``K``, a column per
+    ``Linf``."""
+    linfs: npt.NDArray[np.float64]
+    """The ``Linf`` of each column."""
+    ks: npt.NDArray[np.float64]
+    """The ``K`` of each row."""
+    linf_names: list[str]
+    """R's ``colnames(score_mat)``: ``as.character(Linfs)``."""
+    k_names: list[str]
+    """R's ``rownames(score_mat)``: the ``K`` values rounded to 2 decimals."""
+    best: tuple[int, int]
+    """The best cell, ``(row, column)`` from 0: the first in column-major order of the ties."""
+    esp_mat: npt.NDArray[np.float64]
+    """Each cell's explained sum of peaks (R's internal ``ESP_list_L``)."""
+    t_anchor_mat: npt.NDArray[np.float64]
+    """Each cell's ``t_anchor`` (R's internal ``ESP_tanch_L``)."""
+    cancelled: bool
+    """Whether ``progress`` stopped the fit: the cells not reached are NaN."""
+
+
+class SaProgress(TypedDict):
+    """What :func:`fit_sa`'s ``progress`` callback gets, after each temperature step."""
+
+    iter: int
+    """GenSA's step, from 1."""
+    maxit: int
+    """The most steps the fit runs."""
+    temperature: float
+    """The temperature of the step."""
+    evaluations: int
+    """Evaluations of the score so far."""
+    Rn_max: float
+    """The best score so far."""
+    par: GrowthPar
+    """Its parameters: ``Linf``, ``K``, ``t_anchor``, and ``C`` and ``ts`` when seasonalised."""
+
+
+class SaFit(TypedDict):
+    """What :func:`fit_sa` returns: TropFishR's ``ELEFAN_SA`` estimates, and the run."""
+
+    Linf: float
+    """The asymptotic length."""
+    K: float
+    """The growth coefficient, per year."""
+    t_anchor: float
+    """The time of year (0 to 1) at which the cohorts have length 0."""
+    C: float
+    """The amplitude of the seasonal oscillation; 0 when not ``seasonalised``."""
+    ts: float
+    """The onset of the seasonal oscillation; 0 when not ``seasonalised``."""
+    phiL: float
+    """The growth performance index ``log10(K) + 2 log10(Linf)``."""
+    Rn_max: float
+    """The best score (``fESP``)."""
+    par: GrowthPar
+    """R's ``par``: ``Linf``, ``K``, ``t_anchor``, ``C`` and ``ts`` when seasonalised, ``phiL``."""
+    ncohort: int
+    """The number of cohorts of :func:`fit_curves` at ``par``."""
+    agemax: float
+    """The oldest relative age of :func:`fit_curves` at ``par``."""
+    seasonalised: bool
+    """Whether ``C`` and ``ts`` were fitted."""
+    seed: int
+    """The seed of GenSA's generator."""
+    iter: int
+    """GenSA's step when the run stopped."""
+    stop: Literal["maxit", "sa_time", "nb_stop_improvement", "max_call", "cancelled"]
+    """Why the run stopped."""
+    score_trace: npt.NDArray[np.float64]
+    """The score of every evaluation, in order: the data of R's score graph (``plot.score``)."""

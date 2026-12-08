@@ -103,6 +103,7 @@ export function sameError(error, rMessage) {
     case "MissingLinf":
       return rSays("You have to provide either Linf or Winf");
     case "InvalidCohortCount":
+    case "InvalidCrossGrid":
       if (m.endsWith("the number is not finite")) return rSays("'from' must be a finite number");
       if (m.endsWith("the number is negative")) return rSays("wrong sign in 'by' argument");
       if (m.endsWith("the number is above 2^31 - 1")) return rSays("'by' argument is much too small");
@@ -123,6 +124,12 @@ export function sameError(error, rMessage) {
         return rSays("If numeric probability of mutation must be between 0 and 1.");
       }
       return false;
+    case "NoElefanScore":
+      return rMessage === "subscript out of bounds";
+    case "InconsistentBounds":
+      return rSays("Lower and upper bounds are not consistent (lower >= upper)");
+    case "NonFiniteStart":
+      return rSays("par contains NA, NAN or Inf");
     default:
       return false;
   }
