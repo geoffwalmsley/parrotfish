@@ -136,7 +136,7 @@ The same fit from JavaScript (`npm run build:web`; TECHNICAL.md, "WebAssembly AP
 Python API's names in camelCase:
 
 ```js
-import init, { LfqData, elefanGa, elefanRsa, elefanSa, lfqFitCurves } from "parrotfish-wasm";
+import init, { ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqFitCurves } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
 await init();
@@ -156,15 +156,22 @@ const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5,
 const sa = elefanSa(lfq, { seasonalised: true, lowPar: options.lowPar, upPar: options.upPar,
   maxit: 200, saTime: null, ma: 11 });
 
-// In a Web Worker, so the page stays responsive, with progress and a cancel button:
+// In a Web Worker, so the page stays responsive, with progress, a cancel and a stop button:
 const fits = new ElefanWorker(
   () => new Worker(new URL("parrotfish-wasm/elefan-worker.js", import.meta.url), { type: "module" }),
 );
 const cancel = new AbortController();
+const stop = new AbortController();
 const result = await fits.elefanGa(lfq, options, {   // or fits.elefanRsa, fits.elefanSa
   onProgress: (p) => console.log(p.iter, p.bestFitness),
-  signal: cancel.signal,   // cancel.abort() terminates the worker
+  signal: cancel.signal,     // cancel.abort() terminates the worker: the promise rejects
+  stopSignal: stop.signal,   // stop.abort() keeps the best fit so far (stop: "cancelled"), on any host
 });
+
+// The worker runs each fit a step at a time with ElefanGaRun (ElefanRsaRun, ElefanSaRun):
+const run = new ElefanGaRun(lfq, options);
+while (!run.done) console.log(run.step().iter);   // what progress would see
+const same = run.finish();   // elefanGa(lfq, options), bit for bit
 ```
 
 ## Licence

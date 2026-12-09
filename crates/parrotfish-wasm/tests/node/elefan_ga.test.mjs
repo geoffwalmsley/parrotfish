@@ -27,6 +27,7 @@ import {
   rNumber,
   sameBits,
   sameError,
+  stepped,
 } from "./reference.mjs";
 
 const outputs = join(reference, "output/elefan_ga");
@@ -36,6 +37,9 @@ const FULL = process.env.PARROTFISH_FULL_PARITY === "1";
 // Skipped by default: TropFishR's defaults on synLFQ5 (88 generations of 100) take 3 seconds,
 // and elefan_ga_defaults_alba covers the defaults.
 const SLOW = new Set(["elefan_ga_defaults_synLFQ5"]);
+// Run step-wise too (ElefanGaRun, #59) unless they are among the slower: bit for bit the fit
+// and the progress of one call.
+const NOT_STEPPED = new Set(["elefan_ga_example", "elefan_ga_synLFQ4_vignette", "elefan_ga_defaults_alba"]);
 const total = { cases: 0, identical: 0, values: 0 };
 
 // R's names of the growth parameters, and JavaScript's (t_anchor in camelCase)
@@ -176,12 +180,16 @@ for (const c of cases) {
     const rMessage = rError(dir);
     if (rMessage !== undefined) {
       assert.throws(() => pf.elefanGa(lfq, { ...options, progress }), (e) => sameError(e, rMessage));
+      assert.throws(() => stepped(pf.ElefanGaRun, lfq, options), (e) => sameError(e, rMessage));
       t.diagnostic(`both stop: ${rMessage}`);
       lfq.free();
       return;
     }
     const rust = pf.elefanGa(lfq, { ...options, progress });
     assert.equal(rust.seed, options.seed);
+    if (!NOT_STEPPED.has(c.case)) {
+      assert.deepEqual(stepped(pf.ElefanGaRun, lfq, options), { result: rust, steps: generations });
+    }
     const { problems, exact, closeCount } = compare(rust, generations, dir);
     assert.deepEqual(problems.slice(0, 10), []);
     total.cases += 1;

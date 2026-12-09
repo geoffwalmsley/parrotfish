@@ -37,6 +37,7 @@ import {
   reference,
   rNumber,
   sameError,
+  stepped,
 } from "./reference.mjs";
 
 const outputs = join(reference, "output/elefansa");
@@ -128,6 +129,10 @@ function compare(rust, run, trace) {
   return { problems, identical, values, parted };
 }
 
+// Run step-wise too (ElefanSaRun, #59) unless they are among the slower: bit for bit the fit
+// and the progress of one call (no time limit: saTime is null).
+const NOT_STEPPED = new Set(["sa_synlfq5_defaults", "sa_synlfq4_example", "sa_alba_starts"]);
+
 for (const c of cases) {
   const skip = !FULL && SLOW.has(c.case) && "a slow case: PARROTFISH_FULL_PARITY=1 runs it";
   test(`elefanSa ${c.case}`, { skip }, (t) => {
@@ -142,6 +147,7 @@ for (const c of cases) {
     const rMessage = rError(dir);
     if (rMessage !== undefined) {
       assert.throws(() => pf.elefanSa(lfq, { ...options, progress }), (e) => sameError(e, rMessage));
+      assert.throws(() => stepped(pf.ElefanSaRun, lfq, options), (e) => sameError(e, rMessage));
       t.diagnostic(`both stop: ${rMessage}`);
       lfq.free();
       return;
@@ -155,6 +161,9 @@ for (const c of cases) {
     }
     const rust = pf.elefanSa(lfq, { ...options, progress });
     assert.equal(rust.seed, 100377);
+    if (!NOT_STEPPED.has(c.case)) {
+      assert.deepEqual(stepped(pf.ElefanSaRun, lfq, options), { result: rust, steps });
+    }
     assert.equal(rust.seasonalised, options.seasonalised ?? false);
     assert.ok(["maxit", "nbStopImprovement"].includes(rust.stop), rust.stop);
     const trace = starts

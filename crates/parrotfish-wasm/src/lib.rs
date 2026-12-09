@@ -15,7 +15,12 @@
 //! - `elefanSa(lfq, options)` ([`elefan::sa::elefan_sa`]): `ELEFAN_SA`, with a `progress`
 //!   callback that can stop the run, and `performance.now()` as the clock of its time limit.
 //!
-//! The package also ships a Web Worker that runs the three fits off the main thread
+//! - `ElefanRsaRun`, `ElefanGaRun` and `ElefanSaRun` ([`elefan::rsa::RsaRun`],
+//!   [`elefan::ga::GaRun`], [`elefan::sa::SaRun`]): the three fits a step at a time, for a
+//!   worker that reads messages between steps (#59).
+//!
+//! The package also ships a Web Worker that runs the three fits off the main thread, step by
+//! step, so a fit can be cancelled or stopped early with its result so far on any host
 //! (`js/elefan-worker.js`, `js/elefan-client.js`; TECHNICAL.md, "Fitting in a Web Worker").
 //!
 //! Results are plain objects of numbers and `Float64Array`s, matrices as `{ data, shape }` in

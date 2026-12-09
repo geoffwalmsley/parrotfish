@@ -1,6 +1,7 @@
 // Reading TropFishR's reference outputs (reference/output/) and comparing at the tiers of the
 // Rust parity tests (TECHNICAL.md, "Tolerance tiers"; crates/parrotfish-core/tests/parity.rs).
 
+import { strict as assert } from "node:assert";
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -157,5 +158,24 @@ export class CloseCount {
 
   toString() {
     return `${this.identical}/${this.values} identical (max |diff| ${this.maxAbs.toExponential(1)})`;
+  }
+}
+
+/**
+ * A fit run a step at a time (`pf.ElefanRsaRun`, `pf.ElefanGaRun` or `pf.ElefanSaRun`, as the
+ * worker runs it, #59): its result, and what each step returned (what `progress` would see).
+ */
+export function stepped(Run, lfq, options) {
+  const run = new Run(lfq, options);
+  try {
+    const steps = [];
+    while (!run.done) {
+      const step = run.step();
+      if (step !== undefined) steps.push(step);
+    }
+    assert.equal(run.step(), undefined, "a step after the end");
+    return { result: run.finish(), steps };
+  } finally {
+    run.free();
   }
 }
