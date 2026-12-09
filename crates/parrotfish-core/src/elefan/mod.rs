@@ -25,12 +25,15 @@ pub use boot_summary::{
 pub use fit_curves::{
     CurvePoint, FitCurves, FitCurvesData, FitCurvesOptions, FitScore, GrowthParams, lfq_fit_curves,
 };
-pub use ga::{ElefanGa, ElefanGaOptions, PartialGrowthParams, elefan_ga, elefan_ga_with_rng};
+pub use ga::{
+    ElefanGa, ElefanGaOptions, ElefanGaRun, PartialGrowthParams, elefan_ga, elefan_ga_with_rng,
+};
 pub use restructure::{RestructureOptions, Restructured, lfq_restructure};
 pub use rsa::{
-    CrossBin, ElefanEvaluation, ElefanFit, ElefanOptions, ElefanPar, ElefanProgress, TAnchorMethod,
-    default_k_range, elefan, elefan_with, elefan_with_progress,
+    CrossBin, ElefanEvaluation, ElefanFit, ElefanOptions, ElefanPar, ElefanProgress, ElefanRun,
+    TAnchorMethod, default_k_range, elefan, elefan_with, elefan_with_progress,
 };
 pub use sa::{
-    ElefanSa, ElefanSaOptions, SaHooks, SaParams, SaProgress, SaStop, elefan_sa, elefan_sa_with,
+    ElefanSa, ElefanSaOptions, ElefanSaRun, SaHooks, SaParams, SaProgress, SaStop, elefan_sa,
+    elefan_sa_with,
 };

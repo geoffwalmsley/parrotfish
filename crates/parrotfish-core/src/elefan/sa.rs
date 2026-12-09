@@ -16,7 +16,7 @@ use crate::elefan::{
     FitCurvesData, FitCurvesOptions, GrowthParams, RestructureOptions, Restructured,
     lfq_restructure,
 };
-use crate::gensa::{Clock, GENSA_SEED, GenSaControl, GenSaHooks, GenSaProgress, GenSaStop, gensa};
+use crate::gensa::{BoxedClock, Clock, GENSA_SEED, GenSaControl, GenSaRun, GenSaStop, Objective};
 use crate::lfq::LfqData;
 
 /// One of `init_par`, `low_par` and `up_par`: a value per parameter, or `None` where the list
@@ -137,7 +137,7 @@ pub struct SaProgress {
 /// The progress hook of [`SaHooks`].
 pub type OnSaIteration<'a> = &'a mut dyn FnMut(&SaProgress) -> ControlFlow<()>;
 
-/// A clock and a progress hook for [`elefan_sa_with`] (see [`GenSaHooks`]).
+/// A clock and a progress hook for [`elefan_sa_with`] (see [`GenSaHooks`](crate::gensa::GenSaHooks)).
 #[derive(Default)]
 pub struct SaHooks<'a> {
     /// The clock `SA_time` is measured with, in seconds. Without one, the system's monotonic
@@ -206,123 +206,202 @@ pub fn elefan_sa_with(
     options: &ElefanSaOptions,
     hooks: SaHooks<'_>,
 ) -> Result<ElefanSa> {
-    // classes <- res$midLengths; Linf_est <- classes[n_classes]
-    let mid = lfq.mid_lengths();
-    let linf_est = mid[mid.len() - 1];
-    // init_par_ALL, low_par_ALL, up_par_ALL (lines 173-233), each entry taken from the list
-    // when it has one
-    let init_all = [linf_est, 0.5, 0.5, 0.0, 0.0];
-    let low_all = [linf_est * 0.5, 0.01, 0.0, 0.0, 0.0];
-    let up_all = [linf_est * 1.5, 1.0, 1.0, 1.0, 1.0];
-    let pick = |p: &SaParams, all: &[f64; 5], i: usize| p.get(i).unwrap_or(all[i]);
-    let npar = if options.seasonalised { 5 } else { 3 };
-    let init: Vec<f64> = (0..npar)
-        .map(|i| pick(&options.init_par, &init_all, i))
-        .collect();
-    let lower: Vec<f64> = (0..npar)
-        .map(|i| pick(&options.low_par, &low_all, i))
-        .collect();
-    let upper: Vec<f64> = (0..npar)
-        .map(|i| pick(&options.up_par, &up_all, i))
-        .collect();
-
-    // ELEFAN 0 (line 236)
-    let restructured = lfq_restructure(
-        lfq,
-        RestructureOptions {
-            ma: options.ma,
-            addl_sqrt: options.addl_sqrt,
-        },
-    )?;
-    let data = FitCurvesData::new(lfq, &restructured)?;
-    let fit_options = FitCurvesOptions {
-        agemax: options.agemax,
-        flagging_out: options.flagging_out,
-    };
-    let to_par = |x: &[f64]| {
-        if x.len() == 5 {
-            GrowthParams {
-                linf: x[0],
-                k: x[1],
-                t_anchor: x[2],
-                c: x[3],
-                ts: x[4],
-            }
-        } else {
-            // SAfun: C = 0, ts = 0
-            GrowthParams::new(x[0], x[1], x[2])
-        }
-    };
-
-    let seed = options.seed;
-    let control = GenSaControl {
-        maxit: options.maxit.unwrap_or(GenSaControl::default().maxit),
-        temperature: options.sa_temp,
-        nb_stop_improvement: options.nb_stop_improvement.unwrap_or(-1),
-        max_time: options.sa_time,
-        seed,
-        ..GenSaControl::default()
-    };
-
-    // soSAfun / SAfun: -fESP, recording each score (scoreTrace). lfqFitCurves's fESP through
-    // FitCurvesData::score, fit's bits without the curve points (TECHNICAL.md, "Performance")
-    let mut score_trace = Vec::new();
-    let cost = |x: &[f64]| -> Result<f64> {
-        let fesp = data.score(&to_par(x), fit_options)?.fesp;
-        score_trace.push(fesp);
-        Ok(-fesp)
-    };
     let SaHooks {
-        mut clock,
+        clock,
         mut on_iteration,
     } = hooks;
-    let mut gensa_hook = |p: &GenSaProgress<'_>| -> ControlFlow<()> {
-        match on_iteration.as_mut() {
-            Some(hook) => hook(&SaProgress {
-                iteration: p.iteration,
-                maxit: p.maxit,
-                temperature: p.temperature,
-                evaluations: p.evaluations,
-                rn_max: p.best_value.abs(),
-                par: to_par(p.best_par),
-            }),
-            None => ControlFlow::Continue(()),
+    let clock = clock.map(|c| Box::new(c) as BoxedClock<'_>);
+    let mut run = ElefanSaRun::new(lfq, options, clock)?;
+    // GenSA calls its hook after each step that does not stop the run
+    while run.step()?.is_none() {
+        if let Some(hook) = on_iteration.as_mut()
+            && hook(&run.progress()).is_break()
+        {
+            break;
         }
-    };
-    let sa_fit = gensa(
-        &init,
-        &lower,
-        &upper,
-        cost,
-        &control,
-        GenSaHooks {
-            clock: match clock.as_mut() {
-                Some(c) => Some(&mut **c),
-                None => None,
-            },
-            on_iteration: Some(&mut gensa_hook),
-        },
-    )?;
+    }
+    run.finish()
+}
 
-    // final_res <- lfqFitCurves(lfq = res, par = pars, ...) (line 342)
-    let par = to_par(&sa_fit.par);
-    let final_res = data.fit(&par, fit_options)?;
-    // phiL <- log10(pars$K) + 2 * log10(pars$Linf)
-    let phi_l = par.k.log10() + 2.0 * par.linf.log10();
-    Ok(ElefanSa {
-        restructured,
-        par,
-        seasonalised: options.seasonalised,
-        phi_l,
-        // res$Rn_max <- abs(SAfit$value)
-        rn_max: sa_fit.value.abs(),
-        agemax: final_res.agemax,
-        ncohort: final_res.ncohort(),
-        score_trace,
-        seed,
-        iterations: sa_fit.iterations,
-        stop: sa_fit.stop,
-    })
+/// `soSAfun` and `SAfun` (`R/ELEFAN_SA.R`, lines 240-262): `-fESP`, recording each score
+/// (`scoreTrace`). `lfqFitCurves`'s `fESP` through `FitCurvesData::score`, fit's bits without
+/// the curve points (TECHNICAL.md, "Performance").
+struct SaCost {
+    data: FitCurvesData,
+    fit_options: FitCurvesOptions,
+    score_trace: Vec<f64>,
+}
+
+impl Objective for SaCost {
+    fn value(&mut self, x: &[f64]) -> Result<f64> {
+        let fesp = self.data.score(&to_par(x), self.fit_options)?.fesp;
+        self.score_trace.push(fesp);
+        Ok(-fesp)
+    }
+}
+
+/// The growth parameters of a point of the search: `Linf`, `K`, `t_anchor`, and `C` and `ts`
+/// (`soSAfun`) or 0 (`SAfun`).
+fn to_par(x: &[f64]) -> GrowthParams {
+    if x.len() == 5 {
+        GrowthParams {
+            linf: x[0],
+            k: x[1],
+            t_anchor: x[2],
+            c: x[3],
+            ts: x[4],
+        }
+    } else {
+        // SAfun: C = 0, ts = 0
+        GrowthParams::new(x[0], x[1], x[2])
+    }
+}
+
+/// [`elefan_sa`] one temperature step at a time ([`GenSaRun`]), for a caller that stops
+/// between steps without a hook: a Web Worker returns to JavaScript's event loop between them
+/// to read a message (#59).
+///
+/// Stepped to its end, the fit is [`elefan_sa_with`]'s bit for bit, with the same clock;
+/// finished early, it is the fit [`elefan_sa_with`] gives when its hook stops it at the same
+/// step ([`GenSaStop::Cancelled`]). It owns the data, the search and the clock, so it can be
+/// kept between calls.
+pub struct ElefanSaRun<'a> {
+    restructured: Restructured,
+    seasonalised: bool,
+    seed: u32,
+    run: GenSaRun<'a, SaCost>,
+}
+
+impl<'a> ElefanSaRun<'a> {
+    /// Sets the fit up as [`elefan_sa_with`] does (`R/ELEFAN_SA.R`, lines 150-262), and
+    /// starts GenSA's search: the starting point's score. `clock` measures `sa_time`, in
+    /// seconds; without one, the system's monotonic clock (none on wasm32 without an operating
+    /// system).
+    ///
+    /// # Errors
+    /// As [`elefan_sa_with`], before its first step.
+    pub fn new(
+        lfq: &LfqData,
+        options: &ElefanSaOptions,
+        clock: Option<BoxedClock<'a>>,
+    ) -> Result<Self> {
+        // classes <- res$midLengths; Linf_est <- classes[n_classes]
+        let mid = lfq.mid_lengths();
+        let linf_est = mid[mid.len() - 1];
+        // init_par_ALL, low_par_ALL, up_par_ALL (lines 173-233), each entry taken from the
+        // list when it has one
+        let init_all = [linf_est, 0.5, 0.5, 0.0, 0.0];
+        let low_all = [linf_est * 0.5, 0.01, 0.0, 0.0, 0.0];
+        let up_all = [linf_est * 1.5, 1.0, 1.0, 1.0, 1.0];
+        let pick = |p: &SaParams, all: &[f64; 5], i: usize| p.get(i).unwrap_or(all[i]);
+        let npar = if options.seasonalised { 5 } else { 3 };
+        let init: Vec<f64> = (0..npar)
+            .map(|i| pick(&options.init_par, &init_all, i))
+            .collect();
+        let lower: Vec<f64> = (0..npar)
+            .map(|i| pick(&options.low_par, &low_all, i))
+            .collect();
+        let upper: Vec<f64> = (0..npar)
+            .map(|i| pick(&options.up_par, &up_all, i))
+            .collect();
+
+        // ELEFAN 0 (line 236)
+        let restructured = lfq_restructure(
+            lfq,
+            RestructureOptions {
+                ma: options.ma,
+                addl_sqrt: options.addl_sqrt,
+            },
+        )?;
+        let cost = SaCost {
+            data: FitCurvesData::new(lfq, &restructured)?,
+            fit_options: FitCurvesOptions {
+                agemax: options.agemax,
+                flagging_out: options.flagging_out,
+            },
+            score_trace: Vec::new(),
+        };
+
+        let seed = options.seed;
+        let control = GenSaControl {
+            maxit: options.maxit.unwrap_or(GenSaControl::default().maxit),
+            temperature: options.sa_temp,
+            nb_stop_improvement: options.nb_stop_improvement.unwrap_or(-1),
+            max_time: options.sa_time,
+            seed,
+            ..GenSaControl::default()
+        };
+        let run = GenSaRun::new(&init, &lower, &upper, cost, &control, clock)?;
+        Ok(Self {
+            restructured,
+            seasonalised: options.seasonalised,
+            seed,
+            run,
+        })
+    }
+
+    /// Runs the next temperature step ([`GenSaRun::step`]). Returns why the run stopped, once
+    /// it has; a step after that does nothing.
+    ///
+    /// # Errors
+    /// `lfqFitCurves`'s errors at a parameter set the search visits. The fit cannot go on
+    /// after an error.
+    pub fn step(&mut self) -> Result<Option<SaStop>> {
+        self.run.step()
+    }
+
+    /// Why the run stopped, once it has.
+    #[must_use]
+    pub fn stop(&self) -> Option<SaStop> {
+        self.run.stop()
+    }
+
+    /// The state after the last step, as [`elefan_sa_with`]'s hook sees it.
+    #[must_use]
+    pub fn progress(&self) -> SaProgress {
+        let p = self.run.progress();
+        SaProgress {
+            iteration: p.iteration,
+            maxit: p.maxit,
+            temperature: p.temperature,
+            evaluations: p.evaluations,
+            rn_max: p.best_value.abs(),
+            par: to_par(p.best_par),
+        }
+    }
+
+    /// The fit: [`elefan_sa_with`]'s once the run has stopped; before that, the best fit so
+    /// far, stopped with [`GenSaStop::Cancelled`] (with no step run, the starting point's).
+    ///
+    /// # Errors
+    /// `lfqFitCurves`'s errors at the estimates.
+    pub fn finish(self) -> Result<ElefanSa> {
+        let sa_fit = self.run.result();
+        let SaCost {
+            data,
+            fit_options,
+            score_trace,
+        } = self.run.into_objective();
+        // final_res <- lfqFitCurves(lfq = res, par = pars, ...) (line 342)
+        let par = to_par(&sa_fit.par);
+        let final_res = data.fit(&par, fit_options)?;
+        // phiL <- log10(pars$K) + 2 * log10(pars$Linf)
+        let phi_l = par.k.log10() + 2.0 * par.linf.log10();
+        Ok(ElefanSa {
+            restructured: self.restructured,
+            par,
+            seasonalised: self.seasonalised,
+            phi_l,
+            // res$Rn_max <- abs(SAfit$value)
+            rn_max: sa_fit.value.abs(),
+            agemax: final_res.agemax,
+            ncohort: final_res.ncohort(),
+            score_trace,
+            seed: self.seed,
+            iterations: sa_fit.iterations,
+            stop: sa_fit.stop,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -480,5 +559,51 @@ mod tests {
         // search, so a few more evaluations than ticks happen
         assert_eq!(r.stop, SaStop::MaxTime);
         assert!(r.score_trace.len() < 100, "{}", r.score_trace.len());
+    }
+
+    #[test]
+    fn a_stepped_fit_is_elefan_sa_bit_for_bit() {
+        let options = ElefanSaOptions {
+            seasonalised: true,
+            ..quick(7)
+        };
+        let mut seen = Vec::new();
+        let mut hook = |p: &SaProgress| {
+            seen.push(*p);
+            ControlFlow::Continue(())
+        };
+        let hooks = SaHooks {
+            clock: None,
+            on_iteration: Some(&mut hook),
+        };
+        let whole = elefan_sa_with(&mock(), &options, hooks).unwrap();
+        let mut run = ElefanSaRun::new(&mock(), &options, None).unwrap();
+        let mut stepped = Vec::new();
+        while run.step().unwrap().is_none() {
+            stepped.push(run.progress());
+        }
+        assert_eq!(stepped, seen);
+        assert_eq!(run.stop(), Some(whole.stop));
+        assert_eq!(run.finish().unwrap(), whole);
+
+        // stopped between steps: the fit a hook stopping at the same step gives
+        let mut hook = |p: &SaProgress| {
+            if p.iteration == 6 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let hooks = SaHooks {
+            clock: None,
+            on_iteration: Some(&mut hook),
+        };
+        let cancelled = elefan_sa_with(&mock(), &options, hooks).unwrap();
+        let mut run = ElefanSaRun::new(&mock(), &options, None).unwrap();
+        while run.progress().iteration < 6 {
+            assert_eq!(run.step(), Ok(None));
+        }
+        assert_eq!(run.finish().unwrap(), cancelled);
+        assert_eq!(cancelled.stop, SaStop::Cancelled);
     }
 }

@@ -154,33 +154,145 @@ pub fn gensa<F>(
 where
     F: FnMut(&[f64]) -> Result<f64>,
 {
-    check_inputs(par, lower, upper)?;
     let GenSaHooks {
-        mut clock,
+        clock,
         mut on_iteration,
     } = hooks;
-    let mut system_clock = match (&clock, control.max_time) {
-        (None, Some(_)) => Some(system_clock_fn()?),
-        _ => None,
-    };
-    let clock: Option<Clock<'_>> = match clock.as_mut() {
-        Some(c) => Some(&mut **c),
-        None => system_clock.as_mut().map(|c| c as &mut dyn FnMut() -> f64),
-    };
-    let on_iteration: Option<OnIteration<'_>> = match on_iteration.as_mut() {
-        Some(h) => Some(&mut **h),
-        None => None,
-    };
-    let mut engine = Engine::new(par, lower, upper, f, control, clock, on_iteration);
-    engine.initialize()?;
-    let stop = engine.start_search()?;
-    Ok(GenSaResult {
-        value: engine.e_mini,
-        par: engine.x_mini.clone(),
-        counts: engine.nb_fct_call,
-        iterations: engine.step_record,
-        stop,
-    })
+    let clock = clock.map(|c| Box::new(c) as BoxedClock<'_>);
+    let mut run = GenSaRun::new(par, lower, upper, f, control, clock)?;
+    // Engine::startSearch calls the hook after each step that does not stop the run
+    while run.step()?.is_none() {
+        if let Some(hook) = on_iteration.as_mut()
+            && hook(&run.progress()).is_break()
+        {
+            break;
+        }
+    }
+    Ok(run.result())
+}
+
+/// A clock [`GenSaRun`] owns: any `FnMut() -> f64`, such as a [`Clock`] boxed.
+pub type BoxedClock<'a> = Box<dyn FnMut() -> f64 + 'a>;
+
+/// The function GenSA minimises: any `FnMut(&[f64]) -> Result<f64>`, or a type of the
+/// caller's that keeps what it needs between steps of a [`GenSaRun`] ([`GenSaRun::objective`]
+/// reads it back).
+pub trait Objective {
+    /// The value of the function at `x`.
+    ///
+    /// # Errors
+    /// Any error ends the run (as an R error in `fn` stops `GenSA`).
+    fn value(&mut self, x: &[f64]) -> Result<f64>;
+}
+
+impl<F> Objective for F
+where
+    F: FnMut(&[f64]) -> Result<f64>,
+{
+    fn value(&mut self, x: &[f64]) -> Result<f64> {
+        self(x)
+    }
+}
+
+/// [`gensa`] one temperature step at a time, for a caller that stops between steps without a
+/// hook: a Web Worker returns to JavaScript's event loop between them to read a message (#59).
+///
+/// Stepped to its end, a run is [`gensa`]'s bit for bit (which is a `GenSaRun` stepped to its
+/// end, calling its hook between steps); stopped between steps, it is the run [`gensa`] gives
+/// when its hook stops it at the same step, [`GenSaStop::Cancelled`]. It owns the function and
+/// the clock, so it can be kept between calls.
+pub struct GenSaRun<'a, F> {
+    engine: Engine<'a, F>,
+    /// Why the run stopped, once a stopping rule has stopped it.
+    stop: Option<GenSaStop>,
+}
+
+impl<'a, F> GenSaRun<'a, F>
+where
+    F: Objective,
+{
+    /// Checks the inputs as `GenSA()` does, then starts the search as GenSA's engine does
+    /// (`Engine::initialize` and `Engine::startSearch` up to its main loop): the energy of the
+    /// start, redrawn while it is not finite. With `clock: None`, `max_time` uses the system's
+    /// monotonic clock where there is one.
+    ///
+    /// # Errors
+    /// As [`gensa`], before its first step.
+    pub fn new(
+        par: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+        f: F,
+        control: &GenSaControl,
+        clock: Option<BoxedClock<'a>>,
+    ) -> Result<Self> {
+        check_inputs(par, lower, upper)?;
+        let clock = match (clock, control.max_time) {
+            (Some(clock), _) => Some(clock),
+            (None, Some(_)) => Some(Box::new(system_clock_fn()?) as BoxedClock<'a>),
+            (None, None) => None,
+        };
+        let mut engine = Engine::new(par, lower, upper, f, control, clock);
+        engine.initialize()?;
+        let stop = engine.start_search()?;
+        Ok(Self { engine, stop })
+    }
+
+    /// Runs the next temperature step (a re-annealing restarts the schedule within the step).
+    /// Returns why the run stopped, once it has; a step after that does nothing.
+    ///
+    /// # Errors
+    /// Any error of the function. The run cannot go on after an error.
+    pub fn step(&mut self) -> Result<Option<GenSaStop>> {
+        if self.stop.is_none() {
+            self.stop = self.engine.step()?;
+        }
+        Ok(self.stop)
+    }
+
+    /// Why the run stopped, once it has.
+    #[must_use]
+    pub fn stop(&self) -> Option<GenSaStop> {
+        self.stop
+    }
+
+    /// The state after the last step, as [`gensa`]'s hook sees it.
+    #[must_use]
+    pub fn progress(&self) -> GenSaProgress<'_> {
+        let e = &self.engine;
+        GenSaProgress {
+            iteration: e.step_record,
+            maxit: u32::try_from(e.max_step).unwrap_or(0),
+            temperature: e.tem,
+            evaluations: e.nb_fct_call,
+            best_value: e.e_mini,
+            best_par: &e.x_mini,
+        }
+    }
+
+    /// The result so far: [`gensa`]'s once the run has stopped; before that, the best point so
+    /// far, with [`GenSaStop::Cancelled`].
+    #[must_use]
+    pub fn result(&self) -> GenSaResult {
+        let e = &self.engine;
+        GenSaResult {
+            value: e.e_mini,
+            par: e.x_mini.clone(),
+            counts: e.nb_fct_call,
+            iterations: e.step_record,
+            stop: self.stop.unwrap_or(GenSaStop::Cancelled),
+        }
+    }
+
+    /// The function minimised.
+    pub fn objective(&self) -> &F {
+        &self.engine.f
+    }
+
+    /// The function minimised, taken out of the run.
+    pub fn into_objective(self) -> F {
+        self.engine.f
+    }
 }
 
 /// `GenSA()`'s checks (`R/GenSA.R`, lines 301-320), in its order, and Rust's own on infinite
@@ -342,11 +454,12 @@ impl YyGas {
     }
 }
 
-/// `Engine` (`Engine.h`, `Engine.cpp`), with the R function as a closure.
+/// `Engine` (`Engine.h`, `Engine.cpp`), with the R function as an [`Objective`], and the
+/// locals of `Engine::startSearch`'s main loop as fields, so that the loop can run a step at a
+/// time ([`Engine::step`]).
 struct Engine<'a, F> {
     f: F,
-    clock: Option<Clock<'a>>,
-    on_iteration: Option<OnIteration<'a>>,
+    clock: Option<BoxedClock<'a>>,
     lower: Vec<f64>,
     upper: Vec<f64>,
     x_range: Vec<f64>,
@@ -381,11 +494,21 @@ struct Engine<'a, F> {
     last_trace_step: Option<f64>,
     rng: Ran2,
     gas: YyGas,
+    /// `startSearch`'s `eMiniMarkov`.
+    e_mini_markov: f64,
+    /// `startSearch`'s `indexNoEminiUpdate`.
+    index_no_emini_update: i32,
+    /// `startSearch`'s `indexTolEminiUpdate`.
+    index_tol_emini_update: i32,
+    /// `startSearch`'s `xMiniMarkov`.
+    x_mini_markov: Vec<f64>,
+    /// `startSearch`'s loop counter `i`, which re-annealing sets back to 0.
+    i: i32,
 }
 
 impl<'a, F> Engine<'a, F>
 where
-    F: FnMut(&[f64]) -> Result<f64>,
+    F: Objective,
 {
     fn new(
         par: &[f64],
@@ -393,14 +516,12 @@ where
         upper: &[f64],
         f: F,
         control: &GenSaControl,
-        clock: Option<Clock<'a>>,
-        on_iteration: Option<OnIteration<'a>>,
+        clock: Option<BoxedClock<'a>>,
     ) -> Self {
         let n = par.len();
         Engine {
             f,
             clock,
-            on_iteration,
             lower: lower.to_vec(),
             upper: upper.to_vec(),
             x_range: vec![0.0; n],
@@ -435,6 +556,11 @@ where
             last_trace_step: None,
             rng: Ran2::new(control.seed),
             gas: YyGas::new(),
+            e_mini_markov: 0.0,
+            index_no_emini_update: 0,
+            index_tol_emini_update: 1000,
+            x_mini_markov: vec![0.0; n],
+            i: 0,
         }
     }
 
@@ -489,7 +615,7 @@ where
             .iter()
             .map(|&v| if v.is_finite() { v } else { 0.0 })
             .collect();
-        self.etot = (self.f)(&x4r)?;
+        self.etot = self.f.value(&x4r)?;
         self.nb_fct_call += 1;
         self.etot += penalty;
         if !self.etot.is_finite() {
@@ -643,15 +769,9 @@ where
         Ok(())
     }
 
-    /// `Engine::startSearch` with `lsEnd_` true (`high.dim = TRUE`): the annealing loop.
-    fn start_search(&mut self) -> Result<GenSaStop> {
-        let n = self.x.len();
-        let mut e_mini_not_changed;
-        let mut e_mini_markov = 0.0;
-        let mut index_no_emini_update: i32 = 0;
-        let mut index_tol_emini_update: i32 = 1000;
-        let mut x_mini_markov = vec![0.0; n];
-
+    /// `Engine::startSearch` with `lsEnd_` true (`high.dim = TRUE`), up to its main loop.
+    /// Returns a stop when the stopping rules stop the run before its first step.
+    fn start_search(&mut self) -> Result<Option<GenSaStop>> {
         self.ind_trace = 0;
         self.start_time = self.now();
         self.e_mini = self.etot;
@@ -665,126 +785,125 @@ where
         self.etot0 = self.etot;
         self.tem = self.tem_sta;
         if let Some(stop) = self.check_stopping() {
-            return Ok(stop);
+            return Ok(Some(stop));
         }
         self.step_record = 0;
-        // L2435: the main loop; re-annealing jumps back here with i = 0
-        'restart: loop {
-            let mut i: i32 = 0;
-            while i < self.max_step {
-                let it_new = i + 1;
-                self.ind_trace += 1;
-                let s1 = f64::from(it_new);
-                let s = s1 + 1.0;
-                let t1 = ((self.qv - 1.0) * 2f64.ln()).exp() - 1.0;
-                let t2 = ((self.qv - 1.0) * s.ln()).exp() - 1.0;
-                self.tem = self.tem_sta * t1 / t2;
-                self.step_record += 1;
-                if self.step_record as i64 == i64::from(self.max_step) {
-                    break 'restart;
-                }
-                if self.tem < self.tem_restart {
-                    continue 'restart;
-                }
-                let tem_qa = self.tem / f64::from(it_new);
-                index_no_emini_update += 1;
+        // L2435: the main loop starts with i = 0
+        self.i = 0;
+        Ok(None)
+    }
 
-                // the Markov chain
-                e_mini_not_changed = true;
-                for j in 0..self.markov_length {
-                    if j == 0 {
-                        e_mini_not_changed = true;
-                    }
-                    if j == 0 && i == 0 {
-                        e_mini_not_changed = false;
-                    }
-                    let x_backup = self.x.clone();
-                    if j < n {
-                        for k in 0..n {
-                            self.visit_component(k, &x_backup);
-                        }
-                    } else {
-                        self.visit_component(j - n, &x_backup);
-                    }
-                    let x = self.x.clone();
-                    self.energy(&x)?;
-                    if self.etot < self.etot0 {
-                        self.etot0 = self.etot;
-                        if self.etot < self.e_mini {
-                            self.e_mini = self.etot;
-                            self.x_mini = self.x.clone();
-                            e_mini_not_changed = false;
-                            index_no_emini_update = 0;
-                        }
-                    } else {
-                        let r = self.rng.next();
-                        let pqa1 = (self.qa - 1.0) * (self.etot - self.etot0) / tem_qa + 1.0;
-                        let pqa = if pqa1 < 0.0 {
-                            0.0
-                        } else {
-                            (pqa1.ln() / (1.0 - self.qa)).exp()
-                        };
-                        if r > pqa {
-                            self.x = x_backup;
-                        } else {
-                            self.etot0 = self.etot;
-                        }
-                    }
-                    if let Some(stop) = self.check_stopping() {
-                        return Ok(stop);
-                    }
-                    if index_no_emini_update >= index_tol_emini_update - 1 {
-                        // Engine.cpp: if (j == 0) {...} else if (etot0_ < eMiniMarkov) {...}
-                        if j == 0 || self.etot0 < e_mini_markov {
-                            e_mini_markov = self.etot0;
-                            x_mini_markov.copy_from_slice(&self.x);
-                        }
-                    }
-                }
-                // the local search (lsEnd_)
-                if !e_mini_not_changed {
-                    let mut temp = self.x_mini.clone();
-                    let e_temp = self.ls_energy(&mut temp)?;
-                    if e_temp < self.e_mini {
-                        self.x_mini = temp;
-                        self.e_mini = e_temp;
-                        index_no_emini_update = 0;
-                        self.add_trace();
-                    }
-                }
-                if index_no_emini_update >= index_tol_emini_update {
-                    let mut xm = x_mini_markov.clone();
-                    e_mini_markov = self.ls_energy(&mut xm)?;
-                    x_mini_markov = xm;
-                    index_no_emini_update = 0;
-                    index_tol_emini_update = i32::try_from(n).unwrap_or(i32::MAX);
-                    if e_mini_markov < self.e_mini {
-                        self.x_mini.copy_from_slice(&x_mini_markov);
-                        self.e_mini = e_mini_markov;
-                        self.add_trace();
-                        if let Some(stop) = self.check_stopping() {
-                            return Ok(stop);
-                        }
-                    }
-                }
-                if let Some(hook) = self.on_iteration.as_mut() {
-                    let progress = GenSaProgress {
-                        iteration: self.step_record,
-                        maxit: u32::try_from(self.max_step).unwrap_or(0),
-                        temperature: self.tem,
-                        evaluations: self.nb_fct_call,
-                        best_value: self.e_mini,
-                        best_par: &self.x_mini,
-                    };
-                    if hook(&progress).is_break() {
-                        return Ok(GenSaStop::Cancelled);
-                    }
-                }
-                i += 1;
+    /// One temperature step of `Engine::startSearch`'s main loop: the Markov chain, then the
+    /// local searches. Returns a stop when the run stops in the step. Re-annealing (`goto
+    /// L2435` with `i = 0`) goes on within the step, to the next temperature.
+    fn step(&mut self) -> Result<Option<GenSaStop>> {
+        let n = self.x.len();
+        loop {
+            // while (i < maxStep_)
+            if self.i >= self.max_step {
+                return Ok(Some(GenSaStop::MaxIterations));
             }
-            break;
+            let i = self.i;
+            let it_new = i + 1;
+            self.ind_trace += 1;
+            let s1 = f64::from(it_new);
+            let s = s1 + 1.0;
+            let t1 = ((self.qv - 1.0) * 2f64.ln()).exp() - 1.0;
+            let t2 = ((self.qv - 1.0) * s.ln()).exp() - 1.0;
+            self.tem = self.tem_sta * t1 / t2;
+            self.step_record += 1;
+            if self.step_record as i64 == i64::from(self.max_step) {
+                return Ok(Some(GenSaStop::MaxIterations));
+            }
+            if self.tem < self.tem_restart {
+                // re-annealing: back to L2435 with i = 0
+                self.i = 0;
+                continue;
+            }
+            let tem_qa = self.tem / f64::from(it_new);
+            self.index_no_emini_update += 1;
+
+            // the Markov chain
+            let mut e_mini_not_changed = true;
+            for j in 0..self.markov_length {
+                if j == 0 {
+                    e_mini_not_changed = true;
+                }
+                if j == 0 && i == 0 {
+                    e_mini_not_changed = false;
+                }
+                let x_backup = self.x.clone();
+                if j < n {
+                    for k in 0..n {
+                        self.visit_component(k, &x_backup);
+                    }
+                } else {
+                    self.visit_component(j - n, &x_backup);
+                }
+                let x = self.x.clone();
+                self.energy(&x)?;
+                if self.etot < self.etot0 {
+                    self.etot0 = self.etot;
+                    if self.etot < self.e_mini {
+                        self.e_mini = self.etot;
+                        self.x_mini = self.x.clone();
+                        e_mini_not_changed = false;
+                        self.index_no_emini_update = 0;
+                    }
+                } else {
+                    let r = self.rng.next();
+                    let pqa1 = (self.qa - 1.0) * (self.etot - self.etot0) / tem_qa + 1.0;
+                    let pqa = if pqa1 < 0.0 {
+                        0.0
+                    } else {
+                        (pqa1.ln() / (1.0 - self.qa)).exp()
+                    };
+                    if r > pqa {
+                        self.x = x_backup;
+                    } else {
+                        self.etot0 = self.etot;
+                    }
+                }
+                if let Some(stop) = self.check_stopping() {
+                    return Ok(Some(stop));
+                }
+                if self.index_no_emini_update >= self.index_tol_emini_update - 1 {
+                    // Engine.cpp: if (j == 0) {...} else if (etot0_ < eMiniMarkov) {...}
+                    if j == 0 || self.etot0 < self.e_mini_markov {
+                        self.e_mini_markov = self.etot0;
+                        self.x_mini_markov.copy_from_slice(&self.x);
+                    }
+                }
+            }
+            // the local search (lsEnd_)
+            if !e_mini_not_changed {
+                let mut temp = self.x_mini.clone();
+                let e_temp = self.ls_energy(&mut temp)?;
+                if e_temp < self.e_mini {
+                    self.x_mini = temp;
+                    self.e_mini = e_temp;
+                    self.index_no_emini_update = 0;
+                    self.add_trace();
+                }
+            }
+            if self.index_no_emini_update >= self.index_tol_emini_update {
+                let mut xm = self.x_mini_markov.clone();
+                self.e_mini_markov = self.ls_energy(&mut xm)?;
+                self.x_mini_markov = xm;
+                self.index_no_emini_update = 0;
+                self.index_tol_emini_update = i32::try_from(n).unwrap_or(i32::MAX);
+                if self.e_mini_markov < self.e_mini {
+                    self.x_mini.copy_from_slice(&self.x_mini_markov);
+                    self.e_mini = self.e_mini_markov;
+                    self.add_trace();
+                    if let Some(stop) = self.check_stopping() {
+                        return Ok(Some(stop));
+                    }
+                }
+            }
+            self.i += 1;
+            return Ok(None);
         }
-        Ok(GenSaStop::MaxIterations)
     }
 }
 
@@ -910,5 +1029,56 @@ mod tests {
         };
         let r = gensa(&[1.0], &[-5.0], &[5.0], f, &c, hooks).unwrap();
         assert_eq!(r.stop, GenSaStop::MaxTime);
+    }
+
+    #[test]
+    fn a_stepped_run_is_gensa_bit_for_bit() {
+        // a re-annealing schedule (tem.restart) and local searches within 400 steps
+        let f = |x: &[f64]| Ok((x[0] - 0.3).powi(2) + (x[1] + 1.2).powi(2) + (3.0 * x[0]).sin());
+        let c = GenSaControl {
+            maxit: 400,
+            temperature: 50.0,
+            ..GenSaControl::default()
+        };
+        let (start, lower, upper) = ([1.0, 1.0], [-5.0, -4.0], [5.0, 3.0]);
+        let mut seen = Vec::new();
+        let mut hook = |p: &GenSaProgress<'_>| {
+            seen.push(format!("{p:?}"));
+            ControlFlow::Continue(())
+        };
+        let hooks = GenSaHooks {
+            clock: None,
+            on_iteration: Some(&mut hook),
+        };
+        let whole = gensa(&start, &lower, &upper, f, &c, hooks).unwrap();
+        let mut run = GenSaRun::new(&start, &lower, &upper, f, &c, None).unwrap();
+        let mut stepped = Vec::new();
+        while run.step().unwrap().is_none() {
+            stepped.push(format!("{:?}", run.progress()));
+        }
+        assert_eq!(stepped, seen);
+        assert_eq!(run.result(), whole);
+        assert_eq!(run.step(), Ok(Some(whole.stop)));
+
+        // stopped between steps: the run a hook stopping at the same step gives
+        let mut hook = |p: &GenSaProgress<'_>| {
+            if p.iteration == 37 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let hooks = GenSaHooks {
+            clock: None,
+            on_iteration: Some(&mut hook),
+        };
+        let cancelled = gensa(&start, &lower, &upper, f, &c, hooks).unwrap();
+        let mut run = GenSaRun::new(&start, &lower, &upper, f, &c, None).unwrap();
+        while run.progress().iteration < 37 {
+            assert_eq!(run.step(), Ok(None));
+        }
+        assert_eq!(run.stop(), None);
+        assert_eq!(run.result(), cancelled);
+        assert_eq!(cancelled.stop, GenSaStop::Cancelled);
     }
 }

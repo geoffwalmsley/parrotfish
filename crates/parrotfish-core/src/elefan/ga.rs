@@ -240,25 +240,73 @@ fn run<M>(
 where
     M: GaMonitor + ?Sized,
 {
-    let (lower, upper) = options.bounds(lfq.mid_lengths());
-
-    // lfq <- lfqRestructure(lfq, MA = MA, addl.sqrt = addl.sqrt)
-    let restructured = lfq_restructure(
-        lfq,
-        RestructureOptions {
-            ma: options.ma,
-            addl_sqrt: options.addl_sqrt,
-        },
-    )?;
-    let data = FitCurvesData::new(lfq, &restructured)?;
-    let fit_options = FitCurvesOptions {
-        agemax: options.agemax,
-        flagging_out: options.flagging_out,
+    let prepared = Prepared::new(lfq, options)?;
+    let mut own_rng;
+    let (rng, seed) = match seed {
+        Seed::Set(seed) => {
+            own_rng = RRng::set_seed(seed)?;
+            (&mut own_rng, Some(seed))
+        }
+        Seed::Continue(rng) => (rng, None),
     };
-    let seasonalised = options.seasonalised;
-    // sofun (seasonalised) and fun: par[1], par[2], par[3], and par[4], par[5] or C = 0, ts = 0
-    let growth = |x: &[f64]| {
-        if seasonalised {
+    let (lower, upper, ga_options) = (&prepared.lower, &prepared.upper, &prepared.ga_options);
+    let fitness = |x: &[f64]| prepared.fitness(x);
+    // ga::ga, or ga::ga_parallel: each generation's fitness on rayon's pool, the same results
+    let fit = match evaluation {
+        Evaluation::Sequential => ga::ga(fitness, lower, upper, ga_options, rng, monitor)?,
+        Evaluation::Parallel => ga::ga_parallel(fitness, lower, upper, ga_options, rng, monitor)?,
+    };
+    prepared.finish(fit, seed)
+}
+
+/// What `ELEFAN_GA` sets up before `ga()` (`R/ELEFAN_GA.R`, lines 185-252): the bounds, the
+/// restructured data and the fitness function's settings, with `ga()`'s settings checked.
+#[derive(Debug, Clone)]
+struct Prepared {
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    restructured: Restructured,
+    data: FitCurvesData,
+    fit_options: FitCurvesOptions,
+    seasonalised: bool,
+    ga_options: GaOptions,
+}
+
+impl Prepared {
+    fn new(lfq: &LfqData, options: &ElefanGaOptions) -> Result<Self> {
+        let (lower, upper) = options.bounds(lfq.mid_lengths());
+
+        // lfq <- lfqRestructure(lfq, MA = MA, addl.sqrt = addl.sqrt)
+        let restructured = lfq_restructure(
+            lfq,
+            RestructureOptions {
+                ma: options.ma,
+                addl_sqrt: options.addl_sqrt,
+            },
+        )?;
+        let data = FitCurvesData::new(lfq, &restructured)?;
+        let fit_options = FitCurvesOptions {
+            agemax: options.agemax,
+            flagging_out: options.flagging_out,
+        };
+        // ga() checks its settings before set.seed(seed)
+        let ga_options = options.ga_options();
+        ga_options.check(&lower, &upper)?;
+        Ok(Self {
+            lower,
+            upper,
+            restructured,
+            data,
+            fit_options,
+            seasonalised: options.seasonalised,
+            ga_options,
+        })
+    }
+
+    /// `sofun` (seasonalised) and `fun`'s parameters: `par[1]`, `par[2]`, `par[3]`, and
+    /// `par[4]`, `par[5]` or `C = 0, ts = 0`.
+    fn growth(&self, x: &[f64]) -> GrowthParams {
+        if self.seasonalised {
             GrowthParams {
                 linf: x[0],
                 k: x[1],
@@ -269,50 +317,117 @@ where
         } else {
             GrowthParams::new(x[0], x[1], x[2])
         }
-    };
-    // lfqFitCurves(...)$fESP: FitCurvesData::score gives fit's fESP bit for bit, faster
-    let fitness = |x: &[f64]| Ok(data.score(&growth(x), fit_options)?.fesp);
+    }
 
-    // ga() checks its settings before set.seed(seed)
-    let ga_options = options.ga_options();
-    ga_options.check(&lower, &upper)?;
-    let mut own_rng;
-    let (rng, seed) = match seed {
-        Seed::Set(seed) => {
-            own_rng = RRng::set_seed(seed)?;
-            (&mut own_rng, Some(seed))
+    /// `lfqFitCurves(...)$fESP`: `FitCurvesData::score` gives fit's `fESP` bit for bit, faster.
+    fn fitness(&self, x: &[f64]) -> Result<f64> {
+        Ok(self.data.score(&self.growth(x), self.fit_options)?.fesp)
+    }
+
+    /// `ELEFAN_GA` after `ga()` (lines 266-319): the estimates from the first solution.
+    fn finish(self, fit: Ga, seed: Option<i32>) -> Result<ElefanGa> {
+        // pars <- as.list(fit@solution[1,])
+        let solution: Vec<f64> = fit.solution.row(0).to_vec();
+        let par = self.growth(&solution);
+        // final_res <- lfqFitCurves(lfq, par = pars, flagging.out, agemax)
+        let final_res = self.data.fit(&par, self.fit_options)?;
+        // phiL <- log10(pars$K) + 2 * log10(pars$Linf)
+        let phi_l = par.k.log10() + 2.0 * par.linf.log10();
+
+        Ok(ElefanGa {
+            par,
+            seasonalised: self.seasonalised,
+            phi_l,
+            rn_max: fit.fitness_value,
+            ncohort: final_res.ncohort(),
+            agemax: final_res.agemax,
+            seed,
+            lower: self.lower,
+            upper: self.upper,
+            restructured: self.restructured,
+            ga: fit,
+        })
+    }
+}
+
+/// [`elefan_ga`] one generation at a time ([`ga::GaRun`]), for a caller that stops between
+/// generations without a monitor: a Web Worker returns to JavaScript's event loop between them
+/// to read a message (#59).
+///
+/// Stepped to its end, the fit is [`elefan_ga`]'s bit for bit; finished early, it is the fit
+/// `maxiter` set to the last generation would give, with [`GaStop::Cancelled`](ga::GaStop),
+/// as when [`elefan_ga`]'s monitor stops it. It owns the data it needs, the generator and the
+/// run, so it can be kept between calls.
+#[derive(Debug, Clone)]
+pub struct ElefanGaRun {
+    prepared: Prepared,
+    seed: i32,
+    rng: RRng,
+    ga: ga::GaRun,
+}
+
+impl ElefanGaRun {
+    /// Sets the fit up as [`elefan_ga`] does, up to its first generation: the bounds,
+    /// `lfqRestructure`, `ga()`'s checks, `set.seed(seed)` and the first population.
+    ///
+    /// # Errors
+    /// As [`elefan_ga`], before its first generation.
+    pub fn new(lfq: &LfqData, options: &ElefanGaOptions, seed: i32) -> Result<Self> {
+        let prepared = Prepared::new(lfq, options)?;
+        let mut rng = RRng::set_seed(seed)?;
+        let ga = ga::GaRun::new(
+            &prepared.lower,
+            &prepared.upper,
+            &prepared.ga_options,
+            &mut rng,
+        )?;
+        Ok(Self {
+            prepared,
+            seed,
+            rng,
+            ga,
+        })
+    }
+
+    /// Runs the next generation ([`ga::GaRun::step`]). Returns why the run stopped, once it
+    /// has; a step after that does nothing.
+    ///
+    /// # Errors
+    /// As [`elefan_ga`]: `lfqFitCurves`'s errors at a parameter set, and
+    /// [`crate::Error::NoFitness`]. The fit cannot go on after an error.
+    pub fn step(&mut self) -> Result<Option<ga::GaStop>> {
+        let Self {
+            prepared, rng, ga, ..
+        } = self;
+        ga.step(|x| prepared.fitness(x), rng, &mut ga::NoMonitor)
+    }
+
+    /// The last generation evaluated, as [`elefan_ga`]'s monitor sees it; `None` before the
+    /// first step.
+    #[must_use]
+    pub fn generation(&self) -> Option<ga::GaGeneration<'_>> {
+        self.ga.generation()
+    }
+
+    /// Why the run stopped, once it has.
+    #[must_use]
+    pub fn stop(&self) -> Option<ga::GaStop> {
+        self.ga.stop()
+    }
+
+    /// The fit: [`elefan_ga`]'s once the run has stopped; before that, the fit of the
+    /// generations run so far, stopped with [`GaStop::Cancelled`](ga::GaStop). With no
+    /// generation run yet, it runs the first, so the result has one.
+    ///
+    /// # Errors
+    /// The first generation's errors, if it runs; `lfqFitCurves`'s at the estimates.
+    pub fn finish(mut self) -> Result<ElefanGa> {
+        if self.ga.iter() == 0 {
+            self.step()?;
         }
-        Seed::Continue(rng) => (rng, None),
-    };
-    // ga::ga, or ga::ga_parallel: each generation's fitness on rayon's pool, the same results
-    let fit = match evaluation {
-        Evaluation::Sequential => ga::ga(fitness, &lower, &upper, &ga_options, rng, monitor)?,
-        Evaluation::Parallel => {
-            ga::ga_parallel(fitness, &lower, &upper, &ga_options, rng, monitor)?
-        }
-    };
-
-    // pars <- as.list(fit@solution[1,])
-    let solution: Vec<f64> = fit.solution.row(0).to_vec();
-    let par = growth(&solution);
-    // final_res <- lfqFitCurves(lfq, par = pars, flagging.out, agemax)
-    let final_res = data.fit(&par, fit_options)?;
-    // phiL <- log10(pars$K) + 2 * log10(pars$Linf)
-    let phi_l = par.k.log10() + 2.0 * par.linf.log10();
-
-    Ok(ElefanGa {
-        par,
-        seasonalised,
-        phi_l,
-        rn_max: fit.fitness_value,
-        ncohort: final_res.ncohort(),
-        agemax: final_res.agemax,
-        seed,
-        lower,
-        upper,
-        restructured,
-        ga: fit,
-    })
+        let fit = self.ga.result().expect("a generation was evaluated");
+        self.prepared.finish(fit, Some(self.seed))
+    }
 }
 
 #[cfg(test)]
@@ -533,5 +648,53 @@ mod tests {
                 run_with(Evaluation::Parallel)
             );
         }
+    }
+
+    #[test]
+    fn a_stepped_fit_is_elefan_ga_bit_for_bit() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        let o = ElefanGaOptions {
+            seasonalised: true,
+            pop_size: 20,
+            maxiter: 12,
+            run: 12,
+            ma: 3,
+            ..ElefanGaOptions::default()
+        };
+        let whole = elefan_ga(&lfq, &o, 59, &mut NoMonitor).unwrap();
+        let mut run = ElefanGaRun::new(&lfq, &o, 59).unwrap();
+        assert!(run.generation().is_none());
+        let mut steps = 0;
+        while run.step().unwrap().is_none() {
+            steps += 1;
+            assert_eq!(run.generation().unwrap().iter, steps);
+        }
+        assert_eq!(run.stop(), Some(whole.ga.stop));
+        assert_eq!(run.finish().unwrap(), whole);
+
+        // stopped between steps: the fit maxiter = 4 gives, as a monitor's stop
+        let mut monitor = |g: &GaGeneration<'_>| {
+            if g.iter == 4 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let cancelled = elefan_ga(&lfq, &o, 59, &mut monitor).unwrap();
+        let mut run = ElefanGaRun::new(&lfq, &o, 59).unwrap();
+        for _ in 0..4 {
+            assert_eq!(run.step(), Ok(None));
+        }
+        assert_eq!(run.finish().unwrap(), cancelled);
+        assert_eq!(cancelled.ga.stop, GaStop::Cancelled);
+
+        // finished before its first step, it runs one generation
+        let one = ElefanGaRun::new(&lfq, &o, 59).unwrap().finish().unwrap();
+        assert_eq!((one.ga.iter, one.ga.stop), (1, GaStop::Cancelled));
+        // and it fails where elefan_ga fails
+        assert_eq!(
+            ElefanGaRun::new(&lfq, &ElefanGaOptions { ma: 4, ..o }, 59).unwrap_err(),
+            Error::InvalidMovingAverage(4)
+        );
     }
 }
