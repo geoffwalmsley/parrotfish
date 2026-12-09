@@ -3,14 +3,10 @@
 // ElefanGaWorker is an ElefanWorker with `fit` for elefanGa, as it was before the worker ran the
 // other two (types: elefan-client.d.ts; TECHNICAL.md, "Fitting in a Web Worker").
 //
-// Cancelling terminates the worker: a fit is one synchronous WebAssembly call, so the worker
-// reads no message until it ends. Stopping early (keeping the result so far) needs a flag the
-// worker can read during the call, a SharedArrayBuffer, so a cross-origin isolated page.
-
-/** Whether `fit`'s `stopSignal` can be used: SharedArrayBuffer is available. */
-function canStopEarly() {
-  return typeof SharedArrayBuffer === "function" && globalThis.crossOriginIsolated !== false;
-}
+// Cancelling (`signal`) terminates the worker at once and rejects. Stopping early
+// (`stopSignal`) posts a "stop" message, which the worker reads between two steps of the fit,
+// as it returns to its event loop between them; it then posts the result so far. Both work on
+// any static host: no SharedArrayBuffer, so no cross-origin isolation (#59).
 
 /** Listens to a Web Worker (an EventTarget) or a Node.js worker_threads Worker (an EventEmitter). */
 function listen(worker, type, listener) {
@@ -39,9 +35,12 @@ function postedError({ name, message, kind }) {
 const abortError = (message) => new DOMException(message, "AbortError");
 
 export class ElefanWorker {
-  /** Whether a fit's `stopSignal` can be used: needs SharedArrayBuffer (cross-origin isolation). */
+  /**
+   * Whether a fit's `stopSignal` can be used: always, now that the worker reads a "stop"
+   * message between steps. Kept from when it needed SharedArrayBuffer.
+   */
   static get canStopEarly() {
-    return canStopEarly();
+    return true;
   }
 
   #createWorker;
@@ -85,8 +84,8 @@ export class ElefanWorker {
    *
    * `onProgress` is called after each step (what the fit's `progress` gets). Aborting `signal`
    * cancels the fit at once: the worker is terminated and the promise rejects with the
-   * signal's reason. Aborting `stopSignal` stops the fit after the current step, and the
-   * promise resolves with the result so far; it needs `ElefanWorker.canStopEarly`.
+   * signal's reason. Aborting `stopSignal` stops the fit after the step the worker is in, and
+   * the promise resolves with the result so far.
    */
   #run(method, lfq, options = {}, { onProgress, signal, stopSignal } = {}) {
     if (this.#current !== undefined) {
@@ -99,24 +98,18 @@ export class ElefanWorker {
         new TypeError("a progress function cannot be posted to a worker: use onProgress"),
       );
     }
-    if (stopSignal !== undefined && !canStopEarly()) {
-      return Promise.reject(
-        new Error(
-          "stopping early needs SharedArrayBuffer, so a cross-origin isolated page; cancel instead",
-        ),
-      );
-    }
     if (signal?.aborted) return Promise.reject(signal.reason);
 
     const arrays = typeof lfq?.toArrays === "function" ? lfq.toArrays() : lfq;
-    const stop = stopSignal === undefined ? undefined : new Int32Array(new SharedArrayBuffer(4));
     const id = ++this.#lastId;
     return new Promise((resolve, reject) => {
       const onAbort = () => this.#end(signal.reason, true);
-      const onStop = () => Atomics.store(stop, 0, 1);
+      // The worker reads it between two steps of the fit, then posts the result so far.
+      const onStop = () => {
+        if (this.#current?.id === id) this.#worker?.postMessage({ type: "stop", id });
+      };
       signal?.addEventListener("abort", onAbort, { once: true });
       stopSignal?.addEventListener("abort", onStop, { once: true });
-      if (stopSignal?.aborted) onStop();
       const cleanup = () => {
         signal?.removeEventListener("abort", onAbort);
         stopSignal?.removeEventListener("abort", onStop);
@@ -128,7 +121,8 @@ export class ElefanWorker {
         reject: (error) => (cleanup(), reject(error)),
       };
       try {
-        this.#ensureWorker().postMessage({ type: "start", id, method, lfq: arrays, options, stop });
+        this.#ensureWorker().postMessage({ type: "start", id, method, lfq: arrays, options });
+        if (stopSignal?.aborted) onStop();
       } catch (error) {
         this.#end(error, false);
       }
@@ -196,7 +190,7 @@ export class ElefanGaWorker extends ElefanWorker {
    * `onProgress` is called with each generation. Aborting `signal` cancels the fit at once:
    * the worker is terminated and the promise rejects with the signal's reason. Aborting
    * `stopSignal` stops the fit after the current generation, and the promise resolves with
-   * the result so far (`stop` is `"cancelled"`); it needs `ElefanGaWorker.canStopEarly`.
+   * the result so far (`stop` is `"cancelled"`).
    */
   fit(lfq, options, control) {
     return this.elefanGa(lfq, options, control);

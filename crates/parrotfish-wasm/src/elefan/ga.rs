@@ -14,7 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::convert;
 use crate::elefan::fit_curves::read_fit_curves_options;
 use crate::elefan::params;
-use crate::elefan::progress::JsProgress;
+use crate::elefan::progress::{JsProgress, Stepped};
 use crate::elefan::restructure::read_restructure_options;
 use crate::error::invalid_argument;
 use crate::lfq::LfqData;
@@ -73,6 +73,84 @@ pub fn elefan_ga(lfq: &LfqData, options: Option<ElefanGaOptionsArg>) -> Result<J
     let result = elefan::elefan_ga(lfq.inner(), &args.options, seed, &mut monitor);
     let fit = monitor.0.finish(result)?;
     Ok(ga_fit(&fit, seed))
+}
+
+/// `elefanGa` one generation at a time, for a Web Worker that returns to JavaScript's event
+/// loop between generations to read a message, and so can stop the fit and keep its result
+/// (`parrotfish_core::elefan::ElefanGaRun`).
+///
+/// `new ElefanGaRun(lfq, options)` takes `elefanGa`'s options, without `progress`. `step()`
+/// runs the next generation and returns what `progress` would see (`GaProgress`), or
+/// `undefined` once the fit has stopped; `done` says whether it has. `finish()` returns the
+/// fit (`GaFit`): `elefanGa`'s once `done`, bit for bit; before that, the fit `maxiter` set to
+/// the last generation would give, with `stop` `"cancelled"`, as when `progress` returns
+/// `false` (with no generation run yet, it runs the first). The run takes no more steps after
+/// `finish()` or an error.
+#[wasm_bindgen(js_name = ElefanGaRun)]
+pub struct GaRun {
+    run: Stepped<elefan::ElefanGaRun>,
+    seed: i32,
+}
+
+const GA_RUN: &str = "ElefanGaRun";
+
+#[wasm_bindgen(js_class = ElefanGaRun)]
+impl GaRun {
+    /// Sets the fit up: `elefanGa`'s checks, `lfqRestructure`, the seed (drawn when none is
+    /// given) and the first population.
+    #[wasm_bindgen(constructor)]
+    pub fn new(lfq: &LfqData, options: Option<ElefanGaOptionsArg>) -> Result<GaRun, JsValue> {
+        let args = read_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
+        let seed = match args.seed {
+            Some(seed) => seed,
+            None => rrandom::seed_from_random_bits(random_bits()?),
+        };
+        let run = elefan::ElefanGaRun::new(lfq.inner(), &args.options, seed)
+            .map_err(|e| crate::error::core_error(&e))?;
+        Ok(GaRun {
+            run: Stepped::new(run, &args.progress, GA_RUN)?,
+            seed,
+        })
+    }
+
+    /// Runs the next generation; returns its progress, or `undefined` if the fit had stopped.
+    #[wasm_bindgen(unchecked_return_type = "GaProgress | undefined")]
+    pub fn step(&mut self) -> Result<JsValue, JsValue> {
+        if self.run.get(GA_RUN)?.stop().is_some() {
+            return Ok(JsValue::UNDEFINED);
+        }
+        self.run.with(GA_RUN, |run| {
+            run.step()?;
+            Ok(run
+                .generation()
+                .map_or(JsValue::UNDEFINED, |g| generation_object(&g)))
+        })
+    }
+
+    /// Whether the fit has stopped (by `run`, `maxFitness` or `maxiter`), finished or failed.
+    #[wasm_bindgen(getter)]
+    pub fn done(&self) -> bool {
+        self.run
+            .get(GA_RUN)
+            .map_or(true, |run| run.stop().is_some())
+    }
+
+    /// The seed of the run (the one given, or the one drawn).
+    #[wasm_bindgen(getter)]
+    pub fn seed(&self) -> i32 {
+        self.seed
+    }
+
+    /// The fit so far (TypeScript: `GaFit`); the run takes no more steps.
+    #[wasm_bindgen(unchecked_return_type = "GaFit")]
+    pub fn finish(&mut self) -> Result<JsValue, JsValue> {
+        let fit = self
+            .run
+            .take(GA_RUN)?
+            .finish()
+            .map_err(|e| crate::error::core_error(&e))?;
+        Ok(ga_fit(&fit, self.seed))
+    }
 }
 
 /// What `elefanGa`'s options object holds.

@@ -1,6 +1,6 @@
 // ElefanWorker: runs ELEFAN's fits (elefanRsa, elefanGa, elefanSa) in a Web Worker
-// (elefan-worker.js) from the main thread, with progress, cancellation and, on cross-origin
-// isolated pages, stopping early. ElefanGaWorker is an ElefanWorker with `fit` for elefanGa.
+// (elefan-worker.js) from the main thread, with progress, cancellation and stopping early
+// (keeping the result so far), on any static host. ElefanGaWorker is an ElefanWorker with `fit` for elefanGa.
 
 import type {
   GaFit,
@@ -53,16 +53,17 @@ export interface FitControl<P = GaProgress> {
    * Stops the fit after the current step: the promise resolves with the result so far
    * (`elefanGa`: `stop` is `"cancelled"`, the result `maxiter` set to that generation would
    * give; `elefanSa`: `stop` is `"cancelled"`, the best fit so far; `elefanRsa`: `cancelled`
-   * is `true`, the cells scored so far). Needs `ElefanWorker.canStopEarly`; otherwise the
-   * fit rejects.
+   * is `true`, the cells scored so far). The worker reads the stop between two steps of the
+   * fit: no SharedArrayBuffer or cross-origin isolation needed.
    */
   stopSignal?: AbortSignal;
 }
 
 export declare class ElefanWorker {
   /**
-   * Whether `stopSignal` can be used: SharedArrayBuffer is available, which a browser
-   * allows only on a cross-origin isolated page (COOP and COEP headers).
+   * Whether `stopSignal` can be used: always `true`, as the worker reads a "stop" message
+   * between steps. Kept from when stopping early needed SharedArrayBuffer (a cross-origin
+   * isolated page).
    */
   static get canStopEarly(): boolean;
 

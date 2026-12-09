@@ -2,6 +2,9 @@
 // must type-check, and each line after `@ts-expect-error` must not. Never run.
 
 import {
+  ElefanGaRun,
+  ElefanRsaRun,
+  ElefanSaRun,
   LfqData,
   elefanGa,
   elefanRsa,
@@ -40,6 +43,7 @@ import {
   type ElefanSaWorkerOptions,
   type FromWorkerMessage,
   type StartMessage,
+  type ToWorkerMessage,
   type WorkerScope,
 } from "../../js/elefan-protocol.js";
 
@@ -190,7 +194,7 @@ const stopEarly = new AbortController();
 const fitted: Promise<GaFit> = fits.fit(lfq, workerOptions, {
   onProgress: (g) => console.log(g.iter, g.bestFitness),
   signal: cancel.signal,
-  stopSignal: ElefanGaWorker.canStopEarly ? stopEarly.signal : undefined,
+  stopSignal: stopEarly.signal,
 });
 fits.fit(lfq.toArrays());
 const busy: boolean = fits.busy;
@@ -210,6 +214,22 @@ const inWorkerSa: Promise<SaFit> = anyFit.elefanSa(lfq, saInWorker, {
 const inWorkerGa: Promise<GaFit> = anyFit.elefanGa(lfq, workerOptions);
 serveElefan(api, scope);
 serveElefanGa(api, scope);
+const stopMessage: ToWorkerMessage = { type: "stop", id: 1 };
+const canStop: boolean = ElefanWorker.canStopEarly;
+
+// The fits a step at a time, as the worker runs them: each step's progress, then the result.
+const gaRun = new ElefanGaRun(lfq, { ma: 7, seed: 1 });
+const generation: GaProgress | undefined = gaRun.step();
+const gaDone: boolean = gaRun.done;
+const gaSeed: number = gaRun.seed;
+const gaRunFit: GaFit = gaRun.finish();
+gaRun.free();
+const rsaRun = new ElefanRsaRun(lfq, { linfRange: [18, 20] });
+const cell: RsaProgress | undefined = rsaRun.step();
+const rsaRunFit: RsaFit = rsaRun.finish();
+const saRun = new ElefanSaRun(lfq, { maxit: 50, saTime: null });
+const saStep: SaProgress | undefined = saRun.done ? undefined : saRun.step();
+const saRunFit: SaFit = saRun.finish();
 const start: StartMessage = { type: "start", id: 1, lfq: lfq.toArrays(), options: workerOptions };
 const startSa: StartMessage<"sa"> = {
   type: "start",

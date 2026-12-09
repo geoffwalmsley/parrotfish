@@ -1,7 +1,7 @@
 // ELEFAN's fits in a worker: ElefanWorker and ElefanGaWorker (js/elefan-client.js) driving
 // js/elefan-protocol.js in a Node.js worker_threads Worker, as the web app drives
 // js/elefan-worker.js in a Web Worker. Progress, the result, the seed, errors, cancelling
-// (terminating the worker) and stopping early (the shared flag), for elefanGa (through
+// (terminating the worker) and stopping early (a "stop" message, #59), for elefanGa (through
 // ElefanGaWorker's `fit`, its API before the worker ran the other fits), elefanRsa and
 // elefanSa.
 
@@ -127,21 +127,42 @@ test("terminate rejects a running fit", async () => {
   await assert.rejects(fit, { name: "AbortError" });
 });
 
-test("stopping early keeps the result so far", async () => {
-  assert.equal(ElefanGaWorker.canStopEarly, true, "Node.js has SharedArrayBuffer");
+/** In-thread fit stopped by `progress` returning false after `n` steps: what a stop keeps. */
+function stoppedAt(fit, options, n) {
+  let steps = 0;
+  return fit(lfq, { ...options, progress: () => ++steps < n });
+}
+
+test("stopping early keeps the result so far, without SharedArrayBuffer", async () => {
+  // The main thread needs no SharedArrayBuffer (a page that is not cross-origin isolated).
+  const shared = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer");
+  delete globalThis.SharedArrayBuffer;
   const { fits } = makeWorker();
-  const stop = new AbortController();
-  const { reached, onProgress } = afterProgress(5, stop);
-  const fit = fits.fit(lfq, ENDLESS, { onProgress, stopSignal: stop.signal });
-  await reached;
-  const result = await fit;
-  assert.equal(result.stop, "cancelled");
-  assert.ok(result.iter >= 5, `${result.iter} generations`);
-  // The result of a run with maxiter set to that generation.
-  const shorter = pf.elefanGa(lfq, { ...ENDLESS, maxiter: result.iter });
-  assert.equal(shorter.stop, "maxiter");
-  assert.deepEqual({ ...result, stop: "maxiter" }, shorter);
-  fits.terminate();
+  try {
+    assert.equal(ElefanGaWorker.canStopEarly, true);
+    const stop = new AbortController();
+    const { seen, reached, onProgress } = afterProgress(5, stop);
+    const fit = fits.fit(lfq, ENDLESS, { onProgress, stopSignal: stop.signal });
+    await reached;
+    const result = await fit;
+    assert.equal(result.stop, "cancelled");
+    assert.ok(result.iter >= 5, `${result.iter} generations`);
+    assert.equal(seen.length, result.iter, "a progress report per generation run");
+    // Bit for bit the fit stopped by progress at that generation, the one maxiter set to it gives.
+    assert.deepEqual(result, stoppedAt(pf.elefanGa, ENDLESS, result.iter));
+    const shorter = pf.elefanGa(lfq, { ...ENDLESS, maxiter: result.iter });
+    assert.deepEqual({ ...result, stop: "maxiter" }, shorter);
+    // A signal stopped before the fit starts stops it too, soon (at least one generation runs).
+    const early = new AbortController();
+    early.abort();
+    const first = await fits.fit(lfq, ENDLESS, { stopSignal: early.signal });
+    assert.equal(first.stop, "cancelled");
+    assert.ok(first.iter < 1000, `${first.iter} generations`);
+    assert.deepEqual(first, stoppedAt(pf.elefanGa, ENDLESS, first.iter));
+  } finally {
+    fits.terminate();
+    Object.defineProperty(globalThis, "SharedArrayBuffer", shared);
+  }
 });
 
 test("a worker that fails rejects the fit", async () => {
@@ -208,6 +229,8 @@ test("stopping elefanRsa and elefanSa early keeps the result so far", async () =
   assert.equal(rsa.cancelled, true);
   const scored = rsa.scoreMat.data.filter((v) => !Number.isNaN(v)).length;
   assert.ok(scored >= 5 && scored < 10 ** 6, `${scored} cells scored`);
+  assert.deepEqual(rsa, stoppedAt(pf.elefanRsa, big, progress.seen.length));
+  assert.ok(progress.seen.length < 10_000, `stopped after ${progress.seen.length} cells`);
 
   stop = new AbortController();
   progress = afterProgress(5, stop);
@@ -218,6 +241,9 @@ test("stopping elefanRsa and elefanSa early keeps the result so far", async () =
   );
   assert.equal(sa.stop, "cancelled");
   assert.ok(sa.iter >= 5, `${sa.iter} steps`);
+  assert.equal(progress.seen.length, sa.iter);
+  assert.ok(sa.iter < 10_000, `stopped after ${sa.iter} steps`);
+  assert.deepEqual(sa, stoppedAt(pf.elefanSa, { ...SA, maxit: 1e9 }, sa.iter));
   fits.terminate();
 });
 

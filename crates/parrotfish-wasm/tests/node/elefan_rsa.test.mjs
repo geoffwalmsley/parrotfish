@@ -25,6 +25,7 @@ import {
   rNumber,
   sameBits,
   sameError,
+  stepped,
 } from "./reference.mjs";
 
 const outputs = join(reference, "output/elefan");
@@ -150,6 +151,10 @@ function compare(rust, cells, dir) {
   return { problems, exact, closeCount };
 }
 
+// Run step-wise too (ElefanRsaRun, #59) unless they are among the slower: bit for bit the fit
+// and the progress of one call.
+const NOT_STEPPED = new Set(["elefan_vignette_cross", "elefan_default_k"]);
+
 for (const c of cases) {
   test(`elefanRsa ${c.case}`, (t) => {
     const dir = join(outputs, c.case);
@@ -163,12 +168,16 @@ for (const c of cases) {
     const rMessage = rError(dir);
     if (rMessage !== undefined) {
       assert.throws(() => pf.elefanRsa(lfq, { ...options, progress }), (e) => sameError(e, rMessage));
+      assert.throws(() => stepped(pf.ElefanRsaRun, lfq, options), (e) => sameError(e, rMessage));
       t.diagnostic(`both stop: ${rMessage}`);
       lfq.free();
       return;
     }
     const rust = pf.elefanRsa(lfq, { ...options, progress });
     assert.equal(rust.cancelled, false);
+    if (!NOT_STEPPED.has(c.case)) {
+      assert.deepEqual(stepped(pf.ElefanRsaRun, lfq, options), { result: rust, steps: cells });
+    }
     const { problems, exact, closeCount } = compare(rust, cells, dir);
     assert.deepEqual(problems.slice(0, 10), []);
     total.cases += 1;

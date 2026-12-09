@@ -1,7 +1,7 @@
 // The messages between ElefanWorker (elefan-client.js) and the ELEFAN worker
-// (elefan-protocol.js). There is no "cancel" message: a fit is one synchronous WebAssembly call,
-// so the worker reads no message until it ends. The main thread cancels by terminating the
-// worker, or stops early through the shared `stop` flag.
+// (elefan-protocol.js). The worker runs a fit a step at a time and returns to its event loop
+// between steps, so it reads a "stop" message during the fit, and then posts the result so far.
+// The main thread cancels at once by terminating the worker.
 
 import type {
   ElefanGaOptions,
@@ -43,11 +43,15 @@ export interface StartMessage<M extends ElefanMethod = ElefanMethod> {
   method?: M;
   lfq: LfqArraysInput;
   options: ElefanFits[M]["options"];
-  /**
-   * A flag on a SharedArrayBuffer: the main thread sets element 0 to a value other than 0
-   * (`Atomics.store`) to stop the fit after the current step, keeping the result so far.
-   */
-  stop?: Int32Array;
+}
+
+/**
+ * Main thread to worker: stop the fit `id` after the step the worker is in, and post its result
+ * so far (as the fit's `progress` returning `false` would give). Ignored once the fit has ended.
+ */
+export interface StopMessage {
+  type: "stop";
+  id: number;
 }
 
 /** Worker to main thread: a step of the fit is done (what its `progress` function gets). */
@@ -79,7 +83,7 @@ export interface ErrorMessage {
   error: PostedError;
 }
 
-export type ToWorkerMessage = StartMessage;
+export type ToWorkerMessage = StartMessage | StopMessage;
 export type FromWorkerMessage = ProgressMessage | ResultMessage | ErrorMessage;
 
 /** Where the worker serves fits: a worker's global scope, or Node.js's `parentPort`. */
@@ -89,8 +93,9 @@ export interface WorkerScope {
 }
 
 /**
- * Serves fits on `scope`: every "start" message runs its method's fit once `ready` resolves,
- * posting "progress" after each step, then "result" or "error".
+ * Serves fits on `scope`: every "start" message runs its method's fit once `ready` resolves, a
+ * step at a time (`ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`), posting "progress" after each
+ * step, then "result" or "error"; a "stop" message ends the fit with the result so far.
  */
 export function serveElefan(
   api: typeof import("./parrotfish_wasm.js"),

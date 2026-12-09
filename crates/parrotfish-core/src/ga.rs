@@ -23,6 +23,8 @@
 //! `parallel`. Fitness evaluation is in one place (`evaluate`), between the draws, so
 //! [`ga_parallel`] evaluates each generation on rayon's thread pool (with the crate's
 //! `parallel` feature, on native targets) with the same draws and results as [`ga`].
+//! [`GaRun`] is the same loop a generation at a time, for a caller that stops between
+//! generations (a Web Worker, #59); [`ga`] is a `GaRun` stepped to its end.
 //!
 //! The fitness is maximised. A missing value (R's `NA`) is NaN: an individual whose fitness is
 //! NaN is evaluated (again) at the next generation, as in R.
@@ -519,7 +521,8 @@ where
     )
 }
 
-/// [`ga`]'s loop, with `evaluate(pop, fit)` filling in the missing fitness of a generation.
+/// [`ga`]'s loop, with `evaluate(pop, fit)` filling in the missing fitness of a generation: a
+/// [`GaRun`] stepped to its end.
 fn ga_with<E, M>(
     mut evaluate: E,
     lower: &[f64],
@@ -532,26 +535,135 @@ where
     E: FnMut(&[Vec<f64>], &mut [f64]) -> Result<()>,
     M: GaMonitor + ?Sized,
 {
-    options.check(lower, upper)?;
-    let (pop_size, nvars) = (options.pop_size, lower.len());
-    let elitism = options.elitism();
+    let mut run = GaRun::new(lower, upper, options, rng)?;
+    while run.step_with(&mut evaluate, rng, monitor)?.is_none() {}
+    Ok(run.result().expect("a generation was evaluated"))
+}
 
-    // colnames(fitnessSummary) <- names(gaSummary(rnorm(10))): 10 normals, 20 draws
-    rng.skip_norm_rand(10);
-    let mut pop = population(rng, pop_size, lower, upper);
-    let mut fit = vec![f64::NAN; pop_size]; // Fitness <- rep(NA, popSize)
-    let mut summary: Vec<GaSummary> = Vec::new();
-    let mut best: Vec<f64> = Vec::new();
-    let mut run = 1; // object@run starts at 1
-    let mut iter = 0;
-    let stop;
+/// [`ga`] one generation at a time, so a caller can stop between generations without a
+/// monitor: a Web Worker returns to JavaScript's event loop between them to read a message
+/// (#59). Stepped to its end, a run is [`ga`]'s bit for bit (which is a `GaRun` stepped to its
+/// end); stopped after generation `k`, it is the run `maxiter = k` gives, the result of
+/// [`GaStop::Cancelled`].
+///
+/// The population, its fitness, the summary and the stopping state are carried between steps;
+/// the generator is the caller's, passed to each step, so the caller must pass the same one,
+/// untouched, to every step. A generation is bred from the last one (selection, crossover,
+/// mutation, elitism: `R/ga.R`, lines 322-371) at the start of the next step, not at the end
+/// of its own, so a run stopped between steps has drawn what `maxiter` set to its last
+/// generation would.
+#[derive(Debug, Clone)]
+pub struct GaRun {
+    options: GaOptions,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    /// The population: the first, drawn by [`GaRun::new`], then the last generation.
+    pop: Vec<Vec<f64>>,
+    /// Its fitness (NaN where missing).
+    fit: Vec<f64>,
+    summary: Vec<GaSummary>,
+    /// `fitnessSummary[, "max"]`, for `garun`.
+    best: Vec<f64>,
+    /// `object@run`.
+    run: usize,
+    /// `object@iter`: the generations evaluated.
+    iter: usize,
+    /// Why the run stopped, once a stopping rule (or the monitor) stopped it.
+    stop: Option<GaStop>,
+}
 
-    loop {
-        iter += 1;
-        evaluate(&pop, &mut fit)?;
+impl GaRun {
+    /// Checks the settings ([`GaOptions::check`]), then draws what `ga()` draws before its
+    /// first generation (`R/ga.R`, lines 181 and 217): `rnorm(10)`, 20 draws, to name the
+    /// summary's columns, and the first population ([`population`]).
+    ///
+    /// # Errors
+    /// [`GaOptions::check`]'s.
+    pub fn new(lower: &[f64], upper: &[f64], options: &GaOptions, rng: &mut RRng) -> Result<Self> {
+        options.check(lower, upper)?;
+        // colnames(fitnessSummary) <- names(gaSummary(rnorm(10))): 10 normals, 20 draws
+        rng.skip_norm_rand(10);
+        let pop = population(rng, options.pop_size, lower, upper);
+        Ok(Self {
+            options: *options,
+            lower: lower.to_vec(),
+            upper: upper.to_vec(),
+            fit: vec![f64::NAN; options.pop_size], // Fitness <- rep(NA, popSize)
+            pop,
+            summary: Vec::new(),
+            best: Vec::new(),
+            run: 1, // object@run starts at 1
+            iter: 0,
+            stop: None,
+        })
+    }
+
+    /// Runs the next generation, as [`ga`] runs it, with the fitness evaluated in order:
+    /// breeds it from the last one (none before the first), evaluates its fitness where
+    /// missing, adds it to the summary, shows it to `monitor` and checks the stopping rules.
+    /// Returns why the run stopped, once it has; a step after that does nothing and returns
+    /// the same.
+    ///
+    /// # Errors
+    /// As [`ga`]: the fitness function's, and [`Error::NoFitness`]. The run cannot go on after
+    /// an error.
+    pub fn step<F, M>(
+        &mut self,
+        fitness: F,
+        rng: &mut RRng,
+        monitor: &mut M,
+    ) -> Result<Option<GaStop>>
+    where
+        F: Fn(&[f64]) -> Result<f64>,
+        M: GaMonitor + ?Sized,
+    {
+        self.step_with(|pop, fit| evaluate(&fitness, pop, fit), rng, monitor)
+    }
+
+    /// [`GaRun::step`], with the fitness evaluated as [`ga_parallel`] evaluates it.
+    ///
+    /// # Errors
+    /// As [`GaRun::step`].
+    pub fn step_parallel<F, M>(
+        &mut self,
+        fitness: F,
+        rng: &mut RRng,
+        monitor: &mut M,
+    ) -> Result<Option<GaStop>>
+    where
+        F: Fn(&[f64]) -> Result<f64> + Sync,
+        M: GaMonitor + ?Sized,
+    {
+        self.step_with(
+            |pop, fit| evaluate_parallel(&fitness, pop, fit),
+            rng,
+            monitor,
+        )
+    }
+
+    /// One generation of `ga()`'s loop (`R/ga.R`, lines 221-373), with `evaluate`.
+    fn step_with<E, M>(
+        &mut self,
+        mut evaluate: E,
+        rng: &mut RRng,
+        monitor: &mut M,
+    ) -> Result<Option<GaStop>>
+    where
+        E: FnMut(&[Vec<f64>], &mut [f64]) -> Result<()>,
+        M: GaMonitor + ?Sized,
+    {
+        if self.stop.is_some() {
+            return Ok(self.stop);
+        }
+        if self.iter > 0 {
+            self.breed(rng)?;
+        }
+        self.iter += 1;
+        let iter = self.iter;
+        evaluate(&self.pop, &mut self.fit)?;
 
         // fitnessSummary[iter,] <- gaSummary(object@fitness): over na.exclude(fitness)
-        let present: Vec<f64> = fit.iter().copied().filter(|f| !f.is_nan()).collect();
+        let present: Vec<f64> = self.fit.iter().copied().filter(|f| !f.is_nan()).collect();
         if present.is_empty() {
             return Err(Error::NoFitness { iter });
         }
@@ -559,48 +671,54 @@ where
             max: r_max(&present), // fivenum(x)[5]
             mean: rnum::mean(&present),
         };
-        summary.push(s);
-        best.push(s.max);
+        self.summary.push(s);
+        self.best.push(s.max);
         if iter > 1 {
-            run = garun(&best);
+            self.run = garun(&self.best);
         }
 
         let flow = monitor.generation(&GaGeneration {
             iter,
-            maxiter: options.maxiter,
+            maxiter: self.options.maxiter,
             summary: s,
-            run,
-            population: &pop,
-            fitness: &fit,
+            run: self.run,
+            population: &self.pop,
+            fitness: &self.fit,
         });
 
         // check stopping criteria
-        if run >= options.run {
-            stop = GaStop::Run;
-            break;
-        }
-        if s.max >= options.max_fitness {
-            stop = GaStop::MaxFitness;
-            break;
-        }
-        if iter == options.maxiter {
-            stop = GaStop::MaxIter;
-            break;
-        }
-        if flow.is_break() {
-            stop = GaStop::Cancelled;
-            break;
-        }
+        self.stop = if self.run >= self.options.run {
+            Some(GaStop::Run)
+        } else if s.max >= self.options.max_fitness {
+            Some(GaStop::MaxFitness)
+        } else if iter == self.options.maxiter {
+            Some(GaStop::MaxIter)
+        } else if flow.is_break() {
+            Some(GaStop::Cancelled)
+        } else {
+            None
+        };
+        Ok(self.stop)
+    }
+
+    /// The next generation from the last (`R/ga.R`, lines 322-371): selection, crossover,
+    /// mutation and elitism. The draws `ga()` makes after a generation that does not stop it.
+    fn breed(&mut self, rng: &mut RRng) -> Result<()> {
+        let options = &self.options;
+        let (pop_size, nvars) = (options.pop_size, self.lower.len());
+        let elitism = options.elitism();
+        let (lower, upper) = (&self.lower, &self.upper);
+        let (pop, fit) = (&mut self.pop, &mut self.fit);
 
         // ord <- order(Fitness, decreasing = TRUE)
-        let ord = order(&fit, true);
+        let ord = order(fit, true);
         let pop_sorted: Vec<Vec<f64>> = ord.iter().map(|&i| pop[i].clone()).collect();
         let fit_sorted: Vec<f64> = ord.iter().map(|&i| fit[i]).collect();
 
         // selection: the selected individuals keep their fitness
-        let sel = ls_selection(rng, &fit)?;
-        pop = sel.iter().map(|&i| pop[i].clone()).collect();
-        fit = sel.iter().map(|&i| fit[i]).collect();
+        let sel = ls_selection(rng, fit)?;
+        *pop = sel.iter().map(|&i| pop[i].clone()).collect();
+        *fit = sel.iter().map(|&i| fit[i]).collect();
 
         // crossover: mating <- matrix(sample(1:(2*nmating), size = (2*nmating)), ncol = 2)
         if options.pcrossover > 0.0 {
@@ -640,7 +758,7 @@ where
         // elitism: ord <- order(object@fitness, na.last = TRUE);
         // u <- which(!duplicated(PopSorted, margin = 1))
         if elitism > 0 {
-            let ord = order(&fit, false);
+            let ord = order(fit, false);
             let u = not_duplicated(&pop_sorted);
             for e in 0..elitism {
                 if let Some(&ue) = u.get(e) {
@@ -653,40 +771,77 @@ where
                 }
             }
         }
+        Ok(())
     }
 
-    // object@fitnessValue <- max(object@fitness, na.rm = TRUE)
-    let fitness_value = r_max(&fit);
-    #[allow(clippy::float_cmp)] // which(object@fitness == object@fitnessValue)
-    let mut solution: Vec<Vec<f64>> = (0..pop_size)
-        .filter(|&i| fit[i] == fitness_value)
-        .map(|i| pop[i].clone())
-        .collect();
-    if solution.len() > 1 {
-        // unique(round(solution/eps)*eps, margin = 1); R's round() takes halves to even
-        let rounded: Vec<Vec<f64>> = solution
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|x| (x / GA_EPS).round_ties_even() * GA_EPS)
-                    .collect()
-            })
-            .collect();
-        solution = not_duplicated(&rounded)
-            .into_iter()
-            .map(|i| rounded[i].clone())
-            .collect();
+    /// The generations evaluated so far (`object@iter`).
+    #[must_use]
+    pub fn iter(&self) -> usize {
+        self.iter
     }
 
-    Ok(Ga {
-        iter,
-        stop,
-        fitness_value,
-        solution: to_array(&solution, nvars),
-        population: to_array(&pop, nvars),
-        fitness: fit,
-        summary,
-    })
+    /// Why the run stopped, once a stopping rule (or a monitor) has stopped it.
+    #[must_use]
+    pub fn stop(&self) -> Option<GaStop> {
+        self.stop
+    }
+
+    /// The last generation evaluated, as a monitor sees it; `None` before the first step.
+    #[must_use]
+    pub fn generation(&self) -> Option<GaGeneration<'_>> {
+        Some(GaGeneration {
+            iter: self.iter,
+            maxiter: self.options.maxiter,
+            summary: *self.summary.last()?,
+            run: self.run,
+            population: &self.pop,
+            fitness: &self.fit,
+        })
+    }
+
+    /// The result so far (`R/ga.R`, lines 375-422): [`ga`]'s once the run has stopped; before
+    /// that, [`GaStop::Cancelled`], the result `maxiter` set to the last generation would
+    /// give. `None` before the first step, with no generation evaluated.
+    #[must_use]
+    pub fn result(&self) -> Option<Ga> {
+        if self.iter == 0 {
+            return None;
+        }
+        let (pop, fit) = (&self.pop, &self.fit);
+        let nvars = self.lower.len();
+        // object@fitnessValue <- max(object@fitness, na.rm = TRUE)
+        let fitness_value = r_max(fit);
+        #[allow(clippy::float_cmp)] // which(object@fitness == object@fitnessValue)
+        let mut solution: Vec<Vec<f64>> = (0..pop.len())
+            .filter(|&i| fit[i] == fitness_value)
+            .map(|i| pop[i].clone())
+            .collect();
+        if solution.len() > 1 {
+            // unique(round(solution/eps)*eps, margin = 1); R's round() takes halves to even
+            let rounded: Vec<Vec<f64>> = solution
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|x| (x / GA_EPS).round_ties_even() * GA_EPS)
+                        .collect()
+                })
+                .collect();
+            solution = not_duplicated(&rounded)
+                .into_iter()
+                .map(|i| rounded[i].clone())
+                .collect();
+        }
+
+        Some(Ga {
+            iter: self.iter,
+            stop: self.stop.unwrap_or(GaStop::Cancelled),
+            fitness_value,
+            solution: to_array(&solution, nvars),
+            population: to_array(pop, nvars),
+            fitness: fit.clone(),
+            summary: self.summary.clone(),
+        })
+    }
 }
 
 /// An index R drew (at most `2 * nmating`).
@@ -1087,5 +1242,93 @@ mod tests {
         assert!(matches!(a, Err(Error::InvalidMovingAverage(_))), "{a:?}");
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
         assert_eq!(rng_a.state(), rng_b.state());
+    }
+
+    #[test]
+    fn a_stepped_run_is_ga_bit_for_bit() {
+        let options = GaOptions {
+            pop_size: 30,
+            maxiter: 25,
+            run: 25,
+            ..GaOptions::default()
+        };
+        let (lower, upper) = ([0.0, -1.0, 0.25], [1.0, 2.0, 0.25]);
+        let (mut seen_a, mut seen_b) = (Vec::new(), Vec::new());
+        let mut rng_a = RRng::set_seed(59).unwrap();
+        let a = ga(
+            sphere,
+            &lower,
+            &upper,
+            &options,
+            &mut rng_a,
+            &mut watch(&mut seen_a),
+        )
+        .unwrap();
+        let mut rng_b = RRng::set_seed(59).unwrap();
+        let mut run = GaRun::new(&lower, &upper, &options, &mut rng_b).unwrap();
+        assert!(run.generation().is_none() && run.result().is_none());
+        let mut monitor = watch(&mut seen_b);
+        let stop = loop {
+            if let Some(stop) = run.step(sphere, &mut rng_b, &mut monitor).unwrap() {
+                break stop;
+            }
+            assert_eq!(run.generation().unwrap().iter, run.iter());
+        };
+        drop(monitor);
+        assert_eq!((stop, run.stop()), (a.stop, Some(a.stop)));
+        let b = run.result().unwrap();
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert_eq!(seen_a, seen_b);
+        assert_eq!(rng_a.state(), rng_b.state());
+        // a step after the end does nothing
+        assert_eq!(
+            run.step(sphere, &mut rng_b, &mut NoMonitor),
+            Ok(Some(a.stop))
+        );
+        assert_eq!(rng_a.state(), rng_b.state());
+    }
+
+    #[test]
+    fn a_run_stopped_between_steps_is_a_shorter_run() {
+        let options = GaOptions {
+            pop_size: 30,
+            maxiter: 40,
+            run: 40,
+            ..GaOptions::default()
+        };
+        let (lower, upper) = ([0.0, 0.0], [1.0, 2.0]);
+        let mut rng = RRng::set_seed(7).unwrap();
+        let mut run = GaRun::new(&lower, &upper, &options, &mut rng).unwrap();
+        for _ in 0..6 {
+            assert_eq!(
+                run.step_parallel(sphere, &mut rng, &mut NoMonitor),
+                Ok(None)
+            );
+        }
+        let stopped = run.result().unwrap();
+        assert_eq!((stopped.iter, stopped.stop), (6, GaStop::Cancelled));
+
+        let mut rng6 = RRng::set_seed(7).unwrap();
+        let short = ga(
+            sphere,
+            &lower,
+            &upper,
+            &GaOptions {
+                maxiter: 6,
+                ..options
+            },
+            &mut rng6,
+            &mut NoMonitor,
+        )
+        .unwrap();
+        assert_eq!(short.stop, GaStop::MaxIter);
+        assert_eq!(
+            Ga {
+                stop: GaStop::Cancelled,
+                ..short
+            },
+            stopped
+        );
+        assert_eq!(rng.state(), rng6.state());
     }
 }

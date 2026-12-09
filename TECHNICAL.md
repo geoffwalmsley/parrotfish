@@ -65,11 +65,11 @@ crates/
     src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
     src/par.rs                the parallel feature: rayon's map, or a sequential one (see "Performance")
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
-    src/ga.rs                 ga: GA 3.2.5's genetic algorithm (ga.R and its C++ operators)
+    src/ga.rs                 ga, GaRun: GA 3.2.5's genetic algorithm (ga.R and its C++ operators), whole or a generation at a time
     src/roptim.rs             optimize (Brent_fmin) and optim_bfgs (vmmin): R's optimisers
     src/rlinalg.rs            R's dense linear algebra on small matrices (%*%, var, chol, chol2inv, det, backsolve; eigen and svd by Jacobi)
     src/ks.rs                 ks 1.15.3's Hpi and kde, and mvtnorm's dmvnorm, as bootSummary calls them
-    src/gensa.rs              gensa: GenSA 1.1.15's simulated annealing (Engine.cpp) and its ran2
+    src/gensa.rs              gensa, GenSaRun: GenSA 1.1.15's simulated annealing (Engine.cpp), whole or a step at a time, and its ran2
     src/gensa/lbfgsb.rs       L-BFGS-B as GenSA runs it (Utils.cpp's setulb), with LINPACK's dpofa and dtrsl
     src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
     src/error.rs              Error, the crate's error type
@@ -87,9 +87,9 @@ crates/
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
       fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R); score, FitScore
-      ga.rs                   elefan_ga (ELEFAN_GA.R)
-      rsa.rs                  elefan: response surface analysis and K-scan (ELEFAN.R)
-      sa.rs                   elefan_sa (ELEFAN_SA.R)
+      ga.rs                   elefan_ga, ElefanGaRun (ELEFAN_GA.R)
+      rsa.rs                  elefan, ElefanRun: response surface analysis and K-scan (ELEFAN.R)
+      sa.rs                   elefan_sa, ElefanSaRun (ELEFAN_SA.R)
       boot.rs                 elefan_ga_boot: bootstrapped ELEFAN_GA (ELEFAN_GA_boot.R, bootFits)
       boot_summary.rs         boot_summary, unwrap_circular (lfqBoot_internal.R: bootSummary, bootKde)
     src/mortality/            natural and total mortality
@@ -122,16 +122,16 @@ crates/
     src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
       restructure.rs          lfqRestructure
       fit_curves.rs           lfqFitCurves
-      rsa.rs                  elefanRsa (ELEFAN), its grid, method and progress callback
-      ga.rs                   elefanGa (ELEFAN_GA), its progress callback and the seed
-      sa.rs                   elefanSa (ELEFAN_SA), its clock, progress callback and the seed
+      rsa.rs                  elefanRsa (ELEFAN), its grid, method and progress callback; ElefanRsaRun
+      ga.rs                   elefanGa (ELEFAN_GA), its progress callback and the seed; ElefanGaRun
+      sa.rs                   elefanSa (ELEFAN_SA), its clock, progress callback and the seed; ElefanSaRun
       params.rs               the growth parameters and their bounds as objects
-      progress.rs             JsProgress: a progress callback that may stop a fit, or throw
+      progress.rs             JsProgress: a progress callback that may stop a fit, or throw; Stepped
     src/error.rs              errors as ParrotfishError, with their kind
     src/convert.rs            JavaScript values to Rust and back
     js/                       the Web Worker, copied into pkg/ by `npm run build:web`
       elefan-worker.js        the worker's entry point (the web build)
-      elefan-protocol.js      the worker side: runs a start message's fit, posts progress, result, error
+      elefan-protocol.js      the worker side: runs a start message's fit step by step, posts progress, result, error; reads stop
       elefan-client.js        ElefanWorker and ElefanGaWorker, the main-thread side: fit, cancel, stop early
       *.d.ts                  their TypeScript types, and the message protocol
     tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
@@ -809,9 +809,24 @@ population and its fitness. Returning `ControlFlow::Break(())` stops the run the
 `GaStop::Cancelled`; the result is exactly that of a run with `maxiter` set to that generation
 (a unit test checks). Python's `fit_ga` calls a `progress` callback and checks for Ctrl-C (see
 "Python API", "The seed, progress and Ctrl-C"). JavaScript's `elefanGa` takes the same
-`progress` (returning `false` stops); its Web Worker posts the progress, and stops early when a
-shared flag is set (see "Fitting in a Web Worker"). A generation of `ELEFAN_GA` with
+`progress` (returning `false` stops); its Web Worker posts the progress, and stops early on a
+`stop` message (see "Fitting in a Web Worker"). A generation of `ELEFAN_GA` with
 `popSize = 100` takes milliseconds, so cancelling between generations is prompt.
+
+`ga::GaRun` is the same loop a generation at a time (#59), for a caller that stops between
+generations without a monitor (the Web Worker, which returns to its event loop between them).
+It carries the population, its fitness, the summary, `best`, the `run` count and the stop
+between calls; the generator is the caller's, passed to each step. `ga()` is a `GaRun` stepped
+to its end, so the two are the same code. Each step breeds the generation from the last one
+(selection, crossover, mutation, elitism) at its start, then evaluates and summarises it, calls
+the monitor and checks the stopping rules: so a run stopped between steps has made exactly the
+draws of a run with `maxiter` set to its last generation, and `GaRun::result` gives that run's
+result with `GaStop::Cancelled`. `elefan::ElefanGaRun` wraps it with what `ELEFAN_GA` sets up
+(the bounds, the restructured data, the generator seeded with `seed`) and owns them, so the
+WebAssembly binding can keep it between calls; `finish()` before any step runs the first
+generation. Unit tests check that a stepped run equals `ga()` and `elefan_ga` bit for bit
+(result, every generation the monitor sees, the generator's state), and that one stopped
+between steps equals a run stopped by the monitor at the same generation.
 
 ## lfqCreate
 
@@ -1112,7 +1127,16 @@ A unit test checks that the hook sees every cell with the values of the whole fi
 stopped fit keeps the cells reached. A cell takes one `optimise` (about 15 scores) or one lookup
 of the cross method, well under a millisecond on the reference data, so cancelling between
 cells is prompt. With the `parallel` feature (as in Python), the hook sees a batch's cells
-together once the batch is scored (see "Performance"), still within milliseconds. Python's `fit_rsa` and JavaScript's `elefanRsa` call a `progress` callback here
+together once the batch is scored (see "Performance"), still within milliseconds.
+
+`elefan::ElefanRun` is the fit a cell at a time (#59), for a caller that stops between cells
+without a hook (the Web Worker). It owns the grid, the restructured data, the cross method's
+bin and the `ESP` and `t_anchor` matrices; `step()` scores the next cell in R's order and returns
+the `ElefanProgress` the hook would get, and `finish()` gives steps 6 to 8 over the cells
+scored, `cancelled` when some are not (with none scored, it scores the first). `elefan` and
+`elefan_with_progress` run an `ElefanRun` through its cells (in parallel batches with the
+`parallel` feature), so the code is shared; a unit test checks that a stepped fit equals the
+whole fit and a hook-stopped one bit for bit. Python's `fit_rsa` and JavaScript's `elefanRsa` call a `progress` callback here
 (see "Python API" and "WebAssembly API").
 
 ### R's optimize (roptim)
@@ -1294,6 +1318,18 @@ step, the temperature, the evaluations so far and the best fit so far. Returning
 `ControlFlow::Break(())` stops the run with `SaStop::Cancelled`, and the result is the best fit
 so far. A step of `ELEFAN_SA` is one Markov chain of 2n evaluations plus a local search of up
 to about 100 to 600 (milliseconds), so cancelling between steps is prompt.
+
+`gensa::GenSaRun` and `elefan::ElefanSaRun` are the run a temperature step at a time (#59), for
+a caller that stops between steps without a hook (the Web Worker). `Engine::startSearch`'s
+main loop becomes `Engine::step`: its locals (`eMiniMarkov`, `indexNoEminiUpdate`,
+`indexTolEminiUpdate`, `xMiniMarkov` and the counter `i`) are fields of the engine, and a
+re-annealing (`goto L2435` with `i = 0`) goes on within the step. The engine owns the function,
+as an `Objective` (any closure, or `ElefanSaRun`'s cost, which keeps the score trace), and its
+clock (a `BoxedClock`). `gensa` and `elefan_sa_with` step a run to its end, calling their hook
+between steps where `startSearch` called it, so the code is shared. Stopped between steps, a run
+gives the best fit so far with `SaStop::Cancelled`, the result of a hook stopping it at the
+same step; with no step run, the starting point's. Unit tests check both bit for bit, with
+re-annealing in the run (`a_stepped_run_is_gensa_bit_for_bit`).
 
 ### Acceptance (#10, option C)
 
@@ -1862,6 +1898,7 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `{ iter, stop, bestFitness, meanFitness, solution, population, fitness }` (in the same object) | `Ga` | `fit` (not returned by R): `iter`, `summary[, c("max", "mean")]`, `solution`, `population`, `fitness` |
 | `elefanSa(lfq, { seasonalised, initPar, lowPar, upPar, saTime, maxit, nbStopImprovement, saTemp, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_sa_with` | `ELEFAN_SA(lfq, seasonalised, init_par, low_par, up_par, SA_time, maxit, nb.stop.improvement, SA_temp, MA, addl.sqrt, agemax, flagging.out)`; `seed` is GenSA's |
 | `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, iter, stop, scoreTrace }` | `ElefanSa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the score of each evaluation (`plot.score`'s data) |
+| `new ElefanRsaRun(lfq, options)`, `new ElefanGaRun(lfq, options)`, `new ElefanSaRun(lfq, options)`; `run.step()`, `run.done`, `run.finish()` (`ElefanGaRun`: `run.seed`) | `elefan::ElefanRun`, `elefan::ElefanGaRun`, `elefan::ElefanSaRun` | the same fits a step at a time (#59; see "Fitting in a Web Worker") |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -1947,6 +1984,25 @@ stops on `false`). `elefanRsa` and `elefanSa` (#61) reuse `params.rs` and the re
 and scoring options of `elefanGa`, and return their estimates flat and as `par` in the same
 shape.
 
+Each fit also has a class that runs it a step at a time (#59): `ElefanRsaRun` (a cell),
+`ElefanGaRun` (a generation) and `ElefanSaRun` (a temperature step), wrapping the core's
+`ElefanRun`, `ElefanGaRun` and `ElefanSaRun`. The constructor takes the function's options
+(`progress` is rejected: `step()` returns it instead) and sets the fit up, failing where the
+function fails before its first step; `ElefanGaRun` draws a seed when none is given and
+reports it as `seed`, and `ElefanSaRun` measures `saTime` with `performance.now()`. `step()`
+runs the next step and returns the object `progress` would get after it, or `undefined` where
+`progress` would not be called (once the fit has stopped, and after an `ElefanSaRun` step that
+stopped it, as GenSA calls no hook then). `done` says whether the fit has stopped by its own
+rules. `finish()` returns the result: the function's, bit for bit, once `done` (for
+`ElefanSaRun` with the same time limit, which counts the time between steps too); before that,
+the result `progress` returning `false` after the last step gives (`stop` `"cancelled"`, or
+`cancelled` `true`). `ElefanRsaRun` and `ElefanGaRun` run their first step if none has run, so
+the result has one. After `finish()`, or an error in a step, the run takes no more steps (it
+throws an `InvalidArgument` `ParrotfishError`); `free()` releases it. The Node tests run every
+reference case of `elefan_ga`, `elefan` and `elefansa` step-wise too, but for the three or so
+slowest of each family, and check that the result and the steps' progress equal the
+function's (which is checked against R).
+
 ### Fitting in a Web Worker
 
 A fit is one synchronous WebAssembly call: `ELEFAN_GA` with TropFishR's defaults takes a third
@@ -1961,9 +2017,11 @@ so it is tested with the bindings:
 - `elefan-protocol.js`, the worker side (`serveElefan(api, scope, ready)`; `serveElefanGa` is
   the same function, under its name from before #61): for each `start` message it runs the
   message's `method`, `"rsa"`, `"ga"` (the default) or `"sa"`, as
-  `elefanRsa`, `elefanGa` or `elefanSa(LfqData.fromArrays(lfq), options)`, with a `progress`
-  function that posts a `progress` message per step (a cell, a generation, a temperature
-  step), then posts `result` or `error`; an unknown method is an `error`. It takes the module
+  `new ElefanRsaRun`, `ElefanGaRun` or `ElefanSaRun(LfqData.fromArrays(lfq), options)`, a step
+  at a time, posting a `progress` message per step (a cell, a generation, a temperature step)
+  with what `step()` returned, then `result` (`finish()`) or `error`; an unknown method is an
+  `error`. Between steps it returns to its event loop (below), so it reads a `stop` message
+  during the fit. It takes the module
   as an argument, so the Node.js tests run it on the `--target nodejs` build in a
   `worker_threads` worker.
 - `elefan-client.js`, the main-thread side: `new ElefanWorker(() => new Worker(...))`, then
@@ -1973,31 +2031,41 @@ so it is tested with the bindings:
   runs rejects (make another `ElefanWorker` to fit in parallel). Errors come back as `Error`s
   with their `name` and `kind`. It takes a Web Worker or a Node.js `Worker`.
 
-The messages (`elefan-protocol.d.ts`) are `start` (`id`, `method`, `lfq` as arrays, `options`
-without `progress`, a function, which a structured clone cannot copy, and an optional `stop`
-flag) to the worker, and `progress` (with the fit's progress object as `progress`), `result`
+The messages (`elefan-protocol.d.ts`) are `start` (`id`, `method`, `lfq` as arrays, and
+`options` without `progress`, a function, which a structured clone cannot copy) and `stop`
+(`id`) to the worker, and `progress` (with the fit's progress object as `progress`), `result`
 and `error` (each with the fit's `id`) back; the client's `onProgress` takes the place of
 `progress`. Before #61 a `progress` message carried `generation`; only the client read it, and
-`ElefanGaWorker`'s API is unchanged. There is no `cancel` message: the worker reads no message
-while a fit runs. Ending a fit early from the main thread needs either a flag the worker can
-read during the call, a `SharedArrayBuffer`, or a fit split into steps that return to the
-worker's event loop between generations. Browsers give `SharedArrayBuffer` only to
-cross-origin isolated pages, which need the `Cross-Origin-Opener-Policy` and
-`Cross-Origin-Embedder-Policy` headers that static hosts such as GitHub Pages cannot set
-(#25). Splitting the fit would need the core's `ga()` to save and resume its state
-(population, fitness, generator, `run` count) between calls. So the client does two things:
+`ElefanGaWorker`'s API is unchanged.
+
+Before #59 a fit was one synchronous call (`elefanGa` with a `progress` function), so the
+worker read no message until it ended, and stopping early needed a flag it could read during
+the call: a `SharedArrayBuffer`, which browsers give only to cross-origin isolated pages, whose
+`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers static hosts such as
+GitHub Pages cannot set (#25). Now the worker runs the fit a step at a time (the run classes
+above) and returns to its event loop between steps, at least every 10 milliseconds
+(`SLICE_MS`) and once before the first step, so it reads a `stop` message (setting a flag the
+loop checks) whatever the host: no `SharedArrayBuffer`, no special headers. It returns to the
+event loop with `setImmediate` where there is one (Node.js, where a `MessagePort` can run
+hundreds of its own messages before another port's, so a loop of MessageChannel messages
+starved `parentPort` for seconds in the tests), else a `MessageChannel` (browsers, which do not
+throttle it as they do nested `setTimeout`s), else `setTimeout`: the order React's scheduler
+uses. The steps a slice runs and the yields draw nothing and change no state of the fit, so the
+result is the one-call function's bit for bit (the Node tests check it). So the client does two
+things:
 
 | | Cancel (`signal`) | Stop early (`stopSignal`) |
 | --- | --- | --- |
-| How | Terminates the worker; the next fit makes a new one | Sets a flag on a `SharedArrayBuffer` (`Atomics`), which the worker's `progress` reads each step, returning `false` once it is set |
-| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far: `elefanGa`'s `stop` is `"cancelled"` (that of `maxiter` set to that generation), `elefanSa`'s too (the best fit so far), and `elefanRsa`'s `cancelled` is `true` (the cells reached) |
-| When | At once, even within a step (0.3 ms in Chrome, below) | After the current step (milliseconds) |
-| Needs | Nothing: works on any host and in Node.js | `ElefanWorker.canStopEarly`: `SharedArrayBuffer`, so a cross-origin isolated page, or Node.js |
+| How | Terminates the worker; the next fit makes a new one | Posts a `stop` message, which the worker reads between two steps; it then posts `finish()` |
+| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far, that of the fit's `progress` returning `false` after the last step run: `elefanGa`'s `stop` is `"cancelled"` (that of `maxiter` set to that generation), `elefanSa`'s too (the best fit so far), and `elefanRsa`'s `cancelled` is `true` (the cells reached) |
+| When | At once, even within a step (0.3 ms in Chrome, below) | After the step the worker is in, within a slice (milliseconds); a signal stopped before the fit starts stops it after its first step or so |
+| Needs | Nothing: works on any host and in Node.js | Nothing: works on any host and in Node.js. `ElefanWorker.canStopEarly`, which said whether `SharedArrayBuffer` was there, is now always `true` |
 | Costs | A new worker, which loads and compiles the module again (tens of milliseconds) | |
 
-A page that cannot stop early can still show the best fitness so far from the progress
-messages. A resumable `ga()` would make stopping early work everywhere; it is not needed for
-the web app's first version, and changes the core, so it is left for a ticket of its own.
+The Node tests stop a fit of each method in a worker (`elefanGa` with `SharedArrayBuffer`
+removed from the main thread), and check that the result equals the in-thread function
+stopped by `progress` at the same step, bit for bit. The browser path (`MessageChannel`) has
+not been run in a browser by a test; it is the technique React's scheduler uses there.
 
 Times of `ELEFAN_GA` with TropFishR's defaults (`popSize = 100`, `maxiter = 200`, `run = 50`,
 `MA = 5`), measured 2026-12-09 on an Apple M2 Max (`wasm-pack build --release --target web`;

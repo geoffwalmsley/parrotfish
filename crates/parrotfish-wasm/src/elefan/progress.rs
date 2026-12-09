@@ -36,6 +36,11 @@ impl JsProgress {
         })
     }
 
+    /// Whether there is a callback.
+    pub(crate) fn is_set(&self) -> bool {
+        self.callback.is_some()
+    }
+
     /// No callback.
     pub(crate) fn none() -> Self {
         Self {
@@ -67,4 +72,50 @@ impl JsProgress {
             None => result.map_err(|e| crate::error::core_error(&e)),
         }
     }
+}
+
+/// The fit a step-wise run class holds (`ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`): `None`
+/// once it has finished or failed, when it can take no more steps.
+pub(crate) struct Stepped<T>(Option<T>);
+
+impl<T> Stepped<T> {
+    /// A run made from options with no `progress` callback: a run class returns each step's
+    /// progress from `step()` instead.
+    pub(crate) fn new(run: T, progress: &JsProgress, class: &str) -> Result<Self, JsValue> {
+        if progress.is_set() {
+            return Err(invalid_argument(&format!(
+                "{class} takes no progress option: step() returns each step's progress"
+            )));
+        }
+        Ok(Self(Some(run)))
+    }
+
+    /// Runs `f` on the run; an error ends it, as the core's run cannot go on after one.
+    pub(crate) fn with<R>(
+        &mut self,
+        class: &str,
+        f: impl FnOnce(&mut T) -> parrotfish_core::Result<R>,
+    ) -> Result<R, JsValue> {
+        let run = self.0.as_mut().ok_or_else(|| over(class))?;
+        f(run).map_err(|e| {
+            self.0 = None;
+            crate::error::core_error(&e)
+        })
+    }
+
+    /// Takes the run out, to finish it.
+    pub(crate) fn take(&mut self, class: &str) -> Result<T, JsValue> {
+        self.0.take().ok_or_else(|| over(class))
+    }
+
+    /// The run, to read it.
+    pub(crate) fn get(&self, class: &str) -> Result<&T, JsValue> {
+        self.0.as_ref().ok_or_else(|| over(class))
+    }
+}
+
+fn over(class: &str) -> JsValue {
+    invalid_argument(&format!(
+        "this {class} has finished or failed: it takes no more steps"
+    ))
 }

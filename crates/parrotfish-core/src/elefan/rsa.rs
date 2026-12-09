@@ -271,8 +271,8 @@ pub fn elefan_with(
 }
 
 /// [`elefan`] with both hooks, `observer` after each call of `lfqFitCurves` and `progress` after
-/// each cell, and the cells scored in order or in parallel batches.
-#[allow(clippy::too_many_lines)] // one R function, kept in one piece to read beside the R
+/// each cell, and the cells scored in order or in parallel batches: an [`ElefanRun`] taken
+/// through its cells.
 fn run(
     lfq: &LfqData,
     options: &ElefanOptions,
@@ -280,145 +280,18 @@ fn run(
     mut progress: impl FnMut(&ElefanProgress) -> ControlFlow<()>,
     evaluation: Evaluation,
 ) -> Result<ElefanFit> {
-    let ElefanOptions {
-        c,
-        ts,
-        flagging_out,
-        ..
-    } = *options;
-    // is.na(Linf_fix): a NaN is NA
-    let linf_fix = options.linf_fix.filter(|v| !v.is_nan());
-
-    // if(is.na(Linf_fix) & is.na(Linf_range[1]))
-    //   Linf_range <- seq(classes[n_classes]-5, classes[n_classes]+5, 1)
-    let classes = lfq.mid_lengths();
-    let last = classes[classes.len() - 1];
-    let linf_range = match &options.linf_range {
-        Some(range) if range.first().is_some_and(|v| !v.is_nan()) => range.clone(),
-        _ if linf_fix.is_none() => {
-            seq_by(last - 5.0, last + 5.0, 1.0).expect("finite mid-lengths, ten steps of 1")
-        }
-        _ => Vec::new(), // not used: Linf_fix replaces it
-    };
-
-    // res <- lfqRestructure(res, MA = MA, addl.sqrt = addl.sqrt)
-    let restructured = lfq_restructure(lfq, options.restructure)?;
-
-    // if(!is.na(Linf_fix)) Linfs <- Linf_fix else Linfs <- Linf_range; Ks <- K_range
-    let linfs = linf_fix.map_or(linf_range, |v| vec![v]);
-    let ks = options.k_range.clone().unwrap_or_else(default_k_range);
-    if linfs.is_empty() || ks.is_empty() {
-        return Err(Error::EmptyElefanGrid);
-    }
-
-    let data = FitCurvesData::new(lfq, &restructured)?;
-    let yeardec = lfq.year_decimals();
-    let min_yeardec = yeardec.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_yeardec = yeardec.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-
-    // The bin crossed: with cross.max, which.max(res$rcounts) through
-    // expand.grid(midLengths, dates), so the first maximum in column-major order.
-    let cross = match options.method {
-        TAnchorMethod::Optimise => None,
-        TAnchorMethod::Cross(CrossBin::At { date, mid_length }) => {
-            Some((date_to_year_decimal(date), mid_length))
-        }
-        TAnchorMethod::Cross(CrossBin::Max) => {
-            let n = lfq.n_lengths();
-            let max_rcount =
-                which_max(restructured.rcounts.t().iter().copied()).ok_or(Error::NoElefanScore)?;
-            let date = lfq.dates()[max_rcount / n];
-            Some((date_to_year_decimal(date), classes[max_rcount % n]))
-        }
-    };
-
-    // The ESP and t_anchor of a cell (li, ki), calling emit after each evaluation of the score
-    let score_cell =
-        |(li, ki): (usize, usize), emit: &mut dyn FnMut(&ElefanEvaluation)| -> Result<(f64, f64)> {
-            let (linf, k) = (linfs[li], ks[ki]);
-            // agemax.i <- ceiling((1/-Ks[ki])*log(1-((Linfs[li]*0.95)/Linfs[li])))
-            let agemax_i = options
-                .agemax
-                .unwrap_or_else(|| ((1.0 / -k) * (1.0 - (linf * 0.95) / linf).ln()).ceil());
-            let fit_options = FitCurvesOptions {
-                agemax: Some(agemax_i),
-                flagging_out,
-            };
-            // sofun: the score ESP of the curves anchored at tanch (lfqFitCurves(...)$ESP, which
-            // FitCurvesData::score gives bit for bit, faster)
-            let mut sofun = |tanch: f64| -> Result<f64> {
-                let par = GrowthParams {
-                    linf,
-                    k,
-                    t_anchor: tanch,
-                    c,
-                    ts,
-                };
-                let esp = data.score(&par, fit_options)?.esp;
-                emit(&ElefanEvaluation {
-                    cell: Some((ki, li)),
-                    par,
-                    agemax: agemax_i,
-                    esp,
-                });
-                Ok(esp)
-            };
-
-            if let Some((cross_yeardec, cross_mid_length)) = cross {
-                let t_anchor = cross_t_anchor(
-                    linf,
-                    k,
-                    c,
-                    ts,
-                    agemax_i,
-                    (min_yeardec, max_yeardec),
-                    cross_yeardec,
-                    cross_mid_length,
-                )?;
-                Ok((sofun(t_anchor)?, t_anchor))
-            } else {
-                // optimise(f = sofun, lower = 0, upper = 1, ..., tol = 0.001, maximum = TRUE)
-                let opt = roptim::optimize(&mut sofun, 0.0, 1.0, true, 0.001)?;
-                Ok((opt.objective, opt.x))
-            }
-        };
-
-    // ESP_list_L, ESP_tanch_L: a row per K, a column per Linf
-    let mut esp = Array2::from_elem((ks.len(), linfs.len()), f64::NAN);
-    let mut t_anchor_mat = Array2::from_elem((ks.len(), linfs.len()), f64::NAN);
+    let mut fit = ElefanRun::new(lfq, options)?;
     // for(li in 1:length(Linfs)){ for(ki in 1:length(Ks)){ ...
-    let cells: Vec<(usize, usize)> = (0..linfs.len())
-        .flat_map(|li| (0..ks.len()).map(move |ki| (li, ki)))
+    let cells: Vec<(usize, usize)> = (0..fit.linfs.len())
+        .flat_map(|li| (0..fit.ks.len()).map(move |ki| (li, ki)))
         .collect();
-    let asp = restructured.asp;
-    // nlk <- prod(dim(ESP_list_L)); counter <- 1
-    let n_cells = cells.len();
-    let mut counter = 0;
-    // Keeps a cell's ESP and t_anchor, then reports it where R moves its progress bar
-    // (setTxtProgressBar(pb, counter); counter <- counter + 1). True when the hook stops the fit
-    // before the last cell.
-    let mut keep = |(li, ki): (usize, usize), (cell_esp, cell_t_anchor): (f64, f64)| {
-        esp[[ki, li]] = cell_esp;
-        t_anchor_mat[[ki, li]] = cell_t_anchor;
-        counter += 1;
-        let step = progress(&ElefanProgress {
-            cells_done: counter,
-            n_cells,
-            cell: (ki, li),
-            linf: linfs[li],
-            k: ks[ki],
-            t_anchor: cell_t_anchor,
-            esp: cell_esp,
-            score: score(cell_esp, asp),
-        });
-        step.is_break() && counter < n_cells
-    };
-    let mut cancelled = false;
+    // True when the hook stops the fit before the last cell
+    let mut stops = |p: &ElefanProgress| progress(p).is_break() && p.cells_done < p.n_cells;
     match evaluation {
         Evaluation::Sequential => {
             for &cell in &cells {
-                if keep(cell, score_cell(cell, &mut observer)?) {
-                    cancelled = true;
+                let result = fit.score_cell(cell, &mut observer)?;
+                if stops(&fit.keep(cell, result)) {
                     break;
                 }
             }
@@ -431,90 +304,338 @@ fn run(
             'batches: for batch in cells.chunks(par::batch_size()) {
                 let results = par::map(batch, |&cell| {
                     let mut evaluations = Vec::new();
-                    let result = score_cell(cell, &mut |e| evaluations.push(*e));
+                    let result = fit.score_cell(cell, &mut |e| evaluations.push(*e));
                     (evaluations, result)
                 });
                 for (&cell, (evaluations, result)) in batch.iter().zip(results) {
                     for evaluation in &evaluations {
                         observer(evaluation);
                     }
-                    if keep(cell, result?) {
-                        cancelled = true;
+                    if stops(&fit.keep(cell, result?)) {
                         break 'batches;
                     }
                 }
             }
         }
     }
+    fit.finish_with(observer)
+}
 
-    // score_mat <- round((10^(ESP_list_L/ASP)) /10,digits = 3)
-    let score_mat = esp.mapv(|e| score(e, asp));
-    // dimnames(ESP_list_L) <- list(Ks,Linfs), then
-    // rownames(score_mat) <- round(as.numeric(rownames(score_mat)), digits = 2)
-    let linf_names: Vec<String> = linfs.iter().map(|&v| as_character(v)).collect();
-    let k_names: Vec<String> = ks
-        .iter()
-        .map(|&v| as_character(rnum::round(r_number(&as_character(v)), 2.0)))
-        .collect();
+/// [`elefan`] one cell of the grid at a time, in R's order, for a caller that stops between
+/// cells without a progress hook: a Web Worker returns to JavaScript's event loop between them
+/// to read a message (#59).
+///
+/// Taken through every cell, the fit is [`elefan`]'s bit for bit (which is an `ElefanRun`
+/// taken through its cells); finished early, it is the fit [`elefan_with_progress`] gives when
+/// its hook stops it at the same cell, [`ElefanFit::cancelled`] set. It owns the data it
+/// needs, so it can be kept between calls. The cells draw nothing, so they are independent.
+#[derive(Debug, Clone)]
+pub struct ElefanRun {
+    c: f64,
+    ts: f64,
+    flagging_out: bool,
+    agemax: Option<f64>,
+    restructured: Restructured,
+    /// `Linfs`.
+    linfs: Vec<f64>,
+    /// `Ks`.
+    ks: Vec<f64>,
+    data: FitCurvesData,
+    /// `min(yeardec)` and `max(yeardec)`, for the cross method.
+    yeardec_range: (f64, f64),
+    /// The date (as a year decimal) and mid-length of the bin the cross method crosses.
+    cross: Option<(f64, f64)>,
+    /// `ESP_list_L`: a row per K, a column per Linf.
+    esp: Array2<f64>,
+    /// `ESP_tanch_L`.
+    t_anchor: Array2<f64>,
+    /// `counter - 1`: the cells scored.
+    cells_done: usize,
+}
 
-    // Rn_max <- max(score_mat, na.rm = TRUE)[1]
-    let rn_max = score_mat
-        .iter()
-        .copied()
-        .filter(|v| !v.is_nan())
-        .fold(f64::NEG_INFINITY, f64::max);
-    // idxs <- which(score_mat == Rn_max, arr.ind = TRUE)[1,]: the first in column-major order.
-    // With no finite score, max() is -Inf (R warns) and nothing equals it: R's [1, ] stops.
-    #[allow(clippy::float_cmp)] // R compares exactly
-    let best = (0..linfs.len())
-        .flat_map(|li| (0..ks.len()).map(move |ki| (ki, li)))
-        .find(|&cell| score_mat[cell] == rn_max)
-        .ok_or(Error::NoElefanScore)?;
+impl ElefanRun {
+    /// Sets the fit up as [`elefan`] does, up to its first cell (`R/ELEFAN.R`, lines
+    /// 201-270): the grid, `lfqRestructure` and the cross method's bin.
+    ///
+    /// # Errors
+    /// As [`elefan`], before its first cell.
+    pub fn new(lfq: &LfqData, options: &ElefanOptions) -> Result<Self> {
+        // is.na(Linf_fix): a NaN is NA
+        let linf_fix = options.linf_fix.filter(|v| !v.is_nan());
 
-    // Linfest <- as.numeric(as.character(colnames(score_mat)[idxs[2]])), and Kest, tanchest
-    let linf_est = r_number(&linf_names[best.1]);
-    let k_est = r_number(&k_names[best.0]);
-    let tanch_est = r_number(&as_character(t_anchor_mat[best]));
-    // phiL <- log10(Kest) + 2 * log10(Linfest)
-    let phi_l = k_est.log10() + 2.0 * linf_est.log10();
-    let par = ElefanPar {
-        linf: linf_est,
-        k: k_est,
-        t_anchor: tanch_est,
-        c,
-        ts,
-        phi_l,
-    };
+        // if(is.na(Linf_fix) & is.na(Linf_range[1]))
+        //   Linf_range <- seq(classes[n_classes]-5, classes[n_classes]+5, 1)
+        let classes = lfq.mid_lengths();
+        let last = classes[classes.len() - 1];
+        let linf_range = match &options.linf_range {
+            Some(range) if range.first().is_some_and(|v| !v.is_nan()) => range.clone(),
+            _ if linf_fix.is_none() => {
+                seq_by(last - 5.0, last + 5.0, 1.0).expect("finite mid-lengths, ten steps of 1")
+            }
+            _ => Vec::new(), // not used: Linf_fix replaces it
+        };
 
-    // final_res <- lfqFitCurves(lfq = res, par=pars, flagging.out = flagging.out, agemax = agemax)
-    let final_options = FitCurvesOptions {
-        agemax: options.agemax,
-        flagging_out,
-    };
-    let final_res = data.fit(&par.growth_params(), final_options)?;
-    observer(&ElefanEvaluation {
-        cell: None,
-        par: par.growth_params(),
-        agemax: final_res.agemax,
-        esp: final_res.esp,
-    });
+        // res <- lfqRestructure(res, MA = MA, addl.sqrt = addl.sqrt)
+        let restructured = lfq_restructure(lfq, options.restructure)?;
 
-    Ok(ElefanFit {
-        restructured,
-        linfs,
-        ks,
-        esp,
-        t_anchor: t_anchor_mat,
-        score_mat,
-        linf_names,
-        k_names,
-        best,
-        par,
-        rn_max,
-        ncohort: final_res.ncohort(),
-        agemax: final_res.agemax,
-        cancelled,
-    })
+        // if(!is.na(Linf_fix)) Linfs <- Linf_fix else Linfs <- Linf_range; Ks <- K_range
+        let linfs = linf_fix.map_or(linf_range, |v| vec![v]);
+        let ks = options.k_range.clone().unwrap_or_else(default_k_range);
+        if linfs.is_empty() || ks.is_empty() {
+            return Err(Error::EmptyElefanGrid);
+        }
+
+        let data = FitCurvesData::new(lfq, &restructured)?;
+        let yeardec = lfq.year_decimals();
+        let min_yeardec = yeardec.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_yeardec = yeardec.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+
+        // The bin crossed: with cross.max, which.max(res$rcounts) through
+        // expand.grid(midLengths, dates), so the first maximum in column-major order.
+        let cross = match options.method {
+            TAnchorMethod::Optimise => None,
+            TAnchorMethod::Cross(CrossBin::At { date, mid_length }) => {
+                Some((date_to_year_decimal(date), mid_length))
+            }
+            TAnchorMethod::Cross(CrossBin::Max) => {
+                let n = lfq.n_lengths();
+                let max_rcount = which_max(restructured.rcounts.t().iter().copied())
+                    .ok_or(Error::NoElefanScore)?;
+                let date = lfq.dates()[max_rcount / n];
+                Some((date_to_year_decimal(date), classes[max_rcount % n]))
+            }
+        };
+
+        let shape = (ks.len(), linfs.len());
+        Ok(Self {
+            c: options.c,
+            ts: options.ts,
+            flagging_out: options.flagging_out,
+            agemax: options.agemax,
+            restructured,
+            linfs,
+            ks,
+            data,
+            yeardec_range: (min_yeardec, max_yeardec),
+            cross,
+            esp: Array2::from_elem(shape, f64::NAN),
+            t_anchor: Array2::from_elem(shape, f64::NAN),
+            cells_done: 0,
+        })
+    }
+
+    /// `nlk`: the cells of the grid, `length(Ks) * length(Linfs)`.
+    #[must_use]
+    pub fn n_cells(&self) -> usize {
+        self.ks.len() * self.linfs.len()
+    }
+
+    /// The cells scored so far.
+    #[must_use]
+    pub fn cells_done(&self) -> usize {
+        self.cells_done
+    }
+
+    /// Scores the next cell, in R's order (`Linf` in the outer loop, `K` in the inner), and
+    /// returns what [`elefan_with_progress`]'s hook sees after it; `None` once every cell has
+    /// been scored.
+    ///
+    /// # Errors
+    /// As [`elefan`], at the cell: [`Error::InvalidCohortCount`], [`Error::InvalidCrossGrid`],
+    /// [`Error::NoElefanScore`]. The fit cannot go on after an error.
+    pub fn step(&mut self) -> Result<Option<ElefanProgress>> {
+        if self.cells_done == self.n_cells() {
+            return Ok(None);
+        }
+        let (li, ki) = (
+            self.cells_done / self.ks.len(),
+            self.cells_done % self.ks.len(),
+        );
+        let result = self.score_cell((li, ki), &mut |_| {})?;
+        Ok(Some(self.keep((li, ki), result)))
+    }
+
+    /// The ESP and `t_anchor` of a cell `(li, ki)` (`R/ELEFAN.R`, lines 279-321), calling
+    /// `emit` after each evaluation of the score.
+    fn score_cell(
+        &self,
+        (li, ki): (usize, usize),
+        emit: &mut dyn FnMut(&ElefanEvaluation),
+    ) -> Result<(f64, f64)> {
+        let (linf, k) = (self.linfs[li], self.ks[ki]);
+        let (c, ts) = (self.c, self.ts);
+        // agemax.i <- ceiling((1/-Ks[ki])*log(1-((Linfs[li]*0.95)/Linfs[li])))
+        let agemax_i = self
+            .agemax
+            .unwrap_or_else(|| ((1.0 / -k) * (1.0 - (linf * 0.95) / linf).ln()).ceil());
+        let fit_options = FitCurvesOptions {
+            agemax: Some(agemax_i),
+            flagging_out: self.flagging_out,
+        };
+        // sofun: the score ESP of the curves anchored at tanch (lfqFitCurves(...)$ESP, which
+        // FitCurvesData::score gives bit for bit, faster)
+        let mut sofun = |tanch: f64| -> Result<f64> {
+            let par = GrowthParams {
+                linf,
+                k,
+                t_anchor: tanch,
+                c,
+                ts,
+            };
+            let esp = self.data.score(&par, fit_options)?.esp;
+            emit(&ElefanEvaluation {
+                cell: Some((ki, li)),
+                par,
+                agemax: agemax_i,
+                esp,
+            });
+            Ok(esp)
+        };
+
+        if let Some((cross_yeardec, cross_mid_length)) = self.cross {
+            let t_anchor = cross_t_anchor(
+                linf,
+                k,
+                c,
+                ts,
+                agemax_i,
+                self.yeardec_range,
+                cross_yeardec,
+                cross_mid_length,
+            )?;
+            Ok((sofun(t_anchor)?, t_anchor))
+        } else {
+            // optimise(f = sofun, lower = 0, upper = 1, ..., tol = 0.001, maximum = TRUE)
+            let opt = roptim::optimize(&mut sofun, 0.0, 1.0, true, 0.001)?;
+            Ok((opt.objective, opt.x))
+        }
+    }
+
+    /// Keeps a cell's ESP and `t_anchor`, then gives what the progress hook sees where R
+    /// moves its progress bar (`setTxtProgressBar(pb, counter); counter <- counter + 1`).
+    fn keep(
+        &mut self,
+        (li, ki): (usize, usize),
+        (cell_esp, cell_t_anchor): (f64, f64),
+    ) -> ElefanProgress {
+        self.esp[[ki, li]] = cell_esp;
+        self.t_anchor[[ki, li]] = cell_t_anchor;
+        self.cells_done += 1;
+        ElefanProgress {
+            cells_done: self.cells_done,
+            n_cells: self.n_cells(),
+            cell: (ki, li),
+            linf: self.linfs[li],
+            k: self.ks[ki],
+            t_anchor: cell_t_anchor,
+            esp: cell_esp,
+            score: score(cell_esp, self.restructured.asp),
+        }
+    }
+
+    /// The fit: [`elefan`]'s once every cell has been scored; before that, the fit of the
+    /// cells scored so far (NaN elsewhere), with [`ElefanFit::cancelled`] set. With no cell
+    /// scored yet, it scores the first, so the result has one.
+    ///
+    /// # Errors
+    /// The first cell's errors, if it is scored; [`Error::NoElefanScore`] when no score is
+    /// finite; `lfqFitCurves`'s at the estimates.
+    pub fn finish(mut self) -> Result<ElefanFit> {
+        if self.cells_done == 0 {
+            self.step()?;
+        }
+        self.finish_with(|_| {})
+    }
+
+    /// `ELEFAN` after its grid (`R/ELEFAN.R`, lines 330-423), calling `observer` after the
+    /// final `lfqFitCurves`.
+    fn finish_with(self, mut observer: impl FnMut(&ElefanEvaluation)) -> Result<ElefanFit> {
+        let Self {
+            c,
+            ts,
+            flagging_out,
+            agemax,
+            restructured,
+            linfs,
+            ks,
+            data,
+            esp,
+            t_anchor: t_anchor_mat,
+            cells_done,
+            ..
+        } = self;
+        let asp = restructured.asp;
+        // score_mat <- round((10^(ESP_list_L/ASP)) /10,digits = 3)
+        let score_mat = esp.mapv(|e| score(e, asp));
+        // dimnames(ESP_list_L) <- list(Ks,Linfs), then
+        // rownames(score_mat) <- round(as.numeric(rownames(score_mat)), digits = 2)
+        let linf_names: Vec<String> = linfs.iter().map(|&v| as_character(v)).collect();
+        let k_names: Vec<String> = ks
+            .iter()
+            .map(|&v| as_character(rnum::round(r_number(&as_character(v)), 2.0)))
+            .collect();
+
+        // Rn_max <- max(score_mat, na.rm = TRUE)[1]
+        let rn_max = score_mat
+            .iter()
+            .copied()
+            .filter(|v| !v.is_nan())
+            .fold(f64::NEG_INFINITY, f64::max);
+        // idxs <- which(score_mat == Rn_max, arr.ind = TRUE)[1,]: the first in column-major
+        // order. With no finite score, max() is -Inf (R warns) and nothing equals it: R's
+        // [1, ] stops.
+        #[allow(clippy::float_cmp)] // R compares exactly
+        let best = (0..linfs.len())
+            .flat_map(|li| (0..ks.len()).map(move |ki| (ki, li)))
+            .find(|&cell| score_mat[cell] == rn_max)
+            .ok_or(Error::NoElefanScore)?;
+
+        // Linfest <- as.numeric(as.character(colnames(score_mat)[idxs[2]])), and Kest, tanchest
+        let linf_est = r_number(&linf_names[best.1]);
+        let k_est = r_number(&k_names[best.0]);
+        let tanch_est = r_number(&as_character(t_anchor_mat[best]));
+        // phiL <- log10(Kest) + 2 * log10(Linfest)
+        let phi_l = k_est.log10() + 2.0 * linf_est.log10();
+        let par = ElefanPar {
+            linf: linf_est,
+            k: k_est,
+            t_anchor: tanch_est,
+            c,
+            ts,
+            phi_l,
+        };
+
+        // final_res <- lfqFitCurves(lfq = res, par=pars, flagging.out = flagging.out, agemax = agemax)
+        let final_options = FitCurvesOptions {
+            agemax,
+            flagging_out,
+        };
+        let final_res = data.fit(&par.growth_params(), final_options)?;
+        observer(&ElefanEvaluation {
+            cell: None,
+            par: par.growth_params(),
+            agemax: final_res.agemax,
+            esp: final_res.esp,
+        });
+
+        let n_cells = ks.len() * linfs.len();
+        Ok(ElefanFit {
+            restructured,
+            linfs,
+            ks,
+            esp,
+            t_anchor: t_anchor_mat,
+            score_mat,
+            linf_names,
+            k_names,
+            best,
+            par,
+            rn_max,
+            ncohort: final_res.ncohort(),
+            agemax: final_res.agemax,
+            cancelled: cells_done < n_cells,
+        })
+    }
 }
 
 /// A cell's score in `score_mat`: `round((10^(ESP/ASP)) / 10, digits = 3)` (line 333).
@@ -908,6 +1029,58 @@ mod tests {
             .fold(f64::NEG_INFINITY, f64::max);
         assert_eq!(stopped.rn_max, best);
         assert_eq!(stop_after(6), whole);
+    }
+
+    /// An ElefanRun taken through its cells is elefan's fit; finished early, the fit a progress
+    /// hook stopped at the same cell gives.
+    #[test]
+    fn a_stepped_fit_is_elefan_bit_for_bit() {
+        let options = ElefanOptions {
+            linf_range: Some(vec![18.0, 20.0, 22.0]),
+            k_range: Some(vec![0.8, 1.0]),
+            restructure: RestructureOptions {
+                ma: 3,
+                addl_sqrt: false,
+            },
+            ..ElefanOptions::default()
+        };
+        let mut seen = Vec::new();
+        let whole = elefan_with_progress(&mock(), &options, |p| {
+            seen.push(*p);
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        let mut run = ElefanRun::new(&mock(), &options).unwrap();
+        assert_eq!((run.cells_done(), run.n_cells()), (0, 6));
+        let mut stepped = Vec::new();
+        while let Some(p) = run.step().unwrap() {
+            stepped.push(p);
+        }
+        assert_eq!(stepped, seen);
+        assert_eq!(run.step(), Ok(None));
+        assert_eq!(run.finish().unwrap(), whole);
+
+        let stopped = elefan_with_progress(&mock(), &options, |p| {
+            if p.cells_done == 4 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+        let mut run = ElefanRun::new(&mock(), &options).unwrap();
+        for _ in 0..4 {
+            run.step().unwrap();
+        }
+        assert_eq!(
+            format!("{:?}", run.finish()),
+            format!("{:?}", Ok::<_, Error>(stopped))
+        );
+
+        // finished before its first cell, it scores one
+        let one = ElefanRun::new(&mock(), &options).unwrap().finish().unwrap();
+        assert!(one.cancelled);
+        assert_eq!(one.score_mat.iter().filter(|v| !v.is_nan()).count(), 1);
     }
 
     /// The cross method's lookup: the anchor of the curve nearest the bin, to 0.01 years.

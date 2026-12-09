@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 use crate::convert;
 use crate::elefan::fit_curves::read_fit_curves_options;
 use crate::elefan::params;
-use crate::elefan::progress::JsProgress;
+use crate::elefan::progress::{JsProgress, Stepped};
 use crate::elefan::restructure::read_restructure_options;
 use crate::error::invalid_argument;
 use crate::lfq::LfqData;
@@ -63,6 +63,66 @@ pub fn elefan_rsa(lfq: &LfqData, options: Option<ElefanRsaOptionsArg>) -> Result
     });
     let fit = progress.finish(result)?;
     Ok(rsa_fit(&fit))
+}
+
+/// `elefanRsa` one cell of the grid at a time, for a Web Worker that returns to JavaScript's
+/// event loop between cells to read a message, and so can stop the fit and keep its result
+/// (`parrotfish_core::elefan::ElefanRun`).
+///
+/// `new ElefanRsaRun(lfq, options)` takes `elefanRsa`'s options, without `progress`. `step()`
+/// scores the next cell and returns what `progress` would see (`RsaProgress`), or `undefined`
+/// once every cell is scored; `done` says whether they are. `finish()` returns the fit
+/// (`RsaFit`): `elefanRsa`'s once `done`, bit for bit; before that, the cells scored so far
+/// and the best of them, `cancelled` `true`, as when `progress` returns `false` (with no cell
+/// scored yet, it scores the first). The run takes no more steps after `finish()` or an error.
+#[wasm_bindgen(js_name = ElefanRsaRun)]
+pub struct RsaRun {
+    run: Stepped<elefan::ElefanRun>,
+}
+
+const RSA_RUN: &str = "ElefanRsaRun";
+
+#[wasm_bindgen(js_class = ElefanRsaRun)]
+impl RsaRun {
+    /// Sets the fit up: the grid, `lfqRestructure` and the cross method's bin.
+    #[wasm_bindgen(constructor)]
+    pub fn new(lfq: &LfqData, options: Option<ElefanRsaOptionsArg>) -> Result<RsaRun, JsValue> {
+        let (options, progress) = read_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
+        let run = elefan::ElefanRun::new(lfq.inner(), &options)
+            .map_err(|e| crate::error::core_error(&e))?;
+        Ok(RsaRun {
+            run: Stepped::new(run, &progress, RSA_RUN)?,
+        })
+    }
+
+    /// Scores the next cell; returns its progress, or `undefined` if every cell was scored.
+    #[wasm_bindgen(unchecked_return_type = "RsaProgress | undefined")]
+    pub fn step(&mut self) -> Result<JsValue, JsValue> {
+        self.run.with(RSA_RUN, |run| {
+            Ok(run
+                .step()?
+                .map_or(JsValue::UNDEFINED, |p| progress_object(&p)))
+        })
+    }
+
+    /// Whether every cell has been scored, or the run finished or failed.
+    #[wasm_bindgen(getter)]
+    pub fn done(&self) -> bool {
+        self.run
+            .get(RSA_RUN)
+            .map_or(true, |run| run.cells_done() == run.n_cells())
+    }
+
+    /// The fit so far (TypeScript: `RsaFit`); the run takes no more steps.
+    #[wasm_bindgen(unchecked_return_type = "RsaFit")]
+    pub fn finish(&mut self) -> Result<JsValue, JsValue> {
+        let fit = self
+            .run
+            .take(RSA_RUN)?
+            .finish()
+            .map_err(|e| crate::error::core_error(&e))?;
+        Ok(rsa_fit(&fit))
+    }
 }
 
 /// `elefanRsa`'s options, with TropFishR's defaults for those left out.

@@ -14,7 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::convert;
 use crate::elefan::fit_curves::read_fit_curves_options;
 use crate::elefan::params;
-use crate::elefan::progress::JsProgress;
+use crate::elefan::progress::{JsProgress, Stepped};
 use crate::elefan::restructure::read_restructure_options;
 use crate::error::invalid_argument;
 use crate::lfq::LfqData;
@@ -75,6 +75,75 @@ pub fn elefan_sa(lfq: &LfqData, options: Option<ElefanSaOptionsArg>) -> Result<J
     let result = elefan::elefan_sa_with(lfq.inner(), &options, hooks);
     let fit = progress.finish(result)?;
     Ok(sa_fit(&fit))
+}
+
+/// `elefanSa` one temperature step at a time, for a Web Worker that returns to JavaScript's
+/// event loop between steps to read a message, and so can stop the fit and keep its result
+/// (`parrotfish_core::elefan::ElefanSaRun`).
+///
+/// `new ElefanSaRun(lfq, options)` takes `elefanSa`'s options, without `progress`, and scores
+/// the starting point. `step()` runs the next temperature step and returns what `progress`
+/// would see (`SaProgress`), or `undefined` when the step stopped the fit (as `progress` is
+/// not called then) or it had stopped; `done` says whether it has. `finish()` returns the fit
+/// (`SaFit`): `elefanSa`'s once `done`, bit for bit (but for `saTime`, measured with
+/// `performance.now()`, which counts the time between steps too); before that, the best fit
+/// so far, with `stop` `"cancelled"`, as when `progress` returns `false`. The run takes no more
+/// steps after `finish()` or an error.
+#[wasm_bindgen(js_name = ElefanSaRun)]
+pub struct SaRun {
+    run: Stepped<elefan::ElefanSaRun<'static>>,
+    fitted: usize,
+}
+
+const SA_RUN: &str = "ElefanSaRun";
+
+#[wasm_bindgen(js_class = ElefanSaRun)]
+impl SaRun {
+    /// Sets the fit up: `lfqRestructure`, GenSA's checks, and the starting point's score.
+    #[wasm_bindgen(constructor)]
+    pub fn new(lfq: &LfqData, options: Option<ElefanSaOptionsArg>) -> Result<SaRun, JsValue> {
+        let (options, progress) = read_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
+        let fitted = if options.seasonalised { 5 } else { 3 };
+        let run = elefan::ElefanSaRun::new(lfq.inner(), &options, Some(Box::new(js_clock())))
+            .map_err(|e| crate::error::core_error(&e))?;
+        Ok(SaRun {
+            run: Stepped::new(run, &progress, SA_RUN)?,
+            fitted,
+        })
+    }
+
+    /// Runs the next temperature step; returns its progress, or `undefined` if the step
+    /// stopped the fit or it had stopped.
+    #[wasm_bindgen(unchecked_return_type = "SaProgress | undefined")]
+    pub fn step(&mut self) -> Result<JsValue, JsValue> {
+        let fitted = self.fitted;
+        self.run.with(SA_RUN, |run| {
+            Ok(match run.step()? {
+                Some(_) => JsValue::UNDEFINED,
+                None => progress_object(&run.progress(), fitted),
+            })
+        })
+    }
+
+    /// Whether the fit has stopped (by `maxit`, `saTime`, `nbStopImprovement` or GenSA's
+    /// limit on evaluations), finished or failed.
+    #[wasm_bindgen(getter)]
+    pub fn done(&self) -> bool {
+        self.run
+            .get(SA_RUN)
+            .map_or(true, |run| run.stop().is_some())
+    }
+
+    /// The fit so far (TypeScript: `SaFit`); the run takes no more steps.
+    #[wasm_bindgen(unchecked_return_type = "SaFit")]
+    pub fn finish(&mut self) -> Result<JsValue, JsValue> {
+        let fit = self
+            .run
+            .take(SA_RUN)?
+            .finish()
+            .map_err(|e| crate::error::core_error(&e))?;
+        Ok(sa_fit(&fit))
+    }
 }
 
 /// The clock of `SA_time`, in seconds: `performance.now()`, which browsers, workers and Node.js
