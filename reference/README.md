@@ -63,6 +63,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `tdist` | [`cases/tdist.csv`](cases/tdist.csv) | R's `pt`, `qt` and `pbeta` (stats), which `catchCurve` rests on | `parrotfish_core::rstats::pt`, `qt`, `pbeta` |
 | `bootsummary` | [`cases/bootsummary.csv`](cases/bootsummary.csv) | TropFishR's internal `bootSummary` (ks 1.15.3's `Hpi` and `kde`) on given estimates | `parrotfish_core::elefan::boot_summary` |
 | `catchcurve_boot` | [`cases/catchcurve_boot.csv`](cases/catchcurve_boot.csv) | `catchCurve(param, boot = )` (`catchCurve_boot`, `ccAutoRegInt`) | `parrotfish_core::mortality::catch_curve_boot` |
+| `bootunisummary` | [`cases/bootunisummary.csv`](cases/bootunisummary.csv) | TropFishR's internal `bootUniSummary` (ks 1.15.3's univariate `kde`, KernSmooth 2.23-26's `dpik`) on given vectors | `parrotfish_core::boot::boot_uni_summary`, `kde_1d` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -449,6 +450,23 @@ reason, one-sample data with a failed selection ogive and with knife-edge select
 stops: several years without `yearCombine`, a `yearSel` not in the data, `calc_ogive` with
 `cumulative`, and `binSize` with one sample.
 
+### bootunisummary
+
+Each case calls `TropFishR:::bootUniSummary(x, CI)` on a vector given as an R expression, and
+`ks::kde()` of its finite values again, to write the density it takes the mode of. It draws no
+random numbers (the simulated vectors set their own seeds).
+
+| Column | Meaning |
+| --- | --- |
+| `x` | An R expression of the vector (non-finite values kept: `bootUniSummary` drops them) |
+| `CI` | `bootUniSummary`'s argument; an empty cell leaves R's default (95) |
+
+Cases cover constant values (with non-finite ones among them), no finite value, two and three
+values (`CI = 90`), more than half the values the same (`dpik`'s scale is zero and `kde`
+stops), non-finite values among others, simulated samples (normal, bimodal, skewed, rounded to
+one decimal, a small spread far from 0), `alba_boot`'s 200 `Linf` and `K`, and Z and `L50` of
+`catchCurve` on `alba` with `alba_boot`.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -650,7 +668,17 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `options.csv` | The other arguments (`name,value`; `reg_int` and `agerange` as `a b`, `yearSel` repeated, an empty value R's default), and `seasonal` (whether `bootRaw` has `C` and `ts`). The Rust test reads them |
 | `resamples.csv` | A row per resample: `x`, `Z`, `FM`, `L50`, `L75`, `intercept` (`misc$intsCC`), `knifeEdge`, `skip` (the reason, read by a `trace()` on exit of `catchCurve_boot`) and `from`, `to`: the points of the regression (`ccAutoRegInt`'s result by a `trace()`, or `reg_int`), 1-based |
 | `datcc.csv` | `misc$datcc`: the points of each resample's regression (`x,i,px,py`) |
-| `summary.csv` | `what,name,value`: `median`, `CI_lo`, `CI_up` and `maxDen` (not compared, #75) of `Z`, `FM`, `L50` and `L75`; `regint` (`lo`, `up`); `noOgive` |
+| `summary.csv` | `what,name,value`: `maxDen`, `median`, `CI_lo` and `CI_up` of `Z`, `FM`, `L50` and `L75`; `regint` (`lo`, `up`); `noOgive` |
+
+`output/bootunisummary/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | `x`, the vector, non-finite values kept. The Rust test reads it |
+| `args.csv` | `CI`, when given (`name,value`). The Rust test reads it |
+| `summary.csv` | `what,value`: `maxDen`, `median`, `CI_lo`, `CI_up` |
+| `kde.csv` | When `ks::kde()` of the finite values succeeds (they are not all the same): the bandwidth (`h`), the grid (`eval.points`) and the density on it (`estimate`), as `what,index,value` rows |
+| `kde_error.txt` | Instead of `kde.csv`, when `kde` stops: its message |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
