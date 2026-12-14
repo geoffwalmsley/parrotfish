@@ -439,14 +439,15 @@ pub enum Error {
 
     // ---- catchCurve -----------------------------------------------------------------------
     /// `catch_columns` with a catch vector. R: "catch_columns selects columns of a catch
-    /// matrix, but the catch is a vector ...".
+    /// matrix, but the catch is a vector ..." (`catchCurve`), "incorrect number of dimensions"
+    /// (`VPA`).
     #[error("catch_columns selects columns of a catch matrix, but the catch is a vector")]
     CatchColumnsWithVector,
 
     /// A column of `catch_columns` is not in the catch matrix. R: "catch_columns has to
     /// contain column numbers of the catch matrix (between 1 and n)." (`catchCurve`);
     /// R's indexing, "subscript out of bounds" of a matrix or "undefined columns selected" of
-    /// a data frame (`Z_BevertonHolt`, `powell_wetherall`).
+    /// a data frame (`Z_BevertonHolt`, `powell_wetherall`, `VPA`).
     #[error("catch column {} is not in the catch matrix, which has {ncol} columns", .column + 1)]
     InvalidCatchColumn {
         /// The 0-based column.
@@ -465,7 +466,9 @@ pub enum Error {
 
     /// The catch and the length or age classes differ in length. R: "Age/length classes and
     /// catch vector do not have the same length!" (`catchCurve`); "Ages and catch do not have
-    /// the same length!" (`Z_BevertonHolt`, `powell_wetherall`).
+    /// the same length!" (`Z_BevertonHolt`, `powell_wetherall`); "Age/length classes and
+    /// catch do not have the same length!" or "Midlengths and catch do not have the same
+    /// length!" (`VPA`).
     #[error("{classes} length or age classes, but {catch} catches")]
     CatchLengthMismatch {
         /// The number of length or age classes.
@@ -487,8 +490,9 @@ pub enum Error {
         index: usize,
     },
 
-    /// The catch curve with constant parameter system: the cohort on the catch matrix's
-    /// diagonal is longer than the ages. R's `rep()`: "invalid 'times' argument".
+    /// The catch curve with constant parameter system, or `VPA`'s real cohort: the cohort on
+    /// the catch matrix's diagonal is longer than the ages. R's `rep()`: "invalid 'times'
+    /// argument".
     #[error(
         "the cohort on the catch matrix's diagonal has {cohort} catches, but there are {ages} ages"
     )]
@@ -740,6 +744,94 @@ pub enum Error {
         /// `summary(lm)$coefficients[2]`.
         slope: f64,
     },
+
+    // ---- VPA ------------------------------------------------------------------------------
+    /// Neither `terminalF` nor `terminalE`. R's `checkTerminal`: "Please provide either the
+    /// terminal exploitation rate (terminalE) or the terminal fishing mortality rate
+    /// (terminalF)!"
+    #[error(
+        "VPA needs the terminal fishing mortality (terminalF) or exploitation rate (terminalE)"
+    )]
+    VpaNoTerminal,
+
+    /// `terminalF <= 0`. R: "'terminalF' has to be > 0."
+    #[error("terminalF has to be > 0")]
+    VpaTerminalFNotPositive,
+
+    /// `terminalE` outside `(0, 1)`. R: "'terminalE' has to be > 0 and < 1."
+    #[error("terminalE has to be > 0 and < 1")]
+    VpaTerminalEOutOfRange,
+
+    /// An infinite `terminalF` or `terminalE`. R: "'terminalF' has to be a finite number."
+    #[error("{name} has to be a finite number")]
+    VpaTerminalNotFinite {
+        /// `"terminalF"` or `"terminalE"`.
+        name: &'static str,
+    },
+
+    /// No `a` or `b`. R: "VPA requires information about the length-weight relationship.
+    /// Please provide 'a' and 'b' estimates in res."
+    #[error("VPA needs the length-weight relationship's a and b")]
+    VpaMissingLengthWeight,
+
+    /// No `M`. R: "Please provide a natural mortality estimate 'M' in res."
+    #[error("VPA needs the natural mortality M")]
+    VpaMissingM,
+
+    /// A catch in weight for age data. R: "The age-based VPA/CA is not applicable to catch in
+    /// weight. ..."
+    #[error("the age-based VPA and cohort analysis need the catch in numbers, not in weight")]
+    VpaCatchInWeightForAges,
+
+    /// A `catch_unit` VPA does not know. R: "\<unit\> not known. Please use either NA, '000, or
+    /// '000000 for catch in numbers." (age data), or "... either 'tons' or 'kg' for catch in
+    /// weight or NA, ..." (length data).
+    #[error("catch_unit {unit} is not known")]
+    UnknownCatchUnit {
+        /// The unit given.
+        unit: String,
+        /// Age data (R's first message) or length data (its second).
+        ages: bool,
+    },
+
+    /// A length catch matrix without `catch_columns`. R: "The length-based Cohort analysis is
+    /// not applicable to length frequency data. Please provide catch as vector or use the
+    /// argument 'catch_columns'."
+    #[error("the length-based VPA needs a catch vector, or catch_columns for a catch matrix")]
+    VpaCatchMatrixWithoutColumns,
+
+    /// No `Linf` for length data. R stops at the plus group, "replacement has length zero", or
+    /// without one at `if (upperLength[n] > Linf)`, "argument is of length zero".
+    #[error("the length-based VPA needs Linf")]
+    VpaMissingLinf {
+        /// Where R stops: at the plus group's upper length, or at the comparison.
+        plus_group: bool,
+    },
+
+    /// No `K` for length data. R computes NA from an empty `K`; Rust rejects it.
+    #[error("the length-based VPA needs K")]
+    VpaMissingK,
+
+    /// No catch: `lastLengthClass` is `-Inf`, and R's `(lastLengthClass - 1):1` stops with
+    /// "result would be too long a vector".
+    #[error("VPA needs a catch in at least one class")]
+    VpaNoCatch,
+
+    /// The VPA of a single class: R's loop `0:1` takes index 0, whose empty values stop
+    /// `optimise()` ("invalid function value in 'optimize'") or the old algorithm's `if()`
+    /// ("argument is of length zero").
+    #[error("the VPA needs more than one class with a catch")]
+    VpaOneClass {
+        /// The new algorithm (`optimise()`), or the old one.
+        optimise: bool,
+    },
+
+    /// A missing value where R's `if()` tests one: the old algorithm's `LHS - RHS < 0` (a
+    /// missing catch, or `M = 0` at `F = 0`), or the upper limit of the last length class
+    /// against `Linf` (one class without plus group). R: "missing value where TRUE/FALSE
+    /// needed".
+    #[error("a missing value where VPA needs TRUE or FALSE")]
+    VpaMissingCondition,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
