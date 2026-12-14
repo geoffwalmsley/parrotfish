@@ -72,6 +72,52 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+export function WarnIcon(props: IconProps) {
+  return (
+    <SvgIcon strokeWidth={1.6} {...props}>
+      <path d="M8 1.8l6.5 11.5h-13z" />
+      <path d="M8 6.2v3.6M8 11.6v.4" />
+    </SvgIcon>
+  );
+}
+
+export function ErrorIcon(props: IconProps) {
+  return (
+    <SvgIcon strokeWidth={1.6} {...props}>
+      <circle cx="8" cy="8" r="6.5" />
+      <path d="M8 4.5v4.2M8 10.8v.5" />
+    </SvgIcon>
+  );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <SvgIcon strokeWidth={2} {...props}>
+      <path d="M3 6l5 5 5-5" />
+    </SvgIcon>
+  );
+}
+
+/** A file with an arrow up: the drop zone's (24 × 24, drawn at 36px). */
+export function UploadIcon({ size = 36, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3" />
+    </svg>
+  );
+}
+
 /** The parrotfish mark: a placeholder (DESIGN.md, decision 7), in the accent. */
 export function Logo({ size = 22 }: { size?: number }) {
   return (

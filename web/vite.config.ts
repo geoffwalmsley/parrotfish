@@ -46,7 +46,14 @@ export default defineConfig({
   // wasm-bindgen's glue finds the .wasm file with import.meta.url: module workers only.
   worker: { format: "es" },
   server: {
-    fs: { allow: [here("."), wasmPkg, here("../reference/output")] },
+    fs: {
+      allow: [
+        here("."),
+        wasmPkg,
+        here("../reference/output"),
+        here("../reference/TROPFISHR_COMMIT"),
+      ],
+    },
   },
   build: {
     target: "es2022",
