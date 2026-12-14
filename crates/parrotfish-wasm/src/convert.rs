@@ -251,6 +251,44 @@ pub fn matrix_input(value: &JsValue, what: &str) -> Result<Array2<f64>, JsValue>
         .map_err(|e| invalid_argument(&format!("{what}: {e}")))
 }
 
+/// A date argument, a string `YYYY-MM-DD`.
+pub fn date_arg(value: &JsValue, what: &str) -> Result<NaiveDate, JsValue> {
+    let text = string(value, what)?;
+    parse_date(&text).ok_or_else(|| {
+        invalid_argument(&format!(
+            "{what} must be a date as YYYY-MM-DD, got '{text}'"
+        ))
+    })
+}
+
+/// An array of dates, strings `YYYY-MM-DD`, where `null` and `undefined` are missing dates
+/// (R's `NA`): the dates of individual measurements.
+pub fn optional_date_vec(value: &JsValue, what: &str) -> Result<Vec<Option<NaiveDate>>, JsValue> {
+    if !Array::is_array(value) {
+        return Err(invalid_argument(&format!(
+            "{what} must be an array of dates (strings YYYY-MM-DD, or null where missing)"
+        )));
+    }
+    let array: &Array = value.unchecked_ref();
+    array
+        .iter()
+        .enumerate()
+        .map(|(i, element)| {
+            if element.is_null() || element.is_undefined() {
+                return Ok(None);
+            }
+            let text = element.as_string().ok_or_else(|| {
+                invalid_argument(&format!("{what}[{i}] must be a string or null"))
+            })?;
+            parse_date(&text).map(Some).ok_or_else(|| {
+                invalid_argument(&format!(
+                    "{what}[{i}]: '{text}' is not a date in the form YYYY-MM-DD"
+                ))
+            })
+        })
+        .collect()
+}
+
 /// A date as `YYYY-MM-DD`, as the wide CSV layout writes it.
 pub fn parse_date(s: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()

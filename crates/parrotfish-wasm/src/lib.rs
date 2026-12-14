@@ -4,6 +4,13 @@
 //!
 //! - [`LfqData`]: length-frequency data, read from CSV text in the wide layout
 //!   (`LfqData.fromCsv`) or from arrays (`LfqData.fromArrays`), and back to arrays.
+//! - `lfqCreate(measurements, options)` ([`lfq::create::lfq_create`]): TropFishR's `lfqCreate`,
+//!   length-frequency data from individual measurements, which `readMeasurementsCsv`
+//!   ([`lfq::create::read_measurements_csv`]) reads from CSV text in the long layout.
+//! - `lfqModify(lfq, options)` ([`lfq::modify::lfq_modify`]): `lfqModify`, re-binning, subsets,
+//!   aggregation and a plus group.
+//! - `vbgf(param, t)` and `ageAtLength(param, L)` ([`growth::vbgf`], [`growth::age_at_length`]):
+//!   `VBGF`, length at age and age at length.
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -37,6 +44,7 @@ use wasm_bindgen::prelude::*;
 mod convert;
 pub mod elefan;
 pub mod error;
+pub mod growth;
 pub mod lfq;
 
 pub use lfq::LfqData;
@@ -86,6 +94,95 @@ export interface LfqArraysInput {
    * `[midLengths.length, dates.length]`; missing counts as `NaN`, `null` or `undefined` (R: `catch`).
    */
   catch: MatrixInput;
+}
+
+/**
+ * Individual length measurements as `lfqCreate` takes them: the columns of R's `data`, one
+ * element per measurement.
+ */
+export interface MeasurementsInput {
+  /** The lengths, in `lengthUnit` (R: the `Lname` column); `NaN`, `null` or `undefined` where missing. */
+  lengths: Float64Array | readonly (number | null | undefined)[];
+  /** The sampling dates, as `YYYY-MM-DD` (R: the `Dname` column); `null` or `undefined` where missing. */
+  dates: readonly (string | null | undefined)[];
+  /**
+   * How many fish each measurement stands for (R: the `Fname` column); `NaN`, `null` or
+   * `undefined` where missing. Left out or `null`: each counts once.
+   */
+  frequencies?: Float64Array | readonly (number | null | undefined)[] | null;
+}
+
+/** Individual length measurements as `readMeasurementsCsv` returns them. */
+export interface Measurements {
+  /** The lengths; `NaN` where missing. */
+  lengths: Float64Array;
+  /** The sampling dates, as `YYYY-MM-DD`; `null` where missing. */
+  dates: (string | null)[];
+  /** The frequencies (`NaN` where missing), or `null` without a `frequency` column. */
+  frequencies: Float64Array | null;
+}
+
+/** Options of `lfqCreate`: the arguments of TropFishR's `lfqCreate`, with its defaults. */
+export interface LfqCreateOptions {
+  /** `bin_size`: the width of the length classes, in cm. Default 1. */
+  binSize?: number;
+  /** `Lmin`: the lower end of the first length class, in cm. Default 0. */
+  lmin?: number;
+  /** `length_unit`: the unit of the lengths, converted to cm. Default `"cm"`. */
+  lengthUnit?: "cm" | "mm" | "m";
+  /**
+   * `plus_group = c(TRUE, <mid-length>)`: the mid-length of a plus group, which collects its
+   * own and every larger class. Default none (`false` or `null`).
+   */
+  plusGroup?: number | false | null;
+  /** `aggregate_dates`: lump the samples of each month into one, dated the 15th. Default `false`. */
+  aggregateDates?: boolean;
+}
+
+/**
+ * Options of `lfqModify`: the arguments of TropFishR's `lfqModify`. Each defaults to R's `NA`
+ * (`null` or left out): no change.
+ */
+export interface LfqModifyOptions {
+  /** `bin_size`: the width of the new length classes, from 0; at least the width of the classes. */
+  binSize?: number | null;
+  /** `aggregate`: sum the samples per year (1 January), quarter (15 February, May, August, November) or month (the 15th). */
+  aggregate?: "year" | "quarter" | "month" | null;
+  /** `plus_group`: the mid-length of a plus group, which collects its own and every larger class. */
+  plusGroup?: number | false | null;
+  /** `minDate`: keep the samples from this date, `YYYY-MM-DD`. */
+  minDate?: string | null;
+  /** `maxDate`: keep the samples up to this date, `YYYY-MM-DD`. */
+  maxDate?: string | null;
+  /** `years`: keep the samples of these years. */
+  years?: number | Float64Array | readonly number[] | null;
+  /** `Lmin`: keep the length classes from this mid-length. */
+  lmin?: number | null;
+  /** `Lmax`: keep the length classes up to this mid-length. */
+  lmax?: number | null;
+}
+
+/**
+ * The parameters of the VBGF, keyed by TropFishR's names (`t_anchor` in camelCase), as R's
+ * `param` list of `VBGF`. `Linf` and `K` are required; `null` leaves a parameter out.
+ */
+export interface VbgfPar {
+  /** `Linf`: the asymptotic length. */
+  Linf: number | null;
+  /** `K`: the growth coefficient, per year. */
+  K: number | null;
+  /** `t0`: the theoretical age at length 0. Default 0. */
+  t0?: number | null;
+  /** `t_anchor`: ELEFAN's anchor, the time of year a cohort has length 0; replaces `t0`. */
+  tAnchor?: number | null;
+  /** `C`: the amplitude of the seasonal oscillation. Default 0 (none). */
+  C?: number | null;
+  /** `ts`: the onset of the seasonal oscillation, relative to `t0`. Default 0. */
+  ts?: number | null;
+  /** `D`: the surface factor. Default 1. */
+  D?: number | null;
+  /** `phiL`: ignored, so that the `par` of an ELEFAN fit can be passed as it is. */
+  phiL?: number;
 }
 
 /** Options of `lfqRestructure`, with TropFishR's defaults. */
@@ -528,7 +625,32 @@ export type ParrotfishErrorKind =
   | "NoElefanScore"
   | "InconsistentBounds"
   | "InfiniteBound"
-  | "NonFiniteStart";
+  | "NonFiniteStart"
+  | "MeasurementsMismatch"
+  | "InvalidBinSize"
+  | "InvalidFrequency"
+  | "InvalidLmin"
+  | "NoMeasurements"
+  | "InfiniteLength"
+  | "LminAboveLengths"
+  | "TooManyLengthClasses"
+  | "LengthBelowLmin"
+  | "PlusGroupNotMidLength"
+  | "BinSizeBelowClassWidth"
+  | "SingleLengthClass"
+  | "NegativeMidLength"
+  | "NonFiniteMidLength"
+  | "DuplicateSampleDate"
+  | "CatchIsVector"
+  | "AggregatedCountsMissing"
+  | "EmptySelection"
+  | "PlusGroupAcrossSamples"
+  | "MissingFirstAge"
+  | "MissingFirstLength"
+  | "MissingVbgfParameter"
+  | "InvalidLookupTable"
+  | "LookupTableUnsorted"
+  | "MissingLengthNonMonotonic";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`

@@ -72,6 +72,15 @@ export function readRows(path) {
 /** A cases file, `reference/cases/<family>.csv`. */
 export const readCases = (family) => readRows(join(reference, "cases", `${family}.csv`));
 
+/** A file of one column under a header, R's numbers (`NA`, `NaN`, `Inf`). */
+export function readColumn(path) {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .slice(1)
+    .filter((line) => line !== "")
+    .map(rNumber);
+}
+
 /** A table R wrote in the wide layout, as { rows, cols, data (row-major) }. */
 export function readWide(path) {
   const lines = readFileSync(path, "utf8").trim().split("\n");
@@ -131,6 +140,62 @@ export function sameError(error, rMessage) {
       return rSays("Lower and upper bounds are not consistent (lower >= upper)");
     case "NonFiniteStart":
       return rSays("par contains NA, NAN or Inf");
+    // lfqCreate and lfqModify
+    case "InvalidLmin":
+      return rSays("'from' must be a finite number");
+    case "NoMeasurements":
+    case "InfiniteLength":
+      return rSays("'to' must be a finite number");
+    case "LminAboveLengths":
+      return rSays("wrong sign in 'by' argument");
+    case "TooManyLengthClasses":
+      return rSays("'by' argument is much too small") || rSays("invalid '(to - from)/by'");
+    case "InvalidBinSize":
+      return (
+        rSays("invalid '(to - from)/by'") ||
+        rSays("wrong sign in 'by' argument") ||
+        rSays("'to' must be a finite number")
+      );
+    case "LengthBelowLmin":
+    case "DuplicateSampleDate":
+      return rSays("arguments must have same length");
+    case "PlusGroupNotMidLength":
+      return rSays("argument of length 0") || rSays(" is not an element of midLengths");
+    case "BinSizeBelowClassWidth":
+      return rSays("The specified bin_size is smaller than the bin size");
+    case "NonFiniteMidLength":
+      return rSays("missing value where TRUE/FALSE needed") || rSays("'to' must be a finite number");
+    case "SingleLengthClass":
+    case "AggregatedCountsMissing":
+      return rSays("missing value where TRUE/FALSE needed");
+    case "NegativeMidLength":
+      return (
+        rSays("arguments must have same length") ||
+        rSays("wrong sign in 'by' argument") ||
+        rSays("number of items to replace is not a multiple of replacement length")
+      );
+    case "CatchIsVector":
+      return (
+        rSays("incorrect number of dimensions") ||
+        rSays("'x' must be an array of at least two dimensions")
+      );
+    case "EmptySelection":
+      return rSays("missing value where TRUE/FALSE needed") || rSays("no rows to aggregate");
+    // VBGF
+    case "MissingFirstAge":
+    case "MissingFirstLength":
+      return rSays("Either length L or age t has to be provided");
+    case "MissingVbgfParameter":
+      return rSays("missing value where TRUE/FALSE needed");
+    case "InvalidLookupTable":
+      if (m.endsWith("the first age is not finite")) return rSays("'from' must be a finite number");
+      if (m.endsWith("the last age is below the first")) return rSays("wrong sign in 'by' argument");
+      if (m.endsWith("more than 10000000 ages")) {
+        return rSays("'by' argument is much too small") || rSays("invalid '(to - from)/by'");
+      }
+      return false;
+    case "LookupTableUnsorted":
+      return rSays("'vec' must be sorted non-decreasingly and not contain NAs");
     default:
       return false;
   }

@@ -6,11 +6,16 @@ import {
   ElefanRsaRun,
   ElefanSaRun,
   LfqData,
+  ageAtLength,
   elefanGa,
   elefanRsa,
   elefanSa,
+  lfqCreate,
   lfqFitCurves,
+  lfqModify,
   lfqRestructure,
+  readMeasurementsCsv,
+  vbgf,
   version,
   type CurveFit,
   type ElefanGaOptions,
@@ -25,6 +30,11 @@ import {
   type ScoredPar,
   type LfqArrays,
   type LfqArraysInput,
+  type LfqCreateOptions,
+  type LfqModifyOptions,
+  type Measurements,
+  type MeasurementsInput,
+  type VbgfPar,
   type Matrix,
   type ParrotfishError,
   type ParrotfishErrorKind,
@@ -307,7 +317,51 @@ lfq.nLengths = 3;
 // @ts-expect-error: not a kind
 const notAKind: ParrotfishErrorKind = "Unknown";
 
+// lfqCreate, readMeasurementsCsv and lfqModify
+const measured: Measurements = readMeasurementsCsv("date,length\n2024-01-10,10.5\n");
+const measuredDates: (string | null)[] = measured.dates;
+const measuredFrequencies: Float64Array | null = measured.frequencies;
+const createOptions: LfqCreateOptions = {
+  binSize: 2, lmin: 0, lengthUnit: "mm", plusGroup: 15.5, aggregateDates: true,
+};
+const created: LfqData = lfqCreate(measured, createOptions);
+const fromLists: MeasurementsInput = { lengths: [10.5, null], dates: ["2024-01-10", null], frequencies: null };
+lfqCreate(fromLists);
+lfqCreate({ lengths: new Float64Array([10.5]), dates: ["2024-01-10"], frequencies: [2] }, { plusGroup: false });
+const modifyOptions: LfqModifyOptions = {
+  binSize: 2, aggregate: "quarter", plusGroup: null, minDate: "2024-01-01", maxDate: null,
+  years: [2024], lmin: 10, lmax: null,
+};
+const modified: LfqData = lfqModify(created, modifyOptions);
+lfqModify(created, { years: 2024 });
+lfqModify(created);
+// @ts-expect-error: the length units are cm, mm and m
+lfqCreate(measured, { lengthUnit: "inch" });
+// @ts-expect-error: R's interactive plus group is not ported
+lfqCreate(measured, { plusGroup: true });
+// @ts-expect-error: R's name, not the option's
+lfqCreate(measured, { bin_size: 2 });
+// @ts-expect-error: lengths are required
+lfqCreate({ dates: ["2024-01-10"] });
+// @ts-expect-error: not an aggregation
+lfqModify(created, { aggregate: "week" });
+// @ts-expect-error: dates are strings
+lfqModify(created, { minDate: new Date() });
+
+// vbgf and ageAtLength
+const vbgfPar: VbgfPar = { Linf: 80, K: 0.5, t0: -0.1, tAnchor: null, C: 0.5, ts: 0, D: 1 };
+const lt: Float64Array = vbgf(vbgfPar, [0, 1, 2]);
+const ages: Float64Array = ageAtLength({ Linf: 80, K: 0.5 }, new Float64Array([10, 20]));
+vbgf({ Linf: 80, K: 0.5 }, [1, null]);
+// @ts-expect-error: t_anchor is camelCase
+vbgf({ Linf: 80, K: 0.5, t_anchor: 0.25 }, [1]);
+// @ts-expect-error: K is required
+vbgf({ Linf: 80 }, [1]);
+// @ts-expect-error: the ages are numbers
+vbgf(vbgfPar, ["1"]);
+
 export {
+  measuredDates, measuredFrequencies, modified, lt, ages,
   v, mids, dates, counts, n, years, scores, rows, cols, asp, sqrt, kindOf, kinds, notAKind,
   curveTimes, lengths, cohorts, score, hits, phiL, stop, best, solution, searched, fitted, busy,
   start, onReply,
