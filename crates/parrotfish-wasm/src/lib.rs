@@ -11,6 +11,11 @@
 //!   aggregation and a plus group.
 //! - `vbgf(param, t)` and `ageAtLength(param, L)` ([`growth::vbgf`], [`growth::age_at_length`]):
 //!   `VBGF`, length at age and age at length.
+//! - `mEmpirical(method, inputs)` ([`mortality::m_empirical`]): TropFishR's `M_empirical`,
+//!   natural mortality from empirical formulas.
+//! - `catchCurve(data, par, options)` and `catchCurveAge(data, options)`
+//!   ([`mortality::catch_curve`], [`mortality::catch_curve_age`]): `catchCurve`, total
+//!   mortality from the catch curve of length and of age data (with the selection ogive).
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -46,6 +51,7 @@ pub mod elefan;
 pub mod error;
 pub mod growth;
 pub mod lfq;
+pub mod mortality;
 
 pub use lfq::LfqData;
 
@@ -600,6 +606,212 @@ export interface SaFit {
   scoreTrace: Float64Array;
 }
 
+/** A method of `mEmpirical`, by TropFishR's name (R: `method`). */
+export type EmpiricalMethod =
+  | "AlversonCarney"
+  | "Gislason"
+  | "GundersonDygert"
+  | "Hoenig"
+  | "Lorenzen"
+  | "Pauly_Linf"
+  | "Pauly_Winf"
+  | "PetersonWroblewski"
+  | "RikhterEfanov"
+  | "Roff"
+  | "Then_growth"
+  | "Then_tmax";
+
+/**
+ * The inputs of `mEmpirical`, by TropFishR's names (the arguments of `M_empirical`). Left out
+ * or `null`: not given (R's `NULL`), which a method that needs it rejects; `NaN` is R's `NA`.
+ */
+export interface MEmpiricalInputs {
+  /** `Linf`: the asymptotic total length, cm. */
+  Linf?: number | null;
+  /** `Winf`: the asymptotic wet weight, g. */
+  Winf?: number | null;
+  /** `K_l`: the growth coefficient of the VBGF for length, per year. */
+  K_l?: number | null;
+  /** `K_w`: the growth coefficient of the VBGF for weight, per year. */
+  K_w?: number | null;
+  /** `temp`: the mean annual surface temperature, degrees Celsius. */
+  temp?: number | null;
+  /** `tmax`: the oldest age observed, years. */
+  tmax?: number | null;
+  /** `tm50`: the age at which 50% of the population is mature, years. */
+  tm50?: number | null;
+  /** `GSI`: the gonadosomatic index. */
+  GSI?: number | null;
+  /** `Wdry`: the total dry weight, g. */
+  Wdry?: number | null;
+  /** `Wwet`: the total wet weight at mean length, g. */
+  Wwet?: number | null;
+  /** `Bl`: body lengths, cm, for Gislason's size-dependent estimates. */
+  Bl?: number | Float64Array | readonly (number | null | undefined)[] | null;
+  /** `schooling`: multiply Pauly's estimates by 0.8. Default `false`. */
+  schooling?: boolean;
+}
+
+/** What `mEmpirical` returns without `"Gislason"`: R's one-column matrix `M`. */
+export interface MEstimates {
+  /** The row names, such as `"Pauly (1980) - Length Equation"`; `null` for the rows of duplicated methods. */
+  names: (string | null)[];
+  /** The estimates of M, per year; `NaN` where R's is `NA`. */
+  M: Float64Array;
+}
+
+/** What `mEmpirical` returns with `"Gislason"`: R's data frame, M at each body length. */
+export interface SizeDependentM {
+  /** `Bl`: the body lengths, as given. */
+  Bl: Float64Array;
+  /** `Ml`: M at each body length, per year. */
+  Ml: Float64Array;
+}
+
+/**
+ * The catch of `catchCurve` and `catchCurveAge` (R: `catch`): a vector (one catch per class),
+ * a `MatrixInput` (R's matrix: a row per class, a column per sample or year) or `{ columns }`
+ * (R's data frame, a column each), which differs from a matrix only in the cumulative catch
+ * curve with constant parameter system of age data.
+ */
+export type CatchCurveCatch =
+  | Float64Array
+  | readonly (number | null | undefined)[]
+  | MatrixInput
+  | { columns: readonly (Float64Array | readonly (number | null | undefined)[])[] };
+
+/** Length-frequency data as `catchCurve` takes it (R's `param`): mid-lengths and a catch. */
+export interface CatchCurveData {
+  /** `midLengths`: the mid-lengths of the length classes. */
+  midLengths: Float64Array | readonly (number | null | undefined)[];
+  /** `catch`: one catch per length class, or a matrix of them. */
+  catch: CatchCurveCatch;
+}
+
+/** Age composition data as `catchCurveAge` takes it (R's `param` with `age`). */
+export interface CatchCurveAgeData {
+  /** `age`: the ages, numbers or text (`"7+"`: R reads the text up to a `+`). */
+  age: Float64Array | readonly (number | null | undefined)[] | readonly string[];
+  /** `catch`: one catch per age, or a matrix (a row per age, a column per year). */
+  catch: CatchCurveCatch;
+}
+
+/**
+ * The growth parameters of `catchCurve`, by TropFishR's names (R: `param$par`). `Linf` and `K`
+ * are required; `null` leaves a parameter out.
+ */
+export interface CatchCurvePar {
+  /** `Linf`: the asymptotic length. */
+  Linf: number | null;
+  /** `K`: the growth coefficient, per year. */
+  K: number | null;
+  /** `t0`: the theoretical age at length 0. Default 0. */
+  t0?: number | null;
+  /** `C`: the amplitude of the seasonal oscillation. Default 0 (none). */
+  C?: number | null;
+  /** `ts`: the onset of the seasonal oscillation. Default 0. */
+  ts?: number | null;
+  /** Ignored, as by R's `catchCurve`, so that the `par` of an ELEFAN fit can be passed as it is. */
+  tAnchor?: number | null;
+  /** Ignored. */
+  phiL?: number;
+}
+
+/** Options of `catchCurve` and `catchCurveAge`: the arguments of TropFishR's `catchCurve`. */
+export interface CatchCurveOptions {
+  /** `param$M`: natural mortality; each line's fishing mortality is then `Z - M`. */
+  M?: number | null;
+  /**
+   * `catch_columns`: the columns of a catch matrix to use, counted from 1 as in R; several are
+   * summed. Needed for a catch matrix of length data. Default none (R's `NA`).
+   */
+  catchColumns?: number | readonly number[] | null;
+  /** `cumulative`: the cumulative catch curve. Default `false`. */
+  cumulative?: boolean;
+  /** `calc_ogive`: also estimate the selection ogive. Default `false`. */
+  calcOgive?: boolean;
+  /**
+   * `reg_int`: the first and last point of the regression line, counted from 1 as in R (the
+   * numbers R's plot shows), in either order; or an array of them, a line each (R's `reg_num`).
+   */
+  regInt?: readonly [number, number] | readonly (readonly [number, number])[] | null;
+  /** `auto`: one line, from the point after the highest to the last above 0.2. Default `false`. */
+  auto?: boolean;
+  /** `binSize`: re-bin the length classes into classes this wide, from 0, first. Default none. */
+  binSize?: number | null;
+}
+
+/** A regression line of the catch curve and the mortality it gives. */
+export interface RegressionLine {
+  /** `reg_int`: the points of the line, counted from 1 (more than two for `auto` on ties). */
+  regInt: number[];
+  /** `summary(lm)$coefficients[1]`: the intercept. */
+  intercept: number;
+  /** `summary(lm)$coefficients[2]`: the slope. */
+  slope: number;
+  /** `summary(lm)$coefficients[4]`: the slope's standard error. */
+  seSlope: number;
+  /** `summary(lm)$r.squared`. */
+  rSquared: number;
+  /** The residual degrees of freedom. */
+  dfResidual: number;
+  /** `Z`: total mortality, per year. */
+  Z: number;
+  /** `se`: the standard error of `Z`. */
+  se: number;
+  /** `confidenceInt`: the 95% confidence interval of `Z` (not times `K`, as in R). */
+  confidenceInt: [number, number];
+  /** `FM`: fishing mortality `Z - M`, with `M`; else `null`. */
+  FM: number | null;
+}
+
+/** The selection ogive (`calcOgive`), from the points before the regression line. */
+export interface SelectionOgive {
+  /** `intercept`: the intercept of the last regression line. */
+  intercept: number;
+  /** `T1`: the intercept of the regression of `ln_1_S_1` on the ages. */
+  T1: number;
+  /** `T2`: the absolute value of its slope. */
+  T2: number;
+  /** `Sobs`: the observed selection of each point before the line. */
+  Sobs: Float64Array;
+  /** `ln_1_S_1`: `log(1/Sobs - 1)`, `NaN` where not finite. */
+  ln_1_S_1: Float64Array;
+  /** `Sest`: the estimated selection of each point. */
+  Sest: Float64Array;
+  /** `t50`: the age at first capture. */
+  t50: number;
+  /** `t75`. */
+  t75: number;
+  /** `t95`. */
+  t95: number;
+  /** `L50`: the length at first capture; `null` for age data (R has no growth parameters). */
+  L50: number | null;
+  /** `L75`; `null` for age data. */
+  L75: number | null;
+  /** `L95`; `null` for age data. */
+  L95: number | null;
+  /**
+   * R's warning when the ogive could not be estimated (fewer than two classes for its
+   * regression): the selection parameters are then `NaN`. Else `null`.
+   */
+  warning: string | null;
+}
+
+/** What `catchCurve` and `catchCurveAge` return. */
+export interface CatchCurve {
+  /** The points' x: R's `t_midL` or `ln_Linf_L` (ages: `tplusdt_2` or `classes.num`). */
+  x: Float64Array;
+  /** The points' y: R's `lnC_dt` or `lnC`. */
+  y: Float64Array;
+  /** The regression lines, in the order given. */
+  lines: RegressionLine[];
+  /** The selection ogive, with `calcOgive`; else `null`. */
+  ogive: SelectionOgive | null;
+  /** The re-binned classes and catch (a `Float64Array` if the catch was a vector), with `binSize`; else `null`. */
+  rebinned: { midLengths: Float64Array; catch: Float64Array | Matrix } | null;
+}
+
 /**
  * What went wrong, by the name of the Rust error (`parrotfish_core::Error`), or
  * `"InvalidArgument"` for a JavaScript argument of the wrong type or out of range.
@@ -650,7 +862,23 @@ export type ParrotfishErrorKind =
   | "MissingVbgfParameter"
   | "InvalidLookupTable"
   | "LookupTableUnsorted"
-  | "MissingLengthNonMonotonic";
+  | "MissingLengthNonMonotonic"
+  | "MissingMortalityInput"
+  | "RegressionNoCases"
+  | "RegressionNotFinite"
+  | "CatchColumnsWithVector"
+  | "InvalidCatchColumn"
+  | "CatchMatrixWithoutColumns"
+  | "CatchLengthMismatch"
+  | "BinSizeWithAges"
+  | "EmptyAgeLabel"
+  | "CohortLongerThanAges"
+  | "MissingGrowthParameters"
+  | "InvalidRegressionPoints"
+  | "NoRegressionLine"
+  | "AutoRegressionFailed"
+  | "OgiveWithCumulative"
+  | "OgiveLengthsDiffer";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`

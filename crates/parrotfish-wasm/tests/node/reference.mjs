@@ -161,8 +161,12 @@ export function sameError(error, rMessage) {
       return rSays("arguments must have same length");
     case "PlusGroupNotMidLength":
       return rSays("argument of length 0") || rSays(" is not an element of midLengths");
+    // lfqModify's bin_size, catchCurve's binSize
     case "BinSizeBelowClassWidth":
-      return rSays("The specified bin_size is smaller than the bin size");
+      return (
+        rSays("The specified bin_size is smaller than the bin size") ||
+        rSays("The specified binSize is smaller than the bin size")
+      );
     case "NonFiniteMidLength":
       return rSays("missing value where TRUE/FALSE needed") || rSays("'to' must be a finite number");
     case "SingleLengthClass":
@@ -196,6 +200,51 @@ export function sameError(error, rMessage) {
       return false;
     case "LookupTableUnsorted":
       return rSays("'vec' must be sorted non-decreasingly and not contain NAs");
+    // M_empirical: R's message, two of which the core corrects (TECHNICAL.md, "Errors")
+    case "MissingMortalityInput":
+      if (m === "RikhterEfanov requires tm50") return rMessage === "RikhterEfanov requires K_l and tm50";
+      if (m === "Then_tmax requires tmax") return rMessage === "Then_max requires tmax";
+      return rMessage === m;
+    // catchCurve
+    case "RegressionNoCases":
+      return rSays("0 (non-NA) cases");
+    case "RegressionNotFinite": {
+      const [, variable] = m.match(/infinite (\w+)$/) ?? [];
+      return rSays(`NA/NaN/Inf in '${variable}'`);
+    }
+    case "CatchColumnsWithVector":
+      return rSays("catch_columns selects columns of a catch matrix, but the catch is a vector");
+    case "InvalidCatchColumn": {
+      const [, ncol] = m.match(/which has (\d+) columns$/) ?? [];
+      return rSays(`catch_columns has to contain column numbers of the catch matrix (between 1 and ${ncol}).`);
+    }
+    case "CatchMatrixWithoutColumns":
+      return rSays("The catch curve with constant time interval is not applicable to length-frequency data");
+    case "CatchLengthMismatch":
+      return (
+        rSays("Age/length classes and catch vector do not have the same length!") ||
+        rSays("incorrect length for 'group'")
+      );
+    case "MissingGrowthParameters":
+      return rSays("You need to assign values to Linf and K");
+    case "InvalidRegressionPoints": {
+      const [, points] = m.match(/between 1 and (\d+)$/) ?? [];
+      return rSays(
+        `reg_int has to contain the numbers of the first and last point used for the regression line (whole numbers between 1 and ${points},`,
+      );
+    }
+    case "NoRegressionLine":
+      return rSays("subscript out of bounds");
+    case "AutoRegressionFailed":
+      return rSays("NA/NaN argument");
+    case "OgiveWithCumulative":
+      return rSays("It is not possible to estimate the selection ogive for the cumulative");
+    case "OgiveLengthsDiffer":
+      return rSays("variable lengths differ");
+    case "BinSizeWithAges":
+      return rSays("binSize requires length-frequency data (midLengths).");
+    case "CohortLongerThanAges":
+      return rSays("invalid 'times' argument");
     default:
       return false;
   }
