@@ -402,7 +402,8 @@ const config: Partial<Plotly.Config> = {
 - **Shading** is for the scores' bars only: under Counts or Heatmap the checkbox is disabled
   (the counts are drawn without shading, as in the table above). The growth curves are drawn on
   every view, as `plot.lfq` draws them for `Fname = "catch"` too.
-- **Built** (#23) in `web/src/plot/lfqTraces.ts` and `web/src/components/LfqPlot.tsx`;
+- **Built** (#23) in `web/src/plot/lfqTraces.ts` and `web/src/components/LfqPlot.tsx`; the
+  load page's check draws its counts with the same code since #91 (`LfqPlot`'s `check` variant);
   `TECHNICAL.md`, "plot.lfq in the app", lists what it draws differently from R (display only).
 
 ### Rules for every plot
@@ -433,7 +434,7 @@ first ticket whose board needs it, and added here.
 | `BoundsTable` | `low_par` and `up_par` per parameter, TropFishR's defaults filled in, "Reset" | invalid pair |
 | `RailSection` | A numbered step of the rail; folds to a one-line summary. Its heading is the fold's button (`aria-expanded`) | open, folded, done |
 | `Readout` | One computed value in the rail (`ASP`, `Rn` of the entered curves) | — |
-| `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted |
+| `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted. `variant="check"` (#91): the load page's counts, `load.html`'s check, with no toolbar, the check's one-line legend and no caption |
 | `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
 | `Estimates` | The estimates table, R's names first (`Linf`, `K`, `t_anchor` with its day, `C`, `ts`, `phiL`, `Rn`); the column's header line and Stopped badge are the page's | seasonal or not; the empty and running states are the page's |
 | `ExportPanel` | CSV (primary), JSON, SVG; "Run it in R" with Copy; the Python call's "copy" link, as on the board | a copied status, announced |
