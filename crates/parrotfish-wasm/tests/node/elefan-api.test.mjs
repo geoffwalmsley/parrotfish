@@ -157,6 +157,19 @@ test("without a seed, elefanGa draws one and reports it", () => {
   throwsKind(() => pf.elefanGa(alba, { ...SHORT, seed: -2147483648 }), "InvalidSeed");
 });
 
+test("drawSeed draws a seed as elefanGa does without one", () => {
+  const seeds = new Set();
+  for (let i = 0; i < 8; i++) {
+    const seed = pf.drawSeed();
+    assert.ok(Number.isInteger(seed) && seed >= 0 && seed < 2 ** 31, `${seed}`);
+    seeds.add(seed);
+  }
+  assert.ok(seeds.size > 1, "different seeds");
+  // Passed as the seed, it gives the fit that reports it.
+  const seed = pf.drawSeed();
+  assert.equal(pf.elefanGa(alba, { ...SHORT, seed }).seed, seed);
+});
+
 test("progress sees each generation and can stop the run", () => {
   const seen = [];
   const fit = pf.elefanGa(alba, { ...SHORT, progress: (g) => void seen.push(g) });

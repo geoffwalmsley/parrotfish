@@ -13,6 +13,7 @@ import {
   catchCurve,
   catchCurveAge,
   catchCurveBoot,
+  drawSeed,
   elefanGa,
   elefanGaBoot,
   elefanRsa,
@@ -88,6 +89,7 @@ import {
 } from "../../js/elefan-protocol.js";
 
 const v: string = version();
+const drawn: number = drawSeed();
 
 const lfq: LfqData = LfqData.fromCsv("length,2024-01-15\n10.5,1\n");
 const mids: Float64Array = lfq.midLengths;
