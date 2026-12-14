@@ -18,6 +18,8 @@ export interface RFieldProps {
   /** Label above the input, for two fields side by side. */
   stacked?: boolean;
   placeholder?: string;
+  /** Locked while a fit runs: readable, not editable (DESIGN.md, Behaviour). */
+  readOnly?: boolean;
 }
 
 export function RField({
@@ -30,6 +32,7 @@ export function RField({
   error,
   stacked = false,
   placeholder,
+  readOnly = false,
 }: RFieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
@@ -37,14 +40,14 @@ export function RField({
   const describedBy = [hint ? hintId : "", error ? errorId : ""].filter(Boolean).join(" ");
   return (
     <div
-      className={`my-2 grid items-center gap-x-2.5 gap-y-1 ${stacked ? "grid-cols-1 gap-y-0.5" : "grid-cols-[88px_minmax(0,1fr)]"}`}
+      className={`my-2 grid items-center gap-x-2.5 gap-y-1 ${stacked ? "grid-cols-1 content-start gap-y-0.5" : "grid-cols-[88px_minmax(0,1fr)]"}`}
     >
       <label htmlFor={id} className="text-sm leading-tight">
         <span className="block font-mono text-sm font-semibold">{r}</span>
         <span className="block text-xs text-text-muted">{label}</span>
       </label>
       <div
-        className={`flex h-[30px] min-w-0 items-center rounded-control border bg-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${error ? "border-danger shadow-[inset_0_0_0_1px_var(--color-danger)]" : "border-border-strong"}`}
+        className={`flex h-[30px] min-w-0 items-center rounded-control border focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${error ? "border-danger shadow-[inset_0_0_0_1px_var(--color-danger)]" : "border-border-strong"} ${readOnly ? "bg-surface-sunken" : "bg-surface"}`}
       >
         <input
           id={id}
@@ -54,6 +57,7 @@ export function RField({
           spellCheck={false}
           value={value}
           placeholder={placeholder}
+          readOnly={readOnly}
           onChange={(event) => onChange(event.target.value)}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy || undefined}

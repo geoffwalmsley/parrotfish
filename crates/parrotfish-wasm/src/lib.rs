@@ -23,7 +23,8 @@
 //! - `elefanRsa(lfq, options)` ([`elefan::rsa::elefan_rsa`]): `ELEFAN`, the response surface
 //!   analysis and K-scan, with a `progress` callback after each cell that can stop the fit.
 //! - `elefanGa(lfq, options)` ([`elefan::ga::elefan_ga`]): `ELEFAN_GA`, with a `progress`
-//!   callback that can stop the run, and a seed drawn when none is given.
+//!   callback that can stop the run, and a seed drawn when none is given; `drawSeed()`
+//!   ([`elefan::ga::draw_seed`]) draws one the same way, for a caller that shows it first.
 //! - `elefanSa(lfq, options)` ([`elefan::sa::elefan_sa`]): `ELEFAN_SA`, with a `progress`
 //!   callback that can stop the run, and `performance.now()` as the clock of its time limit.
 //!

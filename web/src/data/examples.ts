@@ -22,6 +22,8 @@ export interface Example {
   years: string;
   /** The CSV text. */
   csv: string;
+  /** Where the CSV is in parrotfish's repository (the Python call reads it from there). */
+  path: string;
 }
 
 export const EXAMPLES: readonly Example[] = [
@@ -34,6 +36,7 @@ export const EXAMPLES: readonly Example[] = [
     nSamples: 7,
     years: "1976–77",
     csv: alba,
+    path: "reference/output/restructure/alba_ma5/input.csv",
   },
   {
     name: "synLFQ4",
@@ -42,6 +45,7 @@ export const EXAMPLES: readonly Example[] = [
     nSamples: 25,
     years: "2006–08",
     csv: synLFQ4,
+    path: "reference/output/restructure/synLFQ4_ma11/input.csv",
   },
   {
     name: "synLFQ7",
@@ -50,5 +54,6 @@ export const EXAMPLES: readonly Example[] = [
     nSamples: 8,
     years: "2016",
     csv: synLFQ7,
+    path: "reference/output/restructure/synLFQ7_ma11/input.csv",
   },
 ];

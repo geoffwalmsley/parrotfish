@@ -98,6 +98,23 @@ export function ChevronDownIcon(props: IconProps) {
   );
 }
 
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <SvgIcon strokeWidth={2} {...props}>
+      <path d="M5 3l5 5-5 5" />
+    </SvgIcon>
+  );
+}
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <SvgIcon strokeWidth={1.5} {...props}>
+      <rect x="5" y="5" width="9" height="9" rx="1.5" />
+      <path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" />
+    </SvgIcon>
+  );
+}
+
 /** A file with an arrow up: the drop zone's (24 × 24, drawn at 36px). */
 export function UploadIcon({ size = 36, ...props }: IconProps) {
   return (

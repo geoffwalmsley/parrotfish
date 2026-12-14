@@ -14,6 +14,8 @@ export interface RailSectionProps {
   /** What the header says when open (the R function: `lfqRestructure`). */
   aside?: ReactNode;
   done?: boolean;
+  /** What shows under the heading when folded (section 4's "Set up the fit"). */
+  folded?: ReactNode;
   children?: ReactNode;
 }
 
@@ -25,6 +27,7 @@ export function RailSection({
   summary,
   aside,
   done = false,
+  folded,
   children,
 }: RailSectionProps) {
   const id = useId();
@@ -52,6 +55,7 @@ export function RailSection({
           </span>
         </button>
       </h2>
+      {!open && folded ? <div className="pt-2">{folded}</div> : null}
       <div id={`${id}-body`} hidden={!open} className="pt-2.5">
         {children}
       </div>

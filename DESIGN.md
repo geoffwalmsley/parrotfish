@@ -6,12 +6,15 @@ TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in 
 "Web app"; this file does not repeat it.
 
 **Status: agreed (#20); the frame built (#21); Load built (#22); the workspace's plot built
-(#23).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
+(#23); the fit and its results built (#24).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
 light and dark themes with their toggle, the Plotly theme and its partial bundle, the `AppBar`,
 `Button` and `Badge` components, the workspace's frame and the accessibility tests. #22 built
 the load page. #23 built the workspace's *Restructured* state (`restructure.html`): the rail's
 sections 1 Data, 2 Restructure and 3 Growth curves, `LfqPlot` with its toolbar, legend, caption,
-hover, exports and table, and the estimates' empty state. The other screens are still
+hover, exports and table, and the estimates' empty state. #24 built the *Fitting* and *Results*
+states (`fit.html`, `results.html`): the rail's section 4 Fit, the progress panel with Stop, the
+stopped and finished states, the estimates column with its exports, the R and Python calls and
+this session's runs, and "Fitted" in section 3. The other screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
@@ -114,9 +117,13 @@ Two pages, no wizard:
   **estimates** are on the right. Its states:
   - *Restructured*: `MA` and `addl.sqrt` set, curves entered by hand or none; the estimates
     column says no fit has run.
-  - *Fitting*: the Fit section open, its settings locked; the progress panel under the plot,
-    with Stop; no curves on the plot and the estimates column says the fit is running.
-  - *Results*: the fitted curves on the plot, the estimates with the exports and the R code.
+  - *Fitting*: the Fit section open, its settings locked (and sections 2 and 3 too); the
+    progress panel under the plot, with Stop; no curves on the plot and the estimates column
+    says the fit is running.
+  - *Stopped*: as *Results*, marked "Stopped at generation *g* of `maxiter`", with Keep and
+    Discard in the progress panel until one is chosen.
+  - *Results*: the fitted curves on the plot (section 3 switches to "Fitted"), the estimates
+    with the exports, the R and Python calls and this session's runs.
   - *Score surface* (Target, `surface.html`): with the ELEFAN method, the middle column shows
     the surface over `Linf` and `K`.
 
@@ -139,7 +146,7 @@ from the network. Change a board by changing the script and running
 | `restructure.html` | Workspace, restructured, curves entered; the plot's other states (Counts; Heatmap) | #23 (and the workspace frame for #21, #24) |
 | `fit.html` | Workspace, fit running; the Fit section's validation; a stopped fit | #24 |
 | `results.html` | Workspace, fit finished: estimates, exports, the R code, this session's runs | #24 |
-| `surface.html` | Workspace, ELEFAN's score surface (Target) | Target: a ticket for the screen (`elefanRsa` is in the package, #61) |
+| `surface.html` | Workspace, ELEFAN's score surface (Target) | Target: #108 (`elefanRsa` is in the package, #61) |
 
 **What a board fixes, and what it does not.** A board fixes a screen's regions and their order,
 its content, density and wording, and the states it shows. Each board lists, at its top, what it
@@ -411,8 +418,9 @@ const config: Partial<Plotly.Config> = {
 
 Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Badge` are built
 (#21); `DropZone`, `DataCheck`, `DataTable` and `FileError` (#22); `Segmented`, `Checkbox`,
-`RField`, `OddStepper`, `RailSection`, `Readout` and `LfqPlot` (#23); the others are Targets,
-built by the first ticket whose board needs them.
+`RField`, `OddStepper`, `RailSection`, `Readout` and `LfqPlot` (#23); `BoundsTable`,
+`FitProgress`, `Estimates`, `ExportPanel` and `RunList` (#24). A new component is built by the
+first ticket whose board needs it, and added here.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
@@ -426,10 +434,10 @@ built by the first ticket whose board needs them.
 | `RailSection` | A numbered step of the rail; folds to a one-line summary. Its heading is the fold's button (`aria-expanded`) | open, folded, done |
 | `Readout` | One computed value in the rail (`ASP`, `Rn` of the entered curves) | — |
 | `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted |
-| `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter, the seed, the fitness chart, Stop | running, finished, stopped, failed |
-| `Estimates` | The estimates table, R's names first | empty, running, final, stopped; seasonal or not |
-| `ExportPanel` | CSV (primary), JSON, SVG; the R and Python code with Copy | — |
-| `RunList` | This session's runs: seed, `Rn`, `Linf`, `K`; select to view | in memory only |
+| `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
+| `Estimates` | The estimates table, R's names first (`Linf`, `K`, `t_anchor` with its day, `C`, `ts`, `phiL`, `Rn`); the column's header line and Stopped badge are the page's | seasonal or not; the empty and running states are the page's |
+| `ExportPanel` | CSV (primary), JSON, SVG; "Run it in R" with Copy; the Python call's "copy" link, as on the board | a copied status, announced |
+| `RunList` | This session's runs: #, seed, stopped at *g*, `Rn`, `Linf`, `K`; select to view | in memory only; cleared when other data is loaded |
 | `DropZone` | Drop or choose a CSV (with `useFileDrop`, which the page listens with) | idle, dragging over, reading |
 | `DataCheck` | Summary line and checks (passed, worth a look), the samples left out with "Put it back" | — |
 | `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
@@ -450,11 +458,22 @@ built by the first ticket whose board needs them.
   point. No curves or estimates are drawn until the fit ends (decision 9). Settings are locked
   (read-only, still readable) while it runs; **Stop** is the only action. Stopping at
   generation *g* (`stopSignal`) gives exactly the run with `maxiter = g`; the result is shown
-  and exported as "Stopped at generation *g*", with Keep and Discard. Cancelling (`signal`)
+  and exported as "Stopped at generation *g*", with Keep and Discard; its R and Python calls and
+  its settings JSON say `maxiter = g`, so they give the same estimates. Cancelling (`signal`)
   ends the worker and keeps nothing; the app uses it only when a new run or leaving the page
   replaces the fit.
-- **The seed.** Empty means a new seed, drawn by the package (`crypto.getRandomValues`) and shown
-  with the result. "Run again" keeps the seed (same result); clearing it draws a new one.
+- **The seed.** Empty means a new seed, drawn by the package when Run is pressed (`drawSeed`,
+  from `crypto.getRandomValues`, as `elefanGa` draws one) and written into the seed field, so the
+  progress panel shows it while the fit runs. "Run again" keeps the seed (same result); clearing
+  it draws a new one.
+- **The fit's settings.** The bounds show TropFishR's defaults (`Linf` 0.5 and 1.5 times the
+  largest mid-length, `K` 0.01 to 1, the rest 0 to 1); a bound left at its default is not sent,
+  and the package computes it. `elitism` left empty is TropFishR's default, shown as "*n* (auto)"
+  (`max(1, round(popSize * 0.05))`, R's rounding). The method select lists `ELEFAN` and
+  `ELEFAN_SA` as "not in the app yet". "Load settings (JSON)" reads a settings export back into
+  sections 2 and 4, and says when it was saved for other data. The fitted curves are drawn with
+  the `MA` and `addl.sqrt` the fit ran with. The runs are this page's: other data clears them,
+  and leaving the workspace cancels a running fit.
 - **Errors.** The message is the core's, verbatim (`CSV line 1: '15/01/2024' is not a date in
   the form YYYY-MM-DD`): the same text as in Rust and Python. The app adds one or two sentences
   of help for the common cases and the lines of the file around the error. A setting the GA would
@@ -497,7 +516,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 - **Tests:** axe (WCAG 2.1 A and AA, and best practice) on every screen in both themes, in the
   Vitest browser run in Chrome (`web/tests/shell.browser.test.tsx`); each screen's ticket adds
   its screen and states (the workspace's views with curves and the table:
-  `web/tests/workspace.browser.test.tsx`, #23).
+  `web/tests/workspace.browser.test.tsx`, #23; the fit folded, with errors, its results and a
+  stopped run: `web/tests/fit.browser.test.tsx`, #24).
 
 ## Rules
 
@@ -540,8 +560,8 @@ what the browser still lacks.
 
 | Screen | Where it goes | Needs |
 | --- | --- | --- |
-| Score surface and K-scan (`surface.html`) | Fit, method "ELEFAN"; the middle column shows the surface | A screen ticket (`elefanRsa` and `ElefanRsaRun` are in the package, #61) |
-| ELEFAN_SA | Fit, method "ELEFAN_SA"; its settings in the Fit section; progress per temperature step | A screen ticket (`elefanSa` and `ElefanSaRun` are in the package, #61) |
+| Score surface and K-scan (`surface.html`) | Fit, method "ELEFAN"; the middle column shows the surface | #108 (`elefanRsa` and `ElefanRsaRun` are in the package, #61) |
+| ELEFAN_SA | Fit, method "ELEFAN_SA"; its settings in the Fit section; progress per temperature step | #107 (`elefanSa` and `ElefanSaRun` are in the package, #61) |
 | Individual measurements | Load: the long layout (`date,length,frequency`) is recognised, and asks for `bin_size` and `Lmin` before the check | `lfqCreate` (#26) bound in the package |
 | Modify the data | Rail, section 1: re-bin (`bin_size`), a plus group, dates and lengths to keep; the check summary updates | `lfqModify` (#27) bound in the package |
 | Natural mortality | Results: `M` from `M_empirical` with the fitted `Linf` and `K` and a temperature, method named | `M_empirical` (#28) bound in the package |

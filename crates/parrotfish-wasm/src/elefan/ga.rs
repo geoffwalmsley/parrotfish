@@ -75,6 +75,15 @@ pub fn elefan_ga(lfq: &LfqData, options: Option<ElefanGaOptionsArg>) -> Result<J
     Ok(ga_fit(&fit, seed))
 }
 
+/// Draws a seed as `elefanGa` does without one: 32 bits of `crypto.getRandomValues`, turned
+/// into a whole number from 0 to 2^31 - 1 by `parrotfish_core::rrandom::seed_from_random_bits`.
+/// For a caller that shows the seed before the fit's result (the web app's progress panel),
+/// then passes it as `seed`, which gives the same fit as drawing it in `elefanGa` would.
+#[wasm_bindgen(js_name = drawSeed)]
+pub fn draw_seed() -> Result<i32, JsValue> {
+    Ok(rrandom::seed_from_random_bits(random_bits()?))
+}
+
 /// `elefanGa` one generation at a time, for a Web Worker that returns to JavaScript's event
 /// loop between generations to read a message, and so can stop the fit and keep its result
 /// (`parrotfish_core::elefan::ElefanGaRun`).

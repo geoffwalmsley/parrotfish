@@ -13,6 +13,8 @@ export interface OddStepperProps {
   onChange: (value: string) => void;
   hint?: string;
   error?: string;
+  /** Locked while a fit runs: readable, not editable. */
+  readOnly?: boolean;
 }
 
 /** The next odd number up or down by 2 from what is typed, at least 1. */
@@ -23,7 +25,15 @@ export function stepOdd(text: string, by: 2 | -2): string {
   return String(Math.max(1, odd));
 }
 
-export function OddStepper({ r, label, value, onChange, hint, error }: OddStepperProps) {
+export function OddStepper({
+  r,
+  label,
+  value,
+  onChange,
+  hint,
+  error,
+  readOnly = false,
+}: OddStepperProps) {
   const id = useId();
   const n = parseNumber(value);
   const describedBy = [hint ? `${id}-hint` : "", error ? `${id}-error` : ""]
@@ -43,7 +53,7 @@ export function OddStepper({ r, label, value, onChange, hint, error }: OddSteppe
         <button
           type="button"
           aria-label={`${r} down by 2`}
-          disabled={n !== null && n <= 1}
+          disabled={readOnly || (n !== null && n <= 1)}
           onClick={() => onChange(stepOdd(value, -2))}
           className={button}
         >
@@ -55,8 +65,10 @@ export function OddStepper({ r, label, value, onChange, hint, error }: OddSteppe
           inputMode="numeric"
           autoComplete="off"
           value={value}
+          readOnly={readOnly}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
+            if (readOnly) return;
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
               event.preventDefault();
               onChange(stepOdd(value, event.key === "ArrowUp" ? 2 : -2));
@@ -64,11 +76,12 @@ export function OddStepper({ r, label, value, onChange, hint, error }: OddSteppe
           }}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy || undefined}
-          className="w-11 border-x border-border bg-surface text-center text-base font-semibold outline-none"
+          className={`w-11 border-x border-border text-center text-base font-semibold outline-none ${readOnly ? "bg-surface-sunken" : "bg-surface"}`}
         />
         <button
           type="button"
           aria-label={`${r} up by 2`}
+          disabled={readOnly}
           onClick={() => onChange(stepOdd(value, 2))}
           className={button}
         >

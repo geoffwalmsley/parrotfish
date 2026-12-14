@@ -1,9 +1,11 @@
-// The settings rail's sections 1 Data, 2 Restructure and 3 Growth curves (DESIGN.md, Layout;
-// board docs/design/restructure.html). Section 4 Fit comes with #24. Fields keep what the user
-// typed; the readouts (`ASP`, `Rn`) come from the package.
+// The settings rail's sections 1 Data, 2 Restructure, 3 Growth curves (DESIGN.md, Layout;
+// board docs/design/restructure.html) and 4 Fit (./FitSection.tsx; boards fit.html and
+// results.html). Fields keep what the user typed; the readouts (`ASP`, `Rn`) come from the
+// package. While a fit runs, the settings are locked: readable, not editable.
 
 import { useState } from "react";
 import type { Analysis } from "../../app/analysis";
+import { currentRun, useFitStore } from "../../app/fit";
 import { dayOfYear, fileStem, fixed, grouped, parseNumber, plain } from "../../app/format";
 import { type LoadedData, summarise } from "../../app/store";
 import { useWorkspaceStore } from "../../app/workspace";
@@ -16,6 +18,8 @@ import {
   RField,
   Segmented,
 } from "../../components";
+import type { Parrotfish } from "../../wasm/parrotfish";
+import { FitSection } from "./FitSection";
 
 function Name({ children }: { children: string }) {
   return <span className="font-mono">{children}</span>;
@@ -60,7 +64,7 @@ function DataSection({ data, onChangeData }: { data: LoadedData; onChangeData: (
   );
 }
 
-function RestructureSection({ analysis }: { analysis: Analysis | null }) {
+function RestructureSection({ analysis, locked }: { analysis: Analysis | null; locked: boolean }) {
   const [open, setOpen] = useState(true);
   const ma = useWorkspaceStore((s) => s.ma);
   const addlSqrt = useWorkspaceStore((s) => s.addlSqrt);
@@ -89,8 +93,13 @@ function RestructureSection({ analysis }: { analysis: Analysis | null }) {
         onChange={(value) => set({ ma: value })}
         hint="Length classes, odd. 5 is TropFishR's default."
         error={analysis?.fieldErrors.ma}
+        readOnly={locked}
       />
-      <Checkbox checked={addlSqrt} onChange={(checked) => set({ addlSqrt: checked })}>
+      <Checkbox
+        checked={addlSqrt}
+        disabled={locked}
+        onChange={(checked) => set({ addlSqrt: checked })}
+      >
         <b className="font-mono font-semibold">addl.sqrt</b>{" "}
         <span className="text-text-muted">Square root of counts first</span>
       </Checkbox>
@@ -99,8 +108,17 @@ function RestructureSection({ analysis }: { analysis: Analysis | null }) {
   );
 }
 
-function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: string }) {
+function CurvesSection({
+  analysis,
+  unit,
+  locked,
+}: {
+  analysis: Analysis | null;
+  unit: string;
+  locked: boolean;
+}) {
   const [open, setOpen] = useState(true);
+  const run = useFitStore(currentRun);
   const source = useWorkspaceStore((s) => s.curveSource);
   const entered = useWorkspaceStore((s) => s.entered);
   const set = useWorkspaceStore((s) => s.set);
@@ -124,7 +142,15 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
       onToggle={() => setOpen(!open)}
       done={Boolean(fit)}
       aside={<Name>lfqFitCurves</Name>}
-      summary={source === "entered" ? "Entered" : source === "fitted" ? "Fitted" : "None"}
+      summary={
+        locked
+          ? "Drawn when the fit ends"
+          : source === "entered"
+            ? "Entered"
+            : source === "fitted"
+              ? "Fitted (ELEFAN_GA)"
+              : "None"
+      }
     >
       <Segmented
         label="Curves"
@@ -132,11 +158,38 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
         value={source}
         onChange={(value) => set({ curveSource: value })}
         options={[
-          { value: "none", label: "None" },
-          { value: "entered", label: "Entered" },
-          { value: "fitted", label: "Fitted", disabled: true, title: "No fit has run yet" },
+          { value: "none", label: "None", disabled: locked },
+          { value: "entered", label: "Entered", disabled: locked },
+          {
+            value: "fitted",
+            label: "Fitted",
+            disabled: locked || !run,
+            title: run ? `The curves of run #${run.id}` : "No fit has run yet",
+          },
         ]}
       />
+      {locked ? (
+        <p className="mt-2 mb-0 text-xs text-text-muted">
+          The fitted curves are drawn when the fit ends, or when you stop it.
+        </p>
+      ) : null}
+      {source === "fitted" && run && !locked ? (
+        <>
+          <p className="mt-2 mb-0 text-xs text-text-muted">
+            The curves of run #{run.id}: <Name>ELEFAN_GA</Name>, seed{" "}
+            <span className="font-mono">{run.options.seed}</span>, <Name>MA</Name> {run.options.ma}
+            {run.stoppedAt !== null ? `, stopped at generation ${run.stoppedAt}` : ""}. Its
+            estimates are in the right-hand column.
+          </p>
+          {analysis?.fitError ? (
+            <p role="alert" className="mt-2 mb-0 flex items-start gap-1 text-xs text-danger">
+              <ErrorIcon size={14} className="mt-px flex-none" />
+              <span className="font-mono">{analysis.fitError}</span>
+            </p>
+          ) : null}
+          <Readout r="Rn" label="score of the fit" value={fixed(run.fit.RnMax, 3)} />
+        </>
+      ) : null}
       {source === "entered" ? (
         <>
           <RField
@@ -145,6 +198,7 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
             unit={unit}
             value={entered.Linf}
             onChange={(Linf) => setEntered({ Linf })}
+            readOnly={locked}
             error={errors.Linf}
           />
           <RField
@@ -153,6 +207,7 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
             unit="per year"
             value={entered.K}
             onChange={(K) => setEntered({ K })}
+            readOnly={locked}
             error={errors.K}
           />
           <RField
@@ -162,11 +217,13 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
             value={entered.tAnchor}
             onChange={(value) => setEntered({ tAnchor: value })}
             hint={tAnchor === null ? undefined : `About ${dayOfYear(tAnchor)}`}
+            readOnly={locked}
             error={errors.tAnchor}
           />
           <Checkbox
             className="my-2"
             checked={entered.seasonal}
+            disabled={locked}
             onChange={(seasonal) => setEntered({ seasonal })}
           >
             Seasonal growth{" "}
@@ -182,6 +239,7 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
                 label="Amplitude"
                 value={entered.C}
                 onChange={(C) => setEntered({ C })}
+                readOnly={locked}
                 error={errors.C}
               />
               <RField
@@ -190,6 +248,7 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
                 label="Summer point"
                 value={entered.ts}
                 onChange={(ts) => setEntered({ ts })}
+                readOnly={locked}
                 error={errors.ts}
               />
             </div>
@@ -222,17 +281,21 @@ function CurvesSection({ analysis, unit }: { analysis: Analysis | null; unit: st
 export function Rail({
   data,
   analysis,
+  pf,
   onChangeData,
 }: {
   data: LoadedData;
   analysis: Analysis | null;
+  pf: Parrotfish | null;
   onChangeData: () => void;
 }) {
+  const locked = useFitStore((s) => s.phase.phase === "running");
   return (
     <>
       <DataSection data={data} onChangeData={onChangeData} />
-      <RestructureSection analysis={analysis} />
-      <CurvesSection analysis={analysis} unit={data.unit} />
+      <RestructureSection analysis={analysis} locked={locked} />
+      <CurvesSection analysis={analysis} unit={data.unit} locked={locked} />
+      <FitSection data={data} analysis={analysis} pf={pf} />
     </>
   );
 }

@@ -4,7 +4,7 @@
 // `plot.lfq` draws them (`VBGF`). TypeScript only reads the settings typed and lays out the
 // times at which R's drawing evaluates the curves. Restructuring and scoring take well under a
 // millisecond on the main thread (synLFQ4: about 1 ms), so they run here rather than in the
-// ELEFAN worker, which the fits use (#24).
+// ELEFAN worker, which the fits use (#24). A fit's curves are drawn the same way, from its `par`.
 
 import type { CurveFit, LfqData, Restructured } from "parrotfish-wasm";
 import type { Parrotfish } from "../wasm/parrotfish";
@@ -39,8 +39,10 @@ export interface Analysis {
   fieldErrors: FieldErrors;
   /** An error of the package that is not a setting's (an empty sample): its message, verbatim. */
   error: string | null;
-  /** The curves' parameters, when curves are entered and complete. */
+  /** The curves' parameters, when curves are entered and complete, or fitted. */
   par: CurvePar | null;
+  /** Where the curves drawn come from, when there are any. */
+  curves: "entered" | "fitted" | null;
   /** `lfqFitCurves`, when there are curves to score. */
   fit: CurveFit | null;
   /** An error of `lfqFitCurves`, verbatim. */
@@ -172,11 +174,22 @@ export function plotStart(yearDecimals: Float64Array): number {
   return first - gap / 2;
 }
 
+/**
+ * A fit's curves (#24): its `par` and the `MA` and `addl.sqrt` it ran with, which
+ * `ELEFAN_GA`'s last `lfqFitCurves(lfq, par, ...)` used (`R/ELEFAN_GA.R`, line 298).
+ */
+export interface FittedCurves {
+  par: CurvePar;
+  ma: number;
+  addlSqrt: boolean;
+}
+
 /** Everything the workspace shows for the data and settings, from the package. */
 export function analyse(
   pf: Parrotfish,
   data: LoadedData,
   settings: Pick<WorkspaceSettings, "ma" | "addlSqrt" | "curveSource" | "entered">,
+  fitted: FittedCurves | null = null,
 ): Analysis {
   const lfq = lfqOf(pf, data);
   const yearDecimals = lfq.yearDecimals();
@@ -186,6 +199,7 @@ export function analyse(
     fieldErrors: {},
     error: null,
     par: null,
+    curves: null,
     fit: null,
     fitError: null,
     lines: [],
@@ -207,10 +221,29 @@ export function analyse(
     }
   }
 
+  if (settings.curveSource === "fitted") {
+    // The fit's curves, as ELEFAN_GA's own lfqFitCurves at its par draws them: with the MA it
+    // ran with, whatever MA the plot shows now.
+    if (!fitted) return result;
+    result.par = fitted.par;
+    result.curves = "fitted";
+    try {
+      result.fit = pf.lfqFitCurves(lfq, fitted.par, {
+        ma: fitted.ma,
+        addlSqrt: fitted.addlSqrt,
+      });
+      result.lines = curveLines(pf, fitted.par, result.fit, plotStart(yearDecimals));
+    } catch (error) {
+      result.fitError = message(error);
+    }
+    return result;
+  }
+
   const { par, errors } = readPar(settings);
   Object.assign(result.fieldErrors, errors);
   result.par = par;
   if (par && result.restructured) {
+    result.curves = "entered";
     try {
       result.fit = pf.lfqFitCurves(lfq, par, {
         ma: result.restructured.ma,

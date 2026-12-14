@@ -188,20 +188,19 @@ web/                          the web app (see "Web app"): Vite, React, TypeScri
   src/main.tsx, App.tsx       starts the app and the WebAssembly package; the page the hash names
   src/app/                    routes.ts (the hash routes), store.ts (zustand: the data in use),
                               workspace.ts (the workspace's settings), analysis.ts (the
-                              workspace's numbers, from the package), format.ts (number formats)
+                              workspace's numbers, from the package), format.ts (number formats),
+                              fit.ts and fitRunner.ts (the fit), exports.ts and download.ts
   src/data/                   the load page's reading, checks, error help and example data
   src/wasm/                   parrotfish.ts (the package, loaded once), elefanWorker.ts (the worker)
   src/plot/                   plotly.ts (the partial bundle), plotTheme.ts (the theme), Plot.tsx,
                               countsFigure.ts and CountsPlot.tsx (the load page's counts),
                               lfqTraces.ts (the workspace's plot.lfq as Plotly traces)
   src/components/             the components of DESIGN.md (AppBar, DropZone, LfqPlot, ...)
-  src/pages/                  LoadPage.tsx, WorkspacePage.tsx and workspace/Rail.tsx
+  src/pages/                  LoadPage.tsx, WorkspacePage.tsx, workspace/Rail.tsx and FitSection.tsx
   src/hooks/, src/dev/        useDebounced, useParrotfish; the dev server's example data
   src/theme/theme.ts          light and dark, the toggle, localStorage
   src/styles/tokens.css       DESIGN.md's colour tokens, light and dark
   src/index.css               Tailwind, its theme from the tokens, the type scale, base styles
-  src/components/             AppBar, Button, Badge, DropZone, DataCheck, DataTable, FileError, icons
-  src/pages/                  LoadPage (#22), WorkspacePage (the frame; its screens come with #23, #24)
   src/csp.ts                  the Content-Security-Policy
   tests/                      Vitest: unit tests (Node.js) and *.browser.test.tsx (Chrome)
   vite.config.ts              the build, the alias to the package, the tests' two projects
@@ -2316,6 +2315,7 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `elefanGa(lfq, { seasonalised, lowPar, upPar, popSize, maxiter, run, pmutation, pcrossover, elitism, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_ga` | `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)`; `progress` for `monitor` |
 | `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, lowPar, upPar }` | `ElefanGa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the bounds searched (R's internal `min`, `max`) |
 | `{ iter, stop, bestFitness, meanFitness, solution, population, fitness }` (in the same object) | `Ga` | `fit` (not returned by R): `iter`, `summary[, c("max", "mean")]`, `solution`, `population`, `fitness` |
+| `drawSeed()` | `rrandom::seed_from_random_bits` of 32 bits from `crypto.getRandomValues` | the seed `elefanGa` draws without one (#24: the app shows it while the fit runs) |
 | `elefanSa(lfq, { seasonalised, initPar, lowPar, upPar, saTime, maxit, nbStopImprovement, saTemp, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_sa_with` | `ELEFAN_SA(lfq, seasonalised, init_par, low_par, up_par, SA_time, maxit, nb.stop.improvement, SA_temp, MA, addl.sqrt, agemax, flagging.out)`; `seed` is GenSA's |
 | `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, iter, stop, scoreTrace }` | `ElefanSa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the score of each evaluation (`plot.score`'s data) |
 | `new ElefanRsaRun(lfq, options)`, `new ElefanGaRun(lfq, options)`, `new ElefanSaRun(lfq, options)`; `run.step()`, `run.done`, `run.finish()` (`ElefanGaRun`: `run.seed`) | `elefan::ElefanRun`, `elefan::ElefanGaRun`, `elefan::ElefanSaRun` | the same fits a step at a time (#59; see "Fitting in a Web Worker") |
@@ -2377,6 +2377,8 @@ Conventions, which later functions keep:
   32 bits with `crypto.getRandomValues` (through `js_sys`, from `globalThis.crypto`, which
   browsers, workers and Node.js 20 have) and turns them into a seed with
   `rrandom::seed_from_random_bits`; the result's `seed` reports it, so the run can be repeated.
+  `drawSeed()` draws one the same way and returns it, for a caller that wants the seed before
+  the fit starts (the web app writes it into the seed field and passes it to `elefanGa`).
   `elefanSa`'s `seed` is GenSA's, a whole number from 0 to 2^32 - 1, 100377 (R's, which
   `ELEFAN_SA` cannot change) when left out or `null`: GenSA's runs are repeatable from its
   default, so nothing is drawn.
@@ -2625,7 +2627,7 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `lfq-growth-api.test.mjs` | The conversions, defaults (`undefined` and `null`), options and error kinds of `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and `ageAtLength`; the `line` of a CSV error with CRLF line ends and after blank lines |
 | `mortality.test.mjs` | All 33 `M_empirical` and 85 `catchCurve` cases at the tiers of `tests/parity.rs`: the row names, body lengths, each line's first and last point and degrees of freedom, whether there is an ogive, whether it has `L50` to `L95`, R's names of its values and its `warning` `EXACT`; the estimates, re-binned classes and catch, points, lines and ogive `CLOSE`; R's stops as their kinds; `whiting`'s data frame as `{ columns }`. 0.15 s |
 | `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning` |
-| `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
+| `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
 | `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 13 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation and resample. `bootsummary_binned3` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
 | `boot-api.test.mjs` | The options, defaults, result keys and error kinds of `elefanGaBoot`, `ElefanGaBootRun` (stopped after every step of a small run: `elefanGaBoot` stopped by `progress` there), `bootSummary`, `bootUniSummary`, `lfqResample` and `catchCurveBoot`; the seed; `progress` (stops after, during and at the end of a resample; exceptions) |
 | `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the four fits, a drawn seed, errors, one fit at a time, cancelling, stopping early (`elefanGaBoot` too: the in-thread run stopped by `progress` at the same step), an unknown method, a worker that fails to load |
@@ -2690,20 +2692,24 @@ only: no server, and no request to another site. Every assessment number comes f
 package; TypeScript formats it and does display arithmetic only (the app bar's counts, a
 sample's total, axis ranges and ticks, bar lengths on screen). #21 built the frame the screens
 of #22 (Load), #23 (the plot) and #24 (the fit) fill in; #22 built the load page; #23 built the
-workspace's rail sections 1 to 3, the plot and the estimates' empty state.
+workspace's rail sections 1 to 3, the plot and the estimates' empty state; #24 built section 4
+Fit, `ELEFAN_GA` in the worker with its progress and Stop, the estimates with their exports and
+the R and Python calls, and this session's runs (see "The fit in the app").
 
 | Part | Where | What |
 | --- | --- | --- |
 | The package | `src/wasm/parrotfish.ts` | `loadParrotfish()`: `init()` once, then the module; `main.tsx` starts it at load, so the first file reads at once |
 | The worker | `src/wasm/elefanWorker.ts` | `elefanWorker()`: one `ElefanWorker` per page, made at the first fit, on the package's `elefan-worker.js` (see "Fitting in a Web Worker") |
 | Pages | `src/app/routes.ts`, `App.tsx` | Load (`#/`) and the workspace (`#/analysis`), in the URL's hash, so Back and Forward work on any static host (#25) without a server rewriting paths; anything else is Load. The workspace without data (a bookmark, a reload) shows Load, and `history.replaceState` makes the URL `#/` |
-| State | `src/app/store.ts`, `src/app/workspace.ts` | Zustand stores, in memory only. `store.ts`: the data in use (see "The data in the store"), which the load page fills and the workspace reads through `useLoadedData()`. `workspace.ts`: the workspace's settings as typed (`MA`, `addl.sqrt`, the curves' source and the entered parameters, Show, Style, Shading, Table), TropFishR's defaults first (`MA = 5`, `addl.sqrt = FALSE`) |
+| State | `src/app/store.ts`, `src/app/workspace.ts`, `src/app/fit.ts` | Zustand stores, in memory only. `fit.ts`: section 4's settings as typed, the fit's phase and this session's runs (see "The fit in the app"). `store.ts`: the data in use (see "The data in the store"), which the load page fills and the workspace reads through `useLoadedData()`. `workspace.ts`: the workspace's settings as typed (`MA`, `addl.sqrt`, the curves' source and the entered parameters, Show, Style, Shading, Table), TropFishR's defaults first (`MA = 5`, `addl.sqrt = FALSE`) |
 | Data | `src/data/` | The load page's reading (`read.ts`: the package's `LfqData.fromCsv`, and the SHA-256 of the bytes with Web Crypto), its checks (`check.ts`), the help and excerpt of an error (`fileError.ts`) and the example data sets (`examples.ts`) |
 | The workspace's numbers | `src/app/analysis.ts` | `analyse()`: from the package, on the main thread, `LfqData.fromArrays` (once per data), `yearDecimals()`, `lfqRestructure` and, with curves entered, `lfqFitCurves` (its `fESP` is the `Rn` shown) and the curves as R draws them (below). An error of the core is shown verbatim: at the `MA` field for `InvalidMovingAverage` and `InvalidArgument`, under the plot otherwise (an empty sample). Restructuring and scoring synLFQ4 take about 1 ms, so they do not go through the worker. The page recomputes 150 ms after the last change (`useDebounced`) |
+| The fit | `src/app/fit.ts`, `src/app/fitRunner.ts` | `readFit()`: section 4's settings as `elefanGa`'s options, or what is wrong with them. `startFit()`, `stopFit()`, `cancelFit()`: the fit in the worker (see "The fit in the app") |
+| Exports | `src/app/exports.ts`, `src/app/download.ts` | A run's CSV, settings JSON (and `readSettingsJson`, which loads it back), the TropFishR and Python calls; `saveText` (a download through a `blob:` URL) and `copyText` (the Clipboard API, a hidden text area where it is missing) |
 | Theme | `src/theme/theme.ts`, `public/theme-init.js` | The system's theme until the toggle picks one, which sets `data-theme` on `<html>` and is kept in `localStorage` (`parrotfish-theme`), the only thing the app stores; `theme-init.js` applies it before the first paint |
 | Tokens | `src/styles/tokens.css`, `src/index.css` | `DESIGN.md`'s colour tokens as custom properties: light under `:root` and `[data-theme="light"]`, dark under `[data-theme="dark"]` and, unless light is chosen, `prefers-color-scheme: dark`. Tailwind's theme names the same variables (`--color-page: var(--color-page)`, in its `theme` layer, which the unlayered tokens override), so its colour utilities (`bg-surface`, `text-text-muted`, `border-border-strong`) are the tokens and nothing else: its default palette is removed. The type scale (`--text-2xl` to `--text-xs`, with line height and weight), the system font stacks, the radii and the overlay shadow are Tailwind theme values; numbers use tabular figures everywhere |
 | Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes, with hover events and its element for the exports; it loads the bundle on first use. `countsFigure.ts` and `CountsPlot.tsx`: the load page's counts, `plot.lfq(Fname = "catch")`. `lfqTraces.ts`: the workspace's `plot.lfq` as traces (below) |
-| Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`), `Segmented`, `Checkbox`, `RField`, `OddStepper`, `RailSection`, `Readout`, `LfqPlot` and the icons (`DESIGN.md`, Components) |
+| Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`), `Segmented`, `Checkbox`, `RField`, `OddStepper`, `RailSection`, `Readout`, `LfqPlot`, `BoundsTable`, `FitProgress`, `Estimates`, `ExportPanel`, `RunList` and the icons (`DESIGN.md`, Components) |
 | Policy | `src/csp.ts`, `vite.config.ts` | The Content-Security-Policy the build puts first in `index.html`'s `<head>`: `default-src`, `connect-src`, `worker-src`, `font-src` `'self'`; `script-src 'self' 'wasm-unsafe-eval'` (the module is compiled from this origin); `style-src 'self' 'unsafe-inline'` (Plotly's styles); `img-src 'self' data: blob:` (the exports); `object-src`, `base-uri` and `form-action` `'none'`. Not in the dev server, whose React refresh is an inline script |
 
 How it is put together:
@@ -2731,15 +2737,17 @@ The workspace is `docs/design/restructure.html`: the app bar (48px), then the se
 (304px), the plot (the rest, at least 640px) and the estimates (320px); below 1024px they stack
 in that order and the app bar wraps onto more lines, with the same content. The rail has 1 Data
 (folded to `synLFQ4 · 72 × 25 · cm`; open, the file, classes, samples and "Change data"), 2
-Restructure (`MA` as an odd stepper, `addl.sqrt`, the `ASP` readout) and 3 Growth curves (None,
-Entered, and Fitted, disabled until #24 runs a fit; `Linf`, `K`, `t_anchor` with the day it
-falls on, seasonal `C` and `ts`, the `Rn` readout). The estimates column says no fit has run,
-and the entered curves' `Rn`. Without data, `App.tsx` shows Load instead (above);
+Restructure (`MA` as an odd stepper, `addl.sqrt`, the `ASP` readout), 3 Growth curves (None,
+Entered, and Fitted, disabled until a fit has run; `Linf`, `K`, `t_anchor` with the day it
+falls on, seasonal `C` and `ts`, the `Rn` readout) and 4 Fit (`fit.html`; see "The fit in the
+app"). Before a fit the estimates column says no fit has run, and the entered curves' `Rn`. Without data, `App.tsx` shows Load instead (above);
 `WorkspacePage` keeps its own "No data loaded" line, with a link to Load, for a render without
 data. On the dev server only, `/?example=synLFQ4#/analysis` (or `alba`, `synLFQ7`) reads the
 load page's example as its button does (`readExample`) and opens the workspace, and
-`window.parrotfishDev` holds the stores and the theme, for scripted screenshots
-(`src/dev/devData.ts`; `import.meta.env.DEV`, so none of it is in the build).
+`window.parrotfishDev` holds the stores (the fit's too) and the theme, for scripted screenshots
+(`src/dev/devData.ts`; `import.meta.env.DEV`, so none of it is in the build). `main.tsx` reads
+the URL's hash before the first render and passes it on: `App` sends a workspace without data
+to `#/` at once, before the example has been read.
 
 ### The load page
 
@@ -2866,25 +2874,83 @@ Both pages draw `plot.lfq`'s bars, with code of their own: the load page's count
 bars, edges and scale, and differ in the month ticks (by the span, or by the plot's width), the
 tooltips' formats and the legend; folding the load page's into `LfqPlot` is #91.
 
-Size of the build (`npm run build`, measured 2026-12-15 on #23's branch after #22, with the
-package from the local wasm-pack, without `wasm-opt`): the page's script 314 KB (100 KB gzipped:
-React, the app, the package's glue, the three example files), its CSS 27 KB (6 KB), the `.wasm`
-file 499 KB (216 KB), 607 KB (261 KB) with the mortality bindings of #79. Plotly's partial bundle is a chunk of its own, 1,142 KB (395 KB gzipped)
-and 71 KB of CSS, loaded with the first plot (the load page's check, or the workspace's plot);
-the worker, 13 KB, is not in the build until #24 runs a fit. #21 ran it once by hand under the
+Size of the build (`npm run build`, measured 2026-12-15 on #24's branch, with the package from
+the local wasm-pack, without `wasm-opt`): the page's script 352 KB (111 KB gzipped: React, the
+app, the package's glue, the three example files), its CSS 29 KB (7 KB), the `.wasm` file
+499 KB (217 KB) (607 KB, 261 KB, with the mortality bindings of #79), the worker 14 KB (it loads the same `.wasm` file). Plotly's partial bundle is a
+chunk of its own, 1,142 KB (395 KB gzipped) and 71 KB of CSS, loaded with the first plot (the
+load page's check, or the workspace's plot). #21 ran it once by hand under the
 policy (a page that ran `elefan_ga_defaults_alba` in the worker, served by `vite preview`, in
 Chrome): the estimates were R's, with no console errors, policy violations or requests to
 another origin. The built load page was screenshotted the same way for #22, in each state and
 theme, and for #23 synLFQ4 was opened from the load page's examples and the workspace's plot
 drawn with curves, in Scores, Counts and Heatmap: no console error, policy violation or request
+to another origin. For #24 the built app (`vite preview`, in Chrome through Playwright) opened
+synLFQ4 from the load page, ran the `ELEFAN_GA` example from section 4 (the CSV's estimates
+were R's), downloaded the CSV, the settings JSON and the SVG, copied the R call, loaded the
+JSON back, and stopped a fit of 600 generations: no console error, policy violation or request
 to another origin.
+
+### The fit in the app
+
+Section 4 Fit (`src/pages/workspace/FitSection.tsx`; `DESIGN.md`, Behaviour) runs `ELEFAN_GA`
+only: the method select lists `ELEFAN` and `ELEFAN_SA` as not in the app yet. Its settings are
+kept as typed (`FitSettings`) and read by `readFit()` before each render:
+
+- **The bounds** show TropFishR's defaults (`R/ELEFAN_GA.R`, lines 185-231: `Linf` 0.5 and 1.5
+  times the last mid-length, `K` 0.01 to 1, the rest 0 to 1), computed for display with the
+  same multiplication. A bound left at its default is not sent: `lowPar` and `upPar` hold only
+  the bounds typed, and the package fills in the rest. `C` and `ts` are searched, and checked,
+  only when `seasonalised`.
+- **The checks** are those `ga()` makes (the core's `GaOptions::check`: `maxiter` at least 1,
+  `elitism` at most `popSize`, the probabilities from 0 to 1), the types the package takes
+  (whole numbers; the seed from -2^31 + 1 to 2^31 - 1), `run` of 0 or more (R takes 0), and one
+  of the app's own: a lower bound above the upper, which R would pass to `runif()`. An invalid
+  `MA` counts as one setting to fix. The Run button is disabled and says how many.
+- **`elitism`** left empty is TropFishR's default, shown as a placeholder: `max(1,
+  round(popSize * 0.05))`, with R's rounding of halves to even.
+
+`startFit()` (`src/app/fitRunner.ts`) takes the seed typed, or draws one with the package's
+`drawSeed()` and writes it into the field, then runs `elefanGa` in the page's `ElefanWorker`
+with `{ onProgress, signal, stopSignal }`. Each generation's `GaProgress` is collected, and the
+store updated at most once per animation frame. Stop and Escape abort `stopSignal`: the worker
+finishes the generation it is in and resolves with the run so far, `stop` `"cancelled"`, which
+is the run with `maxiter` set to that generation (`fit.browser.test.tsx` checks this against
+the main thread); the app records it as stopped at `iter`. A new run, other data, or leaving
+the workspace aborts `signal` instead, which ends the worker and keeps nothing. While a fit
+runs, sections 2, 3 and 4 are read-only and the plot draws no curves. When it ends, the run is
+added to the session's list (in memory only, cleared when other data is loaded) and section 3
+switches to Fitted: `analyse()` calls `lfqFitCurves` with the run's `par` and the `MA` and
+`addl.sqrt` it ran with, which `ELEFAN_GA`'s last `lfqFitCurves` used (line 298). The `Rn`
+shown is the fit's `RnMax`.
+
+A run's exports (`src/app/exports.ts`) write numbers with every digit (`String(x)`, the shortest
+text that reads back as the same double) and an ASCII minus:
+
+| Export | File | Content |
+| --- | --- | --- |
+| Estimates and settings (CSV) | `parrotfish-<data>-ELEFAN_GA-seed<seed>[-stopped<g>].csv` | `name,value` rows: how the fit ended, the estimates, `phiL`, `Rn`, `ncohort`, `agemax`, the generations, the seed, the data file's name and SHA-256, the samples left out, the unit, `MA`, `addl.sqrt`, `seasonalised`, the bounds searched (as the package reports them), the GA settings, the parrotfish version, the TropFishR commit (`reference/TROPFISHR_COMMIT`), GA's version (3.2.5) and the time of export |
+| Settings (JSON) | `...-settings.json` | `format` `"parrotfish settings"`, `version` 1, the method, the data's name and SHA-256, the settings by R's names; "Load settings (JSON)" reads it back into sections 2 and 4 (`readSettingsJson`) |
+| Plot (SVG) | `....svg` | The workspace's plot, with Plotly's `downloadImage` |
+
+"Run it in R" (`rCall`) is `library(TropFishR)`, then `data(<example>)` or a `read.csv` of the
+file made into `lfq`'s list, the samples left out (`lfq$dates[-c(...)]`,
+`lfq$catch[, -c(...), drop = FALSE]`), and `ELEFAN_GA` with `MA`, `seasonalised`, the bounds
+searched, `popSize`, `maxiter`, `run` and `seed`, plus `addl.sqrt`, `pmutation`, `pcrossover`
+and `elitism` when not TropFishR's defaults. The Python call (`pythonCall`) is the same with
+`parrotfish.LfqData.from_csv` and `parrotfish.elefan.fit_ga`. A stopped run's calls and JSON
+say `maxiter = g`. Checked for #24: the example's R call, run in the reference image
+(`parrotfish-r-ref`), gives R's reference `par` and `Rn_max`, and the Python call (`uv run`,
+`maturin develop`) gives the same; with samples 3 and 8 of synLFQ4 left out, default bounds,
+`popSize = 40`, `maxiter = 18`, seed 7, the app's estimates, its R call run in the reference
+image and its Python call agree to the last bit.
 
 ### Tests
 
 `npm test` runs Vitest's two projects (`vite.config.ts`): **unit**, in Node.js
 (`tests/*.test.ts`), and **browser**, in Chrome through Playwright (`tests/*.browser.test.tsx`),
 headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`channel:
-"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 138 tests, in about
+"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 160 tests, in about
 10 seconds. The browser tests read synLFQ4 with the package from R's copy
 (`tests/browser/synLFQ4.ts`, as `loadedData`).
 
@@ -2897,6 +2963,8 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count; a file dropped is read; each example has the size and years the page prints, and opens; a bad date, an `n/a` count and a bad cell after a blank line in a CRLF file show the package's message verbatim, the help, the lines (the CRLF file's line 4 marked) and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
 | `lfq.test.ts` | The number formats (U+2212, signs, grouping, every digit in exports, `t_anchor` as a day); `MA`'s odd steps; `plot.lfq`'s layout: R's bin edges, the samples' order and shortest gap, bar lengths and sides, colours, the tooltip, shading only behind the scores' bars, the heatmap's seven steps, the curves' halo; the axis's months against R's `date2yeardec` (every day of `date2yeardec/date2yeardec_2023_2024`, bit for bit); the entered curves read from the fields; the curves' drawing grid (`seq(tAs[ct], max(t.ct) + tincr, by = tincr)`); the table's CSV |
 | `workspace.browser.test.tsx` | `analyse()` on synLFQ4: every score and `ASP` at `MA = 11` bit-identical to R's (`restructure/synLFQ4_ma11`), `fESP` at the true parameters bit-identical (`fitcurves/fitcurves_synLFQ4_true_flagged`), its curve points R's (`t` exactly, `Lt` within 1e-12); the rail driven as a user would: `MA` from 5 to 11 and 15 gives R's `ASP`, the entered curves give `Rn 0.453` in the rail, the estimates, the legend and the plot's `aria-label`; an `MA` of 4 shows the core's message at the field; one bar per non-zero score, and hovering one outlines it in the focus colour; Show, Style and Table; axe finds nothing on the workspace with curves, in the bars, heatmap and counts views with the table, in light and dark |
+| `fit.test.ts` | TropFishR's default bounds (synLFQ4: `Linf` 45.75 to 137.25) and `elitism` (`max(1, round(popSize * 0.05))`, halves to even: 50 gives 2, 70 gives 4, 10 gives 1); `readFit`: the example's settings as `elefanGa`'s options, a bound left at its default not sent, the board's two errors and their count, each setting's type and range (`run = 0` allowed, `maxiter = 0` not, R's integers for the seed), `C` and `ts` not checked unless seasonalised; `rCall` word for word as the board's for the example, and for a file with samples left out, other settings and a stopped run (`maxiter = g`); `pythonCall` likewise; the CSV's every digit (R's `par.csv` and `result.csv`), seed, file, SHA-256 and versions; the file names; the settings JSON loaded back gives the same options; files that are not settings; how a fit ended |
+| `fit.browser.test.tsx` | Section 4 driven as a user would: the `ELEFAN_GA` example (synLFQ4, `MA = 11`, seed 1111) gives R's `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`, `Rn_max`, `ncohort`, `agemax`, `iter` and best fitness per generation bit for bit, its mean fitness per generation within `CLOSE` (`elefan_ga/elefan_ga_example`); the estimates, "Fitted" in section 3 and the curves on the plot; "Run again" repeats it. Stop, and Escape, after the third generation: the run kept equals `elefanGa` on the main thread with `maxiter` set to that generation, bit for bit; Keep and Discard. The board's invalid settings: their messages, `aria-invalid`, the count on the button. axe finds nothing folded, with errors, with the results and with a stopped run, in light and dark |
 | `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data (which shows Load) and the workspace with synLFQ4, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
 | `wasm.browser.test.ts` | The package on the main thread: `LfqData.fromCsv` and `lfqRestructure` of synLFQ4 with `MA = 11`, every score and `ASP` bit-identical to R's (`restructure/synLFQ4_ma11`). The worker: `elefanGa` on alba with TropFishR's defaults and seed 1 gives R's `Linf`, `K` and `t_anchor` bit for bit, R's `phiL` within `CLOSE`, R's 57 generations, and a progress message for each (`elefan_ga/elefan_ga_defaults_alba`); a fit stopped with `stopSignal` at its third generation keeps its result (`stop` `"cancelled"`). No resource was requested from another origin |
 | `plot.browser.test.tsx` | The partial bundle draws a heatmap, bars and a line, in the light theme's colours and, after the toggle, the dark theme's |
