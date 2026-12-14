@@ -3,7 +3,8 @@
 //!
 //! Keep this crate thin: it converts between Python objects and parrotfish-core's types, and
 //! does no arithmetic, which belongs in parrotfish-core. The Python package
-//! (`python/parrotfish/`) re-exports these names in its submodules (`parrotfish.elefan`), and
+//! (`python/parrotfish/`) re-exports these names at its top level and in its submodules (`parrotfish.elefan`,
+//! `parrotfish.growth`), and
 //! `python/parrotfish/_core.pyi` types them. TECHNICAL.md, "Python API", describes the
 //! conversions.
 
@@ -13,6 +14,7 @@ use pyo3::prelude::*;
 
 mod convert;
 mod elefan;
+mod growth;
 mod lfq;
 mod progress;
 
@@ -39,6 +41,12 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("ParrotfishError", m.py().get_type::<ParrotfishError>())?;
     m.add_class::<lfq::LfqData>()?;
+    m.add_function(wrap_pyfunction!(lfq::lfq_create, m)?)?;
+    m.add_function(wrap_pyfunction!(lfq::lfq_modify, m)?)?;
+    m.add_function(wrap_pyfunction!(lfq::read_measurements_csv, m)?)?;
+    m.add_function(wrap_pyfunction!(lfq::read_measurements_csv_text, m)?)?;
+    m.add_function(wrap_pyfunction!(growth::vbgf, m)?)?;
+    m.add_function(wrap_pyfunction!(growth::age_at_length, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_ga, m)?)?;

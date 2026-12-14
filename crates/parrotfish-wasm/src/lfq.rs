@@ -1,10 +1,15 @@
-//! `LfqData`: length-frequency data ([`parrotfish_core::LfqData`], TropFishR's `lfq` list).
+//! `LfqData`: length-frequency data ([`parrotfish_core::LfqData`], TropFishR's `lfq` list);
+//! and `lfqCreate`, `lfqModify` and `readMeasurementsCsv` ([`parrotfish_core::lfq`]), which
+//! make and change it.
 
 use js_sys::Object;
 use wasm_bindgen::prelude::*;
 
 use crate::convert;
 use crate::error::{core_error, invalid_argument};
+
+pub mod create;
+pub mod modify;
 
 /// Length-frequency data: counts per length class and sampling date (R: the `lfq` list, with
 /// `midLengths`, `dates` and `catch`).
