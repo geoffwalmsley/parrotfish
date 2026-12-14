@@ -1,10 +1,11 @@
-"""R parity of the bootstrap: lfqResample, ELEFAN_GA_boot, bootSummary, bootUniSummary and
-catchCurve(boot = ) through Python.
+"""R parity of the bootstrap: lfqResample, ELEFAN_GA_boot, ELEFAN_SA_boot, bootSummary,
+bootUniSummary and catchCurve(boot = ) through Python.
 
-Reads the cases (reference/cases/lfqresample.csv, elefan_ga_boot.csv, bootsummary.csv,
-bootunisummary.csv, catchcurve_boot.csv) and R's inputs and outputs (reference/output/<family>/
-<case>/) and compares at the tiers of crates/parrotfish-core/tests/parity/boot.rs,
-boot_summary.rs, boot_uni_summary.rs and catchcurve_boot.rs (TECHNICAL.md, "Tolerance tiers"):
+Reads the cases (reference/cases/lfqresample.csv, elefan_ga_boot.csv, elefan_sa_boot.csv,
+bootsummary.csv, bootunisummary.csv, catchcurve_boot.csv) and R's inputs and outputs
+(reference/output/<family>/<case>/) and compares at the tiers of
+crates/parrotfish-core/tests/parity/boot.rs, sa_boot.rs, boot_summary.rs, boot_uni_summary.rs and
+catchcurve_boot.rs (TECHNICAL.md, "Tolerance tiers"):
 
 - EXACT, bit for bit: the resampled counts; each resample's seed, Linf, K, t_anchor, C, ts,
   agemax, generations and ncohort, and its data (lfq_resample with the result as boot); the
@@ -17,6 +18,13 @@ boot_summary.rs, boot_uni_summary.rs and catchcurve_boot.rs (TECHNICAL.md, "Tole
 - KDE: bootSummary's bandwidth matrix and densities (|python - r| <= 1e-9 |r|, H_ij relative to
   sqrt(H_ii H_jj)).
 
+ELEFAN_SA_boot at elefansa's tiers (as test_parity_fit_sa.py): on x86_64 Linux with glibc (R's
+platform, and CI's) EXACT, bit for bit; elsewhere PATH: each resample's Linf, K, t_anchor, C, ts,
+phiL and Rn_max within |python - r| <= 1e-6 |r| + 1e-12, and the scores of the first resample's
+search identical up to the first that differs. Everywhere EXACT: each resample's seed, agemax,
+evaluations, ncohort and data. Its summary is compared at bootSummary's tiers, of Python's fits,
+or of R's where they are not R's to the bit (off R's platform), as in Rust.
+
 What the Rust tests compare but Python does not expose: the generator's state, the unwrapped
 times of the year and bootUniSummary's density. As in Rust, catchCurve's maxDen (a point of
 ks::kde's grid, which moves with the last bits of the values) is compared with
@@ -25,7 +33,9 @@ boot_uni_summary of R's values where this platform's resamples are not R's to th
 
 import csv
 import math
+import platform
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +44,7 @@ import pytest
 
 from parrotfish import LfqData, ParrotfishError, lfq_resample
 from parrotfish.boot import boot_uni_summary
-from parrotfish.elefan import boot_summary, fit_ga_boot
+from parrotfish.elefan import boot_summary, fit_ga_boot, fit_sa, fit_sa_boot
 from parrotfish.mortality import catch_curve_boot
 
 REFERENCE = Path(__file__).resolve().parents[3] / "reference"
@@ -43,6 +53,14 @@ CLOSE_REL = 1e-12
 CLOSE_ABS = 1e-12
 KDE_REL = 1e-9
 SUMMARY_WARNING = "The bootstrap results cannot be summarised"
+# R's platform, where an annealing replays R's bit for bit (test_parity_fit_sa.py)
+REFERENCE_PLATFORM = (
+    sys.platform == "linux"
+    and platform.machine() in ("x86_64", "AMD64")
+    and platform.libc_ver()[0] == "glibc"
+)
+PATH_REL = 1e-6
+PATH_ABS = 1e-12
 
 # Where R stops, R's message and the start of the message parrotfish gives (a regular
 # expression), as same_error in crates/parrotfish-core/tests/parity.rs pairs them.
@@ -126,6 +144,13 @@ class Count:
         finite = math.isfinite(python) and math.isfinite(r)
         if not (finite and abs(python - r) <= CLOSE_REL * abs(r) + CLOSE_ABS):
             self.problems.append(f"{what}: {python!r} vs R {r!r}")
+
+    def path(self, what: str, python: float, r: float) -> None:
+        """EXACT on R's platform, PATH elsewhere."""
+        if same(python, r):
+            return
+        if REFERENCE_PLATFORM or not abs(python - r) <= PATH_REL * abs(r) + PATH_ABS:
+            self.problems.append(f"{what}: {python!r} vs R {r!r} (PATH)")
 
     def kde(self, what: str, python: float, r: float, scale: float) -> None:
         if python == r:
@@ -354,6 +379,143 @@ def test_fit_ga_boot(case: dict[str, str]) -> None:
         i = p["resample"] - 1
         count.check(f"progress's fit {i + 1}", p["fit"]["Rn_max"] == boot["Rn_max"][i])
     summary = boot_summary(boot, agemax=kwargs.get("agemax"))
+    compare_summary(count, summary, folder, with_kde=False)
+    count.assert_ok()
+
+
+# ---- ELEFAN_SA_boot -------------------------------------------------------------------------
+
+SA_BOOT_PARAMETERS = ("Linf", "K", "t_anchor", "C", "ts")
+
+
+def sa_boot_args(folder: Path) -> dict[str, Any]:
+    """R's arguments (``args.csv``) as fit_sa_boot's; every case runs with ``SA_time = NULL``."""
+    kwargs: dict[str, Any] = {"sa_time": None}
+    init: dict[str, float] | None = None
+    low: dict[str, float] = {}
+    up: dict[str, float] = {}
+    for name, value in read_pairs(folder / "args.csv"):
+        if name in ("maxit", "MA", "nresamp", "seed"):
+            kwargs[name.lower()] = int(r_number(value))
+        elif name in ("seasonalised", "addl.sqrt", "flagging.out"):
+            kwargs[name.replace(".", "_")] = value == "TRUE"
+        elif name in ("SA_temp", "agemax"):
+            kwargs[name.lower()] = r_number(value)
+        elif name == "parallel":
+            pass  # R's parallel run gives the serial run's fits
+        elif name == "init_par" and value == "NULL":
+            kwargs["init_par"] = None
+        elif name.startswith("init_"):
+            init = init or {}
+            init[name[5:]] = r_number(value)
+        elif name.startswith("low_"):
+            low[name[4:]] = r_number(value)
+        elif name.startswith("up_"):
+            up[name[3:]] = r_number(value)
+        else:
+            raise AssertionError(f"args.csv: {name}")
+    if init is not None:
+        kwargs["init_par"] = init
+    if low:
+        kwargs["low_par"] = low
+    if up:
+        kwargs["up_par"] = up
+    return kwargs
+
+
+@pytest.mark.parametrize("case", read_cases("elefan_sa_boot"), ids=lambda c: c["case"])
+def test_fit_sa_boot(case: dict[str, str]) -> None:
+    folder = OUTPUT / "elefan_sa_boot" / case["case"]
+    lfq = read_lfq(folder)
+    kwargs = sa_boot_args(folder)
+    if (message := r_error(folder)) is not None:
+        raises_like_r(lambda: fit_sa_boot(lfq, **kwargs), message)
+        return
+    progress: list[dict[str, Any]] = []
+    boot = fit_sa_boot(lfq, progress=progress.append, **kwargs)
+    count = Count()
+    rows = read_rows(folder / "resamples.csv")
+    header = (folder / "resamples.csv").read_text().splitlines()[0].split(",")
+    count.check(f"{len(boot['seed'])} resamples, R {len(rows)}", len(rows) == len(boot["seed"]))
+    expected = ["x", "Linf", "K", "t_anchor", "phiL", "agemax", "seed", "Rn_max"]
+    if boot["seasonalised"]:
+        expected[4:4] = ["C", "ts"]
+    count.check(f"resamples.csv columns {header}", header == expected)
+    raw = boot["boot_raw"]
+    count.check(
+        f"boot_raw's keys {list(raw)}",
+        list(raw) == [h for h in expected if h not in ("x", "seed", "Rn_max")],
+    )
+    # R's fits, for the summary where Python's are not R's to the bit
+    r_raw: dict[str, list[float]] = {n: [] for n in SA_BOOT_PARAMETERS if n in raw}
+    r_rn_max: list[float] = []
+    all_same = True
+    for i, row in enumerate(rows):
+        for name, cell in zip(header, row, strict=True):
+            r = r_number(cell)
+            what = f"resample {i + 1}: {name}"
+            if name == "x":
+                count.exact(what, i + 1, r)
+            elif name == "seed":
+                count.exact(what, float(boot["seed"][i]), r)
+            elif name == "agemax":
+                count.exact(what, float(raw["agemax"][i]), r)
+            else:
+                python = float(boot["Rn_max"][i] if name == "Rn_max" else raw[name][i])
+                count.path(what, python, r)
+                if name == "Rn_max":
+                    r_rn_max.append(r)
+                elif name != "phiL":
+                    r_raw[name].append(r)
+                if name != "phiL":
+                    all_same &= same(python, r)
+    fits = folder / "fits.csv"
+    if fits.exists():
+        datasets = lfq_resample(lfq, boot=boot)
+        for x, evaluations, ncohort in read_rows(fits):
+            i = int(x) - 1
+            count.exact(
+                f"resample {x}: evaluations", float(boot["evaluations"][i]), float(evaluations)
+            )
+            count.exact(f"resample {x}: ncohort", float(boot["ncohort"][i]), float(ncohort))
+            compare_lfq(count, f"resample {x}", datasets[i], folder / f"resample_{x}.csv")
+        # the first resample's search, score by score: fit_sa on its data is fit_sa_boot's
+        sa_kwargs = {k: v for k, v in kwargs.items() if k not in ("nresamp", "seed")}
+        sa = fit_sa(datasets[0], **sa_kwargs)
+        count.check(
+            "resample 1: fit_sa_boot differs from fit_sa on its data",
+            (sa["Linf"], sa["Rn_max"]) == (raw["Linf"][0], boot["Rn_max"][0]),
+        )
+        trace = sa["score_trace"]
+        r_trace = [r_number(line) for line in (folder / "trace_1.csv").read_text().split()[1:]]
+        count.check(f"trace: {len(trace)} scores, R {len(r_trace)}", len(trace) == len(r_trace))
+        differ = next(
+            (k for k, (a, b) in enumerate(zip(trace, r_trace, strict=False)) if a != b), None
+        )
+        count.check(
+            f"trace: score {differ} differs on R's platform",
+            differ is None or not REFERENCE_PLATFORM,
+        )
+    # progress: the temperature steps of each resample (all but the one that ends its search),
+    # then the resample's fit
+    done = [p for p in progress if p["kind"] == "resample"]
+    count.check(
+        "progress saw each resample", [p["resample"] for p in done] == list(range(1, len(rows) + 1))
+    )
+    x = 1
+    for p in progress:
+        count.check(f"progress: {p['kind']} of resample {p['resample']}", p["resample"] == x)
+        if p["kind"] == "resample":
+            x += 1
+        else:
+            count.check(
+                "progress: a step's evaluations", p["evaluations"] <= boot["evaluations"][x - 1]
+            )
+    for p in done:
+        i = p["resample"] - 1
+        count.check(f"progress's fit {i + 1}", p["fit"]["Rn_max"] == boot["Rn_max"][i])
+    summary_of = boot if all_same else {"boot_raw": r_raw, "Rn_max": r_rn_max}
+    summary = boot_summary(summary_of, agemax=kwargs.get("agemax"))
     compare_summary(count, summary, folder, with_kde=False)
     count.assert_ok()
 

@@ -20,6 +20,8 @@ from parrotfish.elefan import (
     Restructured,
     RsaFit,
     RsaProgress,
+    SaBoot,
+    SaBootProgress,
     SaFit,
     SaProgress,
 )
@@ -41,6 +43,7 @@ __all__ = [
     "fit_ga_boot",
     "fit_rsa",
     "fit_sa",
+    "fit_sa_boot",
     "lfq_create",
     "lfq_modify",
     "lfq_resample",
@@ -231,6 +234,24 @@ def fit_ga_boot(
     seed: int | None = None,
     progress: Callable[[BootProgress], object] | None = None,
 ) -> GaBoot: ...
+def fit_sa_boot(
+    lfq: LfqData,
+    *,
+    seasonalised: bool = False,
+    init_par: Mapping[str, float | None] | None = ...,
+    low_par: Mapping[str, float | None] | None = None,
+    up_par: Mapping[str, float | None] | None = None,
+    nresamp: int = 200,
+    sa_time: float | None = 60.0,
+    sa_temp: float = 1e5,
+    maxit: int | None = None,
+    ma: int = 5,
+    addl_sqrt: bool = False,
+    agemax: float | None = None,
+    flagging_out: bool = True,
+    seed: int | None = None,
+    progress: Callable[[SaBootProgress], object] | None = None,
+) -> SaBoot: ...
 def boot_summary(
     boot: Mapping[str, Any], *, ci: float = 95.0, agemax: float | None = None
 ) -> BootSummary: ...

@@ -13,8 +13,9 @@ use crate::{core_error, invalid};
 ///
 /// Each sample's fish are drawn again, with replacement, in proportion to its counts, with R's
 /// ``sample()``, and counted into the length classes with R's ``hist()``: the first step of
-/// each resample of :func:`parrotfish.elefan.fit_ga_boot`. With the same seed, the counts are
-/// R's, draw for draw.
+/// each resample of :func:`parrotfish.elefan.fit_ga_boot` and
+/// :func:`parrotfish.elefan.fit_sa_boot`. With the same seed, the counts are R's, draw for
+/// draw.
 ///
 /// R draws from its session's generator; here the generator is set first, with ``seed``
 /// (``set.seed(seed); lfqResample(lfq)``), or with each seed of ``boot``.
@@ -31,8 +32,9 @@ use crate::{core_error, invalid};
 ///     -2147483647 to 2147483647.
 /// boot : dict, optional
 ///     A bootstrap result with the seed of each resample as ``seed`` (R: ``boot``, an
-///     ``lfqBoot``), such as :func:`parrotfish.elefan.fit_ga_boot`'s: the data set of each
-///     resample, before ``bin_size``'s re-binning, is made again from its seed.
+///     ``lfqBoot``), such as :func:`parrotfish.elefan.fit_ga_boot`'s or
+///     :func:`parrotfish.elefan.fit_sa_boot`'s: the data set of each resample, before
+///     ``bin_size``'s re-binning, is made again from its seed.
 ///
 /// Returns
 /// -------
