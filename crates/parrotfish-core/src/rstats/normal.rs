@@ -1,7 +1,7 @@
-//! R's standard normal distribution function and quantile (R 4.6.1, `src/nmath/`): `pnorm`
-//! (`pnorm.c`, Cody's algorithm, `pnorm_both`) and `qnorm` (`qnorm.c`, Wichura's AS 241 with
-//! R's asymptotic tail), for mean 0 and standard deviation 1, which is how Student's t calls
-//! them.
+//! R's normal distribution (R 4.6.1, `src/nmath/`): the distribution function and quantile,
+//! `pnorm` (`pnorm.c`, Cody's algorithm, `pnorm_both`) and `qnorm` (`qnorm.c`, Wichura's AS 241
+//! with R's asymptotic tail), for mean 0 and standard deviation 1, which is how Student's t
+//! calls them; and the density `dnorm` (`dnorm.c`), which the kernel densities call.
 
 #![allow(
     clippy::excessive_precision, // R's coefficients, digit for digit
@@ -411,6 +411,48 @@ fn dt_civ(p: f64, lower_tail: bool, log_p: bool) -> f64 {
     } else {
         p
     }
+}
+
+/// R's `dnorm(x, mean = mu, sd = sigma)` (`dnorm4` in `dnorm.c`, not on the log scale).
+///
+/// `exp(-x^2/2) / sqrt(2 pi) / sigma` of the standardised `|x|` below 5; above 5 (up to the
+/// underflow boundary, 38.6) `x` is split as `x1 + x2` with `x1` a multiple of 2^-16, and the
+/// density is `exp(-x1^2/2) exp((-x2/2 - x1) x2)`, as R does for accuracy.
+pub(crate) fn dnorm(x: f64, mu: f64, sigma: f64) -> f64 {
+    if x.is_nan() || mu.is_nan() || sigma.is_nan() {
+        return x + mu + sigma;
+    }
+    if sigma < 0.0 {
+        return f64::NAN;
+    }
+    if !sigma.is_finite() {
+        return 0.0;
+    }
+    if !x.is_finite() && mu == x {
+        return f64::NAN; // x-mu is NaN
+    }
+    if sigma == 0.0 {
+        return if x == mu { f64::INFINITY } else { 0.0 };
+    }
+    let x = (x - mu) / sigma;
+    if !x.is_finite() {
+        return 0.0;
+    }
+    let x = x.abs();
+    if x >= 2.0 * f64::MAX.sqrt() {
+        return 0.0;
+    }
+    if x < 5.0 {
+        return M_1_SQRT_2PI * (-0.5 * x * x).exp() / sigma;
+    }
+    // underflow boundary: sqrt(-2*M_LN2*(DBL_MIN_EXP + 1-DBL_MANT_DIG))
+    if x > (-2.0 * std::f64::consts::LN_2 * f64::from(f64::MIN_EXP + 1 - 53)).sqrt() {
+        return 0.0;
+    }
+    // x1 = ldexp(R_forceint(ldexp(x, 16)), -16): R_forceint is nearbyint
+    let x1 = (x * 65536.0).round_ties_even() / 65536.0;
+    let x2 = x - x1;
+    M_1_SQRT_2PI / sigma * ((-0.5 * x1 * x1).exp() * ((-0.5 * x2 - x1) * x2).exp())
 }
 
 #[cfg(test)]

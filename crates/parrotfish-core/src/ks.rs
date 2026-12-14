@@ -22,6 +22,8 @@ use crate::rlinalg::{
 };
 use crate::rnum;
 use crate::roptim::{BfgsControl, optim_bfgs};
+use crate::rstats::fft::{complex_mul, fft_pow2, fft_real};
+use crate::rstats::normal::dnorm;
 
 /// Why the kernel density could not be estimated.
 #[derive(Debug, Clone, PartialEq)]
@@ -587,9 +589,185 @@ pub(crate) fn kde_at_data(x: &Matrix, h: &Matrix) -> KsResult<Vec<f64>> {
     Ok(dens)
 }
 
+/// The univariate kernel density estimate `ks::kde(x)` with its defaults (ks 1.15.3,
+/// `R/kde.R`): the bandwidth, the grid and the density on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kde1d {
+    /// `fhat$h`: the plug-in bandwidth, `hpi(x)`: KernSmooth's `dpik(x, level = 2, gridsize = 401)`.
+    pub h: f64,
+    /// `fhat$eval.points`: the 401 grid points, from `min(x) - 3.7 h` to `max(x) + 3.7 h`.
+    pub eval_points: Vec<f64>,
+    /// `fhat$estimate`: the binned density on the grid.
+    pub estimate: Vec<f64>,
+}
+
+/// `ks::kde(x)` of a vector, with the defaults (`R/kde.R`): ks bins one-dimensional data of
+/// more than one value (`default.bflag`), so this is the binned estimator on the default grid
+/// of 401 points (`default.bgridsize(1)`). Of fewer values `kde` stops in the bandwidth.
+///
+/// 1. `ks.defaults`: weights 1; `truncate.grid` without `xmin` and `xmax` keeps every point.
+/// 2. `h <- hpi(x, nstage = 2, binned = TRUE, deriv.order = 0)`, which is KernSmooth's
+///    `dpik(x, level = 2, gridsize = 401)`.
+/// 3. `kdde.binned(x, h = h, deriv.order = 0, bgridsize = 401, w = w)`: `binning` from
+///    `min(x) - 3.7 h` to `max(x) + 3.7 h` (with `h` as `sqrt(diag(as.matrix(h^2)))`), linear
+///    binning (`massdist1d`, C), then `kdde.binned.1d`: the normal kernel on `2L - 1` grid
+///    offsets, `L = min(ceiling(4 h / delta), M - 1)`, convolved with the counts by
+///    `symconv.1d`, through R's `fft()`.
+///
+/// `symconv.1d` places the counts from `round(N/2) + 1`, `N = 2L - 1`, which R's `round()`
+/// takes half to even: for an even `L` that is `L + 1`, not `L`, so the density R returns is
+/// shifted one grid point up (`est[i]` is the density at `eval.points[i - 1]`). That is kept.
+///
+/// # Errors
+/// R's message where `kde` stops: [`crate::kernsmooth::dpik`]'s (fewer than two values, more
+/// than half the values the same), and `seq()`'s when the grid's ends are not finite (`"'from'
+/// must be a finite number"`, `"'to' must be a finite number"`).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+pub(crate) fn kde_1d(x: &[f64]) -> Result<Kde1d, String> {
+    // ks.defaults: binned <- default.bflag(d = 1, n) = n > 1. For fewer than two values kde
+    // would take the exact estimator, but the bandwidth comes first, and dpik stops on them.
+    // h <- hpi(x = x1, nstage = 2, binned = default.bflag(d = d, n = n), deriv.order = 0)
+    let h = crate::kernsmooth::dpik(x)?;
+
+    // kdde.binned: H <- as.matrix(h^2); binning(x, H = Hd, h = h, bgridsize, supp = 3.7 + max(r))
+    // binning: if (!missing(H)) h <- sqrt(diag(H))
+    let hb = (h * h).sqrt();
+    let supp = 3.7 + 0.0;
+    let xmin = x.iter().copied().fold(f64::INFINITY, f64::min);
+    let xmax = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // range.x[[i]] <- c(min(x[,i]) - supp*h[i], max(x[,i]) + supp*h[i])
+    let lo = xmin - supp * hb;
+    let hi = xmax + supp * hb;
+    // a <- sapply(range.x, min); b <- sapply(range.x, max); seq(a, b, length = bgridsize)
+    // stops on a bound that is not finite (NaN from min() and max() as well)
+    if lo.is_nan() || hi.is_nan() || !lo.is_finite() {
+        return Err("'from' must be a finite number".to_string());
+    }
+    if !hi.is_finite() {
+        return Err("'to' must be a finite number".to_string());
+    }
+    let (a, b) = (lo.min(hi), lo.max(hi));
+    let m: usize = 401;
+    let gpoints = rnum::seq_length_out(a, b, 401);
+    // linbin.ks(x, gpoints, w): massdist1d(x, a = gpoints[1], b = gpoints[M], M, w)
+    let counts = massdist1d(x, gpoints[0], gpoints[m - 1], m);
+
+    // kdde.binned.1d(h, deriv.order = 0, bin.par)
+    // n <- sum(bin.par$counts); a <- min(eval.points); b <- max(eval.points)
+    let n = rnum::sum(counts.iter().copied());
+    let a = gpoints.iter().copied().fold(f64::INFINITY, f64::min);
+    let b = gpoints.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // delta <- (b-a)/(M-1); L <- min(ceiling((4+r)*h/delta), M-1); N <- 2*L-1
+    let delta = (b - a) / (m - 1) as f64;
+    let l = ((4.0 + 0.0) * h / delta).ceil().min((m - 1) as f64);
+    // grid1 <- seq(-(L-1), L-1), which is -(L-1):(L-1) (descending, 1:-1, for L = 0)
+    let (from, to) = (-(l - 1.0), l - 1.0);
+    let steps = (to - from).abs() as i64;
+    let step = if from <= to { 1.0 } else { -1.0 };
+    // keval <- dnorm.deriv(x = delta*grid1, mu = 0, sigma = h, deriv.order = 0)/n, where
+    // dnorm.deriv of order 0 is (-1)^0 * phi * 1 / h^0 = phi
+    let keval: Vec<f64> = (0..=steps)
+        .map(|i| dnorm(delta * (from + step * i as f64), 0.0, h) / n)
+        .collect();
+    let estimate = symconv_1d(&keval, &counts);
+    Ok(Kde1d {
+        h,
+        eval_points: gpoints,
+        estimate,
+    })
+}
+
+/// ks's `massdist1d` (`src/ks.c`): linear binning of `x` on `m` grid points from `a` to `b`,
+/// with weights 1. A point between the grid's ends gives `1 - fx` to the grid point below it
+/// and `fx` to the one above; points within one bin outside the grid give their share to the
+/// end point; points further out are dropped.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+fn massdist1d(x: &[f64], a: f64, b: f64, m: usize) -> Vec<f64> {
+    let ixmax = m as i64 - 2;
+    // xdelta1 = (b1[0] - a1[0]) / (MM1 - 1)
+    let xdelta = (b - a) / (m - 1) as f64;
+    let mut est = vec![0.0; m];
+    for &xi in x {
+        if xi.is_finite() {
+            // xpos1 = (x1[i] - a1[0]) / xdelta1; ix1 = floor(xpos1); fx1 = xpos1 - ix1
+            let xpos = (xi - a) / xdelta;
+            let ix = xpos.floor() as i64;
+            let fx = xpos - ix as f64;
+            // wi = weight[i] = 1
+            if (0..=ixmax).contains(&ix) {
+                est[ix as usize] += 1.0 * (1.0 - fx);
+                est[ix as usize + 1] += 1.0 * fx;
+            } else if ix == -1 {
+                est[0] += 1.0 * fx;
+            } else if ix == ixmax + 1 {
+                est[ix as usize] += 1.0 * (1.0 - fx);
+            }
+        }
+    }
+    est
+}
+
+/// ks's `symconv.1d(keval, gcounts)` (`R/binning.R`): the discrete convolution of the kernel
+/// values with the grid counts by R's `fft()`, zero-padded to a power of two `P >= M + N`.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+fn symconv_1d(keval: &[f64], gcounts: &[f64]) -> Vec<f64> {
+    let m = gcounts.len();
+    let nk = keval.len();
+    // L <- round(length(keval)/2)+1: half to even
+    let l = rnum::round(nk as f64 / 2.0, 0.0) + 1.0;
+    let lu = l as usize;
+    // P <- 2^(ceiling(log2(M + N)))
+    let p = rnum::pow(2.0, ((m + nk) as f64).log2().ceil());
+    let pu = p as usize;
+    // keval.zeropad[1:N] <- keval; gcounts.zeropad[L:(L+M-1)] <- gcounts
+    let mut kz = vec![0.0; pu];
+    kz[..nk].copy_from_slice(keval);
+    let mut gz = vec![0.0; pu];
+    gz[lu - 1..lu - 1 + m].copy_from_slice(gcounts);
+    // K <- fft(keval.zeropad); C <- fft(gcounts.zeropad)
+    let kf = fft_real(&kz);
+    let cf = fft_real(&gz);
+    // Re(fft(K*C, inverse=TRUE)/P)[N:(N+M-1)]: the real part of z / (P + 0i) is Re(z) / P
+    let mut conv = complex_mul(&kf, &cf);
+    fft_pow2(&mut conv, true);
+    (nk - 1..nk - 1 + m).map(|j| conv[2 * j] / p).collect()
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::float_cmp)]
+
+    #[test]
+    fn symconv_1d_shifts_the_density_for_an_even_l() {
+        // One count at the third of five grid points. N = 3 kernel values (L = 2): R's
+        // round(3/2) is 2, the counts start at L + 1, and the peak comes out one point up.
+        let counts = [0.0, 0.0, 1.0, 0.0, 0.0];
+        let est = super::symconv_1d(&[0.25, 0.5, 0.25], &counts);
+        let want = [0.0, 0.0, 0.25, 0.5, 0.25];
+        assert!(
+            est.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-15),
+            "{est:?}"
+        );
+        // N = 5 (L = 3): round(5/2) is 2, the counts start at L, and the density is centred
+        let est = super::symconv_1d(&[0.125, 0.25, 0.5, 0.25, 0.125], &counts);
+        let want = [0.125, 0.25, 0.5, 0.25, 0.125];
+        assert!(
+            est.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-15),
+            "{est:?}"
+        );
+    }
 
     use super::*;
 

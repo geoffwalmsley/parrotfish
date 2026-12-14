@@ -215,6 +215,21 @@ fn c_pow(x: f64, y: f64) -> f64 {
     std::hint::black_box(x).powf(y)
 }
 
+/// R's `seq(from, to, length.out = n)` for finite `from` and `to` and `n > 2`
+/// (`seq.default`): `rep.int(from, n)` if `from == to`, otherwise `c(from, from +
+/// seq_len(n - 2) * ((to - from)/(n - 1)), to)`.
+#[allow(clippy::float_cmp)] // seq.default compares from == to exactly
+pub(crate) fn seq_length_out(from: f64, to: f64, n: u32) -> Vec<f64> {
+    if from == to {
+        return vec![from; n as usize];
+    }
+    let by = (to - from) / f64::from(n - 1);
+    let mut x = vec![from];
+    x.extend((1..n - 1).map(|i| from + f64::from(i) * by));
+    x.push(to);
+    x
+}
+
 /// R's `round(x, digits)` for doubles (R 4.6.1, `src/nmath/fround.c`: `fround`, which
 /// `do_Math2` calls for `round()`).
 ///
