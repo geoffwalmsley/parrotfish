@@ -5,6 +5,7 @@
 //! The modules follow the core's: one per TropFishR function, [`params`] for the growth
 //! parameters they share, and `progress` for the fits' `progress` option.
 
+pub mod boot;
 pub mod fit_curves;
 pub mod ga;
 pub mod params;

@@ -2,8 +2,8 @@
 // js/elefan-protocol.js in a Node.js worker_threads Worker, as the web app drives
 // js/elefan-worker.js in a Web Worker. Progress, the result, the seed, errors, cancelling
 // (terminating the worker) and stopping early (a "stop" message, #59), for elefanGa (through
-// ElefanGaWorker's `fit`, its API before the worker ran the other fits), elefanRsa and
-// elefanSa.
+// ElefanGaWorker's `fit`, its API before the worker ran the other fits), elefanRsa, elefanSa
+// and elefanGaBoot.
 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
@@ -273,4 +273,47 @@ test("the worker rejects an unknown method", async () => {
   assert.equal(message.type, "error");
   assert.match(message.error.message, /unknown method 'vpa'/);
   await worker.terminate();
+});
+
+// ---- ElefanWorker: elefanGaBoot --------------------------------------------------------------
+
+// A short bootstrap, and one that runs until stopped.
+const BOOT = { ma: 7, popSize: 10, maxiter: 4, run: 3, nresamp: 3, seed: 3 };
+const ENDLESS_BOOT = { ...BOOT, nresamp: 1e6 };
+
+test("elefanGaBoot in a worker reports each step and gives the main thread's result", async () => {
+  const fits = new ElefanWorker(() => new Worker(workerUrl));
+  const seen = [];
+  const inThread = [];
+  const result = await fits.elefanGaBoot(lfq, BOOT, { onProgress: (p) => seen.push(p) });
+  assert.deepEqual(result, pf.elefanGaBoot(lfq, { ...BOOT, progress: (p) => void inThread.push(p) }));
+  assert.deepEqual(seen, inThread);
+  assert.deepEqual(
+    seen.filter((p) => p.kind === "resample").map((p) => p.resample),
+    [1, 2, 3],
+  );
+  await assert.rejects(fits.elefanGaBoot(lfq, { ...BOOT, nresamp: 0 }), {
+    name: "ParrotfishError",
+    kind: "NoResamples",
+  });
+  await assert.rejects(fits.elefanGaBoot(lfq, { ...BOOT, progress: () => {} }), TypeError);
+  fits.terminate();
+});
+
+test("stopping elefanGaBoot early keeps the resamples fitted so far", async () => {
+  const fits = new ElefanWorker(() => new Worker(workerUrl));
+  const stop = new AbortController();
+  // past the first resample's fit
+  const progress = afterProgress(12, stop);
+  const boot = await fits.elefanGaBoot(lfq, ENDLESS_BOOT, {
+    onProgress: progress.onProgress,
+    stopSignal: stop.signal,
+  });
+  assert.equal(boot.cancelled, true);
+  const done = progress.seen.filter((p) => p.kind === "resample").length;
+  assert.ok(done >= 1 && boot.seed.length >= done, `${boot.seed.length} fits, ${done} reported`);
+  assert.ok(progress.seen.length < 100_000, `stopped after ${progress.seen.length} steps`);
+  // Bit for bit the run stopped by progress at that step.
+  assert.deepEqual(boot, stoppedAt(pf.elefanGaBoot, ENDLESS_BOOT, progress.seen.length));
+  fits.terminate();
 });

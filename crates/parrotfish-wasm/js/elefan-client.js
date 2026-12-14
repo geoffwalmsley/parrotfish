@@ -1,5 +1,5 @@
-// The main-thread side of the ELEFAN Web Worker: ElefanWorker posts a fit (elefanRsa, elefanGa
-// or elefanSa) to a worker that runs elefan-protocol.js, and resolves with its result;
+// The main-thread side of the ELEFAN Web Worker: ElefanWorker posts a fit (elefanRsa, elefanGa,
+// elefanSa or elefanGaBoot) to a worker that runs elefan-protocol.js, and resolves with its result;
 // ElefanGaWorker is an ElefanWorker with `fit` for elefanGa, as it was before the worker ran the
 // other two (types: elefan-client.d.ts; TECHNICAL.md, "Fitting in a Web Worker").
 //
@@ -77,6 +77,11 @@ export class ElefanWorker {
   /** Runs `elefanSa(lfq, options)` in the worker; see `#run`. */
   elefanSa(lfq, options, control) {
     return this.#run("sa", lfq, options, control);
+  }
+
+  /** Runs `elefanGaBoot(lfq, options)` in the worker; see `#run`. */
+  elefanGaBoot(lfq, options, control) {
+    return this.#run("gaBoot", lfq, options, control);
   }
 
   /**

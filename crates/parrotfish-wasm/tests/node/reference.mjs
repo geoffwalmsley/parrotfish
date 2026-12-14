@@ -245,6 +245,32 @@ export function sameError(error, rMessage) {
       return rSays("binSize requires length-frequency data (midLengths).");
     case "CohortLongerThanAges":
       return rSays("invalid 'times' argument");
+    // lfqResample's sample() and hist(), and ELEFAN_GA_boot's set.seed() and bootSummary
+    case "NonFiniteProbability":
+      return rSays("NA in probability vector");
+    case "TooFewPositiveProbabilities":
+      return rSays("too few positive probabilities");
+    case "ResampleSize":
+      return rSays("invalid 'size' argument");
+    case "ResampleSingleLengthClass":
+      return rSays("invalid number of 'breaks'") || rSays("incorrect number of probabilities");
+    case "ResampleBins":
+      return rSays("number of items to replace is not a multiple of replacement length");
+    case "InvalidSeed":
+    case "SeedOutOfRange":
+      return rSays("supplied seed is not a valid integer");
+    // Rust rejects nresamp = 0; R fits nothing and stops in bootSummary
+    case "NoResamples":
+      return rSays("undefined columns selected");
+    // catchCurve(boot = )
+    case "YearsNotInData":
+      return rSays("are not in the lfq data!");
+    case "SeveralYears":
+      return rSays("The lfq data spans several years");
+    case "VectoriseCatchNotMatrix":
+      return rSays("Catch is not of class matrix");
+    case "RobustRegressionNoPoints":
+      return rSays("missing value where TRUE/FALSE needed");
     default:
       return false;
   }

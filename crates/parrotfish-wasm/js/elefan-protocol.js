@@ -1,9 +1,10 @@
-// The worker side of the ELEFAN Web Worker: runs one of the three fits, `elefanRsa`,
-// `elefanGa` or `elefanSa`, for each "start" message, posting "progress" after each step of the
-// fit (a cell of the grid, a generation, a temperature step), then "result" or "error" (types:
+// The worker side of the ELEFAN Web Worker: runs one of the fits, `elefanRsa`, `elefanGa`,
+// `elefanSa` or `elefanGaBoot`, for each "start" message, posting "progress" after each step of
+// the fit (a cell of the grid, a generation, a temperature step; for the bootstrap, a
+// generation of a resample or a resample's fit), then "result" or "error" (types:
 // elefan-protocol.d.ts; TECHNICAL.md, "Fitting in a Web Worker").
 //
-// The fit runs a step at a time (ElefanRsaRun, ElefanGaRun, ElefanSaRun), returning to the
+// The fit runs a step at a time (ElefanRsaRun, ElefanGaRun, ElefanSaRun, ElefanGaBootRun), returning to the
 // event loop between steps, so the worker reads a "stop" message during the fit: it then
 // posts the result so far, as the fit's `progress` returning false would give. That needs no
 // SharedArrayBuffer, so it works on any static host (#59).
@@ -13,7 +14,12 @@
 // worker_threads worker (the tests, the `--target nodejs` build).
 
 /** The step-wise run of each fit, by the `method` of a "start" message. */
-const RUNS = { rsa: "ElefanRsaRun", ga: "ElefanGaRun", sa: "ElefanSaRun" };
+const RUNS = {
+  rsa: "ElefanRsaRun",
+  ga: "ElefanGaRun",
+  sa: "ElefanSaRun",
+  gaBoot: "ElefanGaBootRun",
+};
 
 /** How long the worker runs steps before it returns to the event loop, in milliseconds. */
 const SLICE_MS = 10;
@@ -61,7 +67,7 @@ async function run(api, scope, { id, method = "ga", lfq, options }, fit) {
   try {
     const Run = Object.hasOwn(RUNS, method) ? api[RUNS[method]] : undefined;
     if (typeof Run !== "function") {
-      throw new TypeError(`unknown method '${method}': the methods are rsa, ga and sa`);
+      throw new TypeError(`unknown method '${method}': the methods are ${Object.keys(RUNS).join(", ")}`);
     }
     data = api.LfqData.fromArrays(lfq);
     stepped = new Run(data, options);
