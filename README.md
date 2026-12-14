@@ -23,7 +23,7 @@ code and lists every difference from R.
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
 | 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
-| 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the plot and the fit to come |
+| 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the fit to come |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
 ## Setup
@@ -70,7 +70,7 @@ browser tests use the installed Google Chrome):
 ```sh
 npm ci                # the dependencies, as package-lock.json pins them
 npm run wasm          # the WebAssembly package for the web (again after Rust changes)
-npm run dev           # the dev server
+npm run dev           # the dev server (/?example=synLFQ4#/analysis opens synLFQ4 in the workspace)
 npm run lint          # Biome (npm run format fixes)
 npm test              # Vitest: the tokens and their contrast, and in Chrome axe, the package, the worker, the plots
 npm run build         # tsc and vite build into dist/; npm run preview serves it

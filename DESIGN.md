@@ -5,12 +5,15 @@ keep, so a design review has something to check against. How the app is built (V
 TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in `TECHNICAL.md`,
 "Web app"; this file does not repeat it.
 
-**Status: agreed (#20); the frame built (#21); Load built (#22).** #21 built what every screen
-shares: the colour tokens, the type scale and fonts, the light and dark themes with their
-toggle, the Plotly theme and its partial bundle, the `AppBar`, `Button` and `Badge` components,
-the workspace's frame and the accessibility tests. #22 built the load page. The other screens
-are still **Targets** until the ticket that builds each lands, and that ticket takes the mark
-away and describes the code as it is. The board→ticket
+**Status: agreed (#20); the frame built (#21); Load built (#22); the workspace's plot built
+(#23).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
+light and dark themes with their toggle, the Plotly theme and its partial bundle, the `AppBar`,
+`Button` and `Badge` components, the workspace's frame and the accessibility tests. #22 built
+the load page. #23 built the workspace's *Restructured* state (`restructure.html`): the rail's
+sections 1 Data, 2 Restructure and 3 Growth curves, `LfqPlot` with its toolbar, legend, caption,
+hover, exports and table, and the estimates' empty state. The other screens are still
+**Targets** until the ticket that builds each lands, and that ticket takes the mark away and
+describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
 
 **Decided in #20** (the maintainer's answers to the design's open questions):
@@ -378,14 +381,22 @@ const config: Partial<Plotly.Config> = {
 - **The shading:** a `heatmap` trace under the bars, `zmid: 0`, colour scale from
   `--plot-shade-negative` through `--color-surface` to `--plot-shade-positive`, no colour bar,
   `hoverinfo: "skip"`.
-- **Curves:** per cohort, a `scatter` line of `--color-surface` at 5px, then the curve in
-  `--plot-curve` at 2.2px. Their points come from
-  `lfqFitCurves` in the package (#18), never from a VBGF in TypeScript.
-- **Hover:** the bar or cell under the pointer is outlined in `--color-focus`; the tooltip
-  shows the date, length, count and score (`customdata`, `hovertemplate`).
+- **Curves:** a `scatter` line of `--color-surface` at 5px, then the curve in `--plot-curve` at
+  2.2px (`--color-text` on the heatmap), drawn as `lfqFitCurves(..., draw = TRUE)` draws them:
+  per cohort of `lfqFitCurves`' result (#18), from its anchor every 0.05 years to its last point
+  plus 0.05, the lengths from the package's `vbgf`, never from a VBGF in TypeScript.
+- **Hover:** the bar or cell under the pointer is outlined in `--color-focus` (a layout shape);
+  Plotly's hover label shows the date (in mono), length, count and score (`text`,
+  `hovertemplate`), in the theme's `hoverlabel`.
 - **Export:** PNG (2×) and SVG with `Plotly.downloadImage`, in the current theme, named
-  `parrotfish-<data>-<view>.<ext>`; the "Table" button shows the plotted matrix as a table and
-  offers its CSV.
+  `parrotfish-<data>-<show>-<style>.<ext>` (`parrotfish-synLFQ4-scores-bars.png`); the "Table"
+  button shows the plotted matrix under the plot, with sticky headers, and offers its CSV
+  (`parrotfish-<data>-<show>.csv`, every digit).
+- **Shading** is for the scores' bars only: under Counts or Heatmap the checkbox is disabled
+  (the counts are drawn without shading, as in the table above). The growth curves are drawn on
+  every view, as `plot.lfq` draws them for `Fname = "catch"` too.
+- **Built** (#23) in `web/src/plot/lfqTraces.ts` and `web/src/components/LfqPlot.tsx`;
+  `TECHNICAL.md`, "plot.lfq in the app", lists what it draws differently from R (display only).
 
 ### Rules for every plot
 
@@ -399,8 +410,9 @@ const config: Partial<Plotly.Config> = {
 ## Components
 
 Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Badge` are built
-(#21); `DropZone`, `DataCheck`, `DataTable` and `FileError` (#22); the others are Targets, built
-by the first ticket whose board needs them.
+(#21); `DropZone`, `DataCheck`, `DataTable` and `FileError` (#22); `Segmented`, `Checkbox`,
+`RField`, `OddStepper`, `RailSection`, `Readout` and `LfqPlot` (#23); the others are Targets,
+built by the first ticket whose board needs them.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
@@ -409,9 +421,9 @@ by the first ticket whose board needs them.
 | `Segmented` | A choice of two to four views (Scores \| Counts) | `aria-pressed` on the current |
 | `Checkbox` | A setting that is on or off (`addl.sqrt`, `seasonalised`, Shading) | on, off, disabled |
 | `RField` | A setting: R's name in mono, a plain label, the input, its unit, a hint, an error | number, select, read-only while fitting, invalid |
-| `OddStepper` | `MA`: − and + by 2, odd only, at least 1 | — |
+| `OddStepper` | `MA`: − and + by 2, odd only, at least 1; the middle is a field too (↑ and ↓ step), and the core's message for a value it cannot take is shown at it | invalid |
 | `BoundsTable` | `low_par` and `up_par` per parameter, TropFishR's defaults filled in, "Reset" | invalid pair |
-| `RailSection` | A numbered step of the rail; folds to a one-line summary | open, folded, done |
+| `RailSection` | A numbered step of the rail; folds to a one-line summary. Its heading is the fold's button (`aria-expanded`) | open, folded, done |
 | `Readout` | One computed value in the rail (`ASP`, `Rn` of the entered curves) | — |
 | `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted |
 | `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter, the seed, the fitness chart, Stop | running, finished, stopped, failed |
@@ -423,12 +435,15 @@ by the first ticket whose board needs them.
 | `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
 | `FileError` | The core's message verbatim, the app's help, the file's lines around it with the cell marked | error; `FileWarning`, a warning with an action ("Leave out <date>") |
 | `Badge` | A state in words (Running, Finished, Stopped) | success, warning, danger, accent, neutral |
-| `Tooltip` | Hover details on plots | — |
+| `Tooltip` | Hover details on plots. On `LfqPlot`, Plotly's hover label in the theme | — |
 
 ## Behaviour
 
-- **Live, no Apply.** Changing `MA`, `addl.sqrt` or an entered curve recomputes in the worker
-  and redraws the plot (debounced 150ms); `Rn` of the entered curves updates beside them.
+- **Live, no Apply.** Changing `MA`, `addl.sqrt` or an entered curve recomputes and redraws the
+  plot 150ms after the last change; `ASP` and `Rn` of the entered curves update beside them.
+  `lfqRestructure` and `lfqFitCurves` run on the main thread (about 1 ms on synLFQ4); the
+  worker is for the fits. Fields keep what was typed; one that is not a number, or that the core
+  rejects, says so under it, and an empty one draws no curves.
 - **The fit runs in the Web Worker** (`ElefanWorker`, #18, #59). Its progress message per
   generation (`GaProgress`: `iter`, `maxiter`, `bestFitness`, `meanFitness`, `run`) drives the
   progress panel; the screen redraws at most once a frame and the fitness chart grows point by
@@ -481,7 +496,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 - **Targets:** controls at least 24 × 24px (WCAG 2.2's 2.5.8, adopted early).
 - **Tests:** axe (WCAG 2.1 A and AA, and best practice) on every screen in both themes, in the
   Vitest browser run in Chrome (`web/tests/shell.browser.test.tsx`); each screen's ticket adds
-  its screen and states.
+  its screen and states (the workspace's views with curves and the table:
+  `web/tests/workspace.browser.test.tsx`, #23).
 
 ## Rules
 
