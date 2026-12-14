@@ -17,6 +17,7 @@ results or behaviour.
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R |
+| `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
@@ -121,6 +122,7 @@ crates/
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
       beverton_holt.rs        z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt.R)
+      powell_wetherall.rs     powell_wetherall (powell_wetherall.R)
       catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; bootLfq; bootUniSummary from boot.rs)
     src/selectivity/          selection curves
@@ -138,6 +140,7 @@ crates/
     tests/parity/boot_uni_summary.rs  the bootunisummary family's comparison
     tests/parity/selectivity.rs  the selectogive family's comparison
     tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
+    tests/parity/powell_wetherall.rs  the powellwetherall family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -3372,6 +3375,87 @@ Measured on the 39 cases (87 values: `Lmean` or `tmean`, `Lprime` or `tprime`, `
 in Docker, measured 2026-12-15 at TropFishR f64e2c1). The function uses `+ - * /` and R's
 `sum()` only, so no maths library enters.
 
+## powell_wetherall
+
+`powell_wetherall(mid_lengths, Catch, catch_columns, reg_int)` ports
+`powell_wetherall(param, catch_columns = NA, reg_int)` (`R/powell_wetherall.R`, lines 79-241 at
+the pinned commit): `Linf` and `Z/K` from the line through `Lmean - L'` against `L'`, where
+`Lmean` is the mean length of the catch at and above each length `L'` (Powell 1979, Wetherall
+et al. 1987). The interactive choice of the points (`identify()`, lines 137-171) and the plot
+are not ported; the plot's stops are (below).
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$midLengths` | `mid_lengths` | The length classes (R returns `NULL` for a list without them) |
+| `param$catch` | `Catch::Vector`, `Catch::Matrix`, `Catch::Frame` (as `catchCurve`) | |
+| `catch_columns` | `catch_columns: Option<&[usize]>` (0-based; `None` is R's `NA`) | The column of a catch matrix or data frame, or several summed |
+| `reg_int` | `reg_int: (usize, usize)` (0-based, either order) | The first and the last row of the regression |
+| `Lmean_Lprime`, `Lprime` | `PowellWetherall::lmean_lprime`, `lprime` | The points, one per length class |
+| `Linf_est`, `se_Linf`, `confidenceInt_Linf` | `linf`, `se_linf`, `conf_int_linf` | |
+| `ZK`, `se_ZK`, `confidenceInt_ZK` | `zk`, `se_zk`, `conf_int_zk` | |
+| `lm1`, `summary(lm1)` (not returned) | `PowellWetherall::fit` (`LineFit`) | The regression |
+
+The steps, with their lines in `powell_wetherall.R`:
+
+1. Lines 86-95: with `catch_columns`, a catch matrix or data frame gives its column, or the
+   columns' `rowSums(na.rm = TRUE)`; a column beyond it stops R's indexing. Without them
+   (`is.na(catch_columns[1])`, so an empty vector too) R keeps the matrix or data frame whole. A
+   catch vector is taken as it is, whatever `catch_columns` says.
+2. Lines 99-112: the classes as `catchCurve` reads them (`length_classes`), and the catch (the
+   rows of a matrix or data frame) must have as many.
+3. Lines 117-131: `Lprime = classes.num - (classes.num[2] - classes.num[1]) / 2`
+   (`half_interval`), and `Lmean[i] = sum(C * L) / sum(C)` over the classes from `i` on
+   (`rnum::sum`, without `na.rm`); line 134: `Lmean_Lprime = Lmean - Lprime`.
+4. Lines 172-180: `lm(Lmean_Lprime ~ Lprime)` on the rows `reg_int[1]:reg_int[2]` (`lm_line`).
+5. Lines 183-213: the intercept `a`, slope `b` and their standard errors from
+   `summary(lm1)$coefficients[1]` to `[4]`; `Linf = -a/b`, `se_Linf = (|se_a|/|a| + |se_b|/|b|)
+   * (|a|/|b|)`, `Z/K = -(1 + b)/b`, `se_ZK = |se_b|`, and each interval the estimate
+   `+ c(-1, 1) *` its standard error times `qt(0.975, df.residual)`.
+6. Lines 216-222: the plot, which stops R in two cases Rust stops too (below).
+
+### R behaviour reproduced on purpose
+
+1. **Each mean sums every value from its class on, missing ones included**: a missing catch (or
+   mid-length) makes every mean up to its class NA (`pw_column_na`, `pw_vector_na`,
+   `pw_rows_with_na_class`), and `lm` leaves those rows out. No catch in the largest classes
+   gives `0/0`, NaN (`pw_zero_tail`); a catch that sums to 0 from a class on gives an infinite
+   mean, and `lm` stops ("NA/NaN/Inf in 'y'", `pw_infinite_mean`).
+2. **`reg_int` is taken in R's order, rows beyond the classes are NA**: `c(9, 2)` regresses rows
+   9 down to 2 (`pw_reversed`; in increasing order 8 of its 36 values differ in the last bits),
+   and rows past the last class are left out by `lm` (`pw_partly_beyond`), which stops with none
+   left (`pw_all_beyond`).
+3. **The coefficients are read by position**: with one point `lm`'s slope is NA, so
+   `summary()` has one row and `[2]` is the intercept's NaN standard error, which `abline()`
+   cannot draw ("'a' and 'b' must be finite", `LineNotFinite`, `pw_one_point`); with every
+   `Lprime` alike and more points, `[2]` is the intercept's finite standard error, used as the
+   slope (`pw_equal_lprime`). Two points leave no residual degree of freedom: NaN standard errors
+   and intervals (`pw_two_points`; R warns in `qt()`).
+4. **A whole data frame goes through R's data frame arithmetic** (`pw_frame_no_columns`,
+   `pw_frame_no_columns_na`, `pw_frame_no_columns_one`, `pw_frame_no_columns_first`):
+   `catch * classes.num` multiplies each column by the mid-lengths, `length()` is the number of
+   columns, and `x[i:k]` takes columns, so `Lmean[i]` is the mean length of columns `i` to the
+   last (their values summed column after column) and `Lmean` is NA after the number of
+   columns. A whole matrix of several columns (`pw_matrix_no_columns`,
+   `pw_matrix_columns_empty`), or a whole data frame of more columns than rows
+   (`pw_frame_no_columns_wide`), gives more means than `Lprime`s, and `plot()` stops ("'x' and
+   'y' lengths differ"); Rust stops with `CatchColumnsRequired` before the regression. A whole
+   matrix of one column is that column (`pw_matrix_one_column`).
+5. **`Lprime` is each class less half the first class's width**: unsorted classes can make the
+   width negative (`pw_unsorted`), and a single class makes it NA, so `lm` has no case
+   (`pw_single_class`). The classes are read through `as.character`, so `1e+05` is cut at the
+   `+` and missing (`pw_ascharacter`).
+6. **The intercept's interval, which R does not return, uses `qt(0.975, df[1])`**, the number
+   of coefficients, not the residual degrees of freedom; Rust does not compute it.
+
+### Parity
+
+Measured on the 38 cases (1038 values: `Lprime` and `Lmean_Lprime` of every class, and the eight
+estimates), all within `CLOSE`: every value bit-identical on aarch64 macOS and on x86_64 Linux
+(`rust:1.97.1-bookworm` in Docker, measured 2026-12-15 at TropFishR f64e2c1). 13 cases are R's
+stops. Reading the slope from `coef()` instead of by position fails `pw_equal_lprime`; dropping
+the `abline()` check fails `pw_one_point`; taking a reversed `reg_int` in increasing order
+lowers `pw_reversed` to 28/36 identical.
+
 ## bootUniSummary
 
 `boot_uni_summary(x, ci)` (`parrotfish_core::boot`) ports TropFishR's internal
@@ -3749,7 +3833,7 @@ writes the outputs to `reference/output/`, which are committed (`reference/READM
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
 `catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`,
-`bootunisummary`, `selectogive`, `zbevertonholt`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
+`bootunisummary`, `selectogive`, `zbevertonholt`, `powellwetherall`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -3783,7 +3867,7 @@ reference case and records here what changed.
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
 | `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -4182,7 +4266,11 @@ max; returning -Inf" before it stops on data without a positive peak (`elefan_no
 `VBGF` warns "NaNs produced" for lengths above `Linf` in the closed form, and so `catchCurve`
 does for most data sets (lengths above `Linf`, and `log(1/Sobs - 1)` of `Sobs` above 1);
 `qt(0.975, 0)` warns too, and `catchcurve_auto_no_points` and `catchcurve_age_single` warn in
-`min()` and `max()`. `pt`, `qt` and
+`min()` and `max()`. `powell_wetherall` with two points or one warns in `qt(0.975, 0)` too (`pw_two_points`,
+`pw_frame_no_columns_na`, and `pw_one_point` before `abline()` stops), `as.numeric()` of the
+mid-length `1e` warns "NAs introduced by coercion" (`pw_ascharacter`), and the means of a wide
+data frame warn of recycling before `plot()` stops (`pw_frame_no_columns_wide`);
+`powell_wetherall` returns the same NaN, or the same stop, without a warning. `pt`, `qt` and
 `pbeta` warn "NaNs produced" for `df <= 0` or a negative shape (`pt_edge`, `qt_edge`,
 `pbeta_edge`), and `pbeta(*, log.p = TRUE)` warns when `bpser` underflows to `-Inf`
 (`pbeta_grid_upper_log`); `rstats` returns the same values without a warning. `age_at_length` and
@@ -4289,6 +4377,9 @@ nonsense from:
 | A parameter of the curve missing from `select_ogive`'s `s_list` (`L50` or `Lc`, `L75`, `select_p1`, `select_p2`, `meshSizes`) | Computes with `NULL`: an empty selection (`numeric(0)`), or all zeros for the knife edge | `MissingSelectivityParameter` (8 `selectogive_*_missing_*` cases) |
 | `Z_BevertonHolt`'s catch of integers (`synLFQ5`'s) | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (`CatchLengthMismatch`) |
 | `Z_BevertonHolt` without `Linf`, `K` (length data) or `Lprime_tprime` | `NULL` gives `Z = numeric(0)`; a missing `Lprime_tprime` stops ("argument ... is missing, with no default") | Not representable: `f64` arguments |
+| `powell_wetherall`'s catch of integers | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (no case) |
+| `powell_wetherall`'s `reg_int` not whole, below 1, NA, or not two numbers | Fractions are truncated by indexing, 0 and negatives drop rows, NA stops in `:`; other than two numbers stops ("You have to provide 2 numbers in reg_int.") | Not representable (`(usize, usize)`, 0-based) |
+| `powell_wetherall` without `reg_int` | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable: `reg_int` is required |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -4387,6 +4478,11 @@ The ported functions fail where R stops, with reworded messages:
 | `Z_BevertonHolt` | "subscript out of bounds" or "undefined columns selected" (a column beyond the catch matrix or data frame) | `InvalidCatchColumn` |
 | `Z_BevertonHolt` | "Ages and catch do not have the same length!" | `CatchLengthMismatch` |
 | `Z_BevertonHolt` | "argument of length 0" (`Lprime_tprime` NA, or no class with a value: `which.min()` is `integer(0)`) | `NoPrimeClass` |
+| `powell_wetherall` | "subscript out of bounds" or "undefined columns selected" (a column beyond the catch matrix or data frame) | `InvalidCatchColumn` |
+| `powell_wetherall` | "Ages and catch do not have the same length!" | `CatchLengthMismatch` |
+| `powell_wetherall` (`lm`) | "0 (non-NA) cases", "NA/NaN/Inf in 'y'" | `RegressionNoCases`, `RegressionNotFinite` |
+| `powell_wetherall` (`plot`) | "'x' and 'y' lengths differ" (a whole catch matrix of several columns, or a whole data frame of more columns than rows; R stops after the regression, so `lm`'s stop comes first where it has one) | `CatchColumnsRequired`, before the regression |
+| `powell_wetherall` (`abline`) | "'a' and 'b' must be finite" (one point) | `LineNotFinite` |
 
 `bootSummary` itself does not stop where `bootKde` does: it warns and returns the medians and
 univariate intervals (see "bootSummary", reproduced behaviour 6). Inside the kernel density,
