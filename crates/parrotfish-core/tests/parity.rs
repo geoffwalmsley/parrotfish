@@ -41,6 +41,8 @@
 //!   grid `CLOSE`; the density on the grid `KDE`, relative to the largest density.
 //! - `select_ogive` (`parity/selectivity.rs`): the knife edge's 0 and 1 `EXACT`; the other
 //!   curves' selection `CLOSE`.
+//! - `Z_BevertonHolt` (`parity/beverton_holt.rs`): `Lmean` or `tmean`, `Lprime` or `tprime`,
+//!   and `Z` `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -73,6 +75,8 @@ use parrotfish_core::{
     CohortSeqError, Error, GaSettingError, LfqData, LookupTableError, date_to_year_decimal,
 };
 
+#[path = "parity/beverton_holt.rs"]
+mod beverton_holt;
 #[path = "parity/boot.rs"]
 mod boot;
 #[path = "parity/boot_summary.rs"]
@@ -148,7 +152,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 24] = [
+const FAMILIES: [Family; 25] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -268,6 +272,11 @@ const FAMILIES: [Family; 24] = [
         name: "selectogive",
         r_function: "select_ogive",
         check: selectivity::check_selectogive,
+    },
+    Family {
+        name: "zbevertonholt",
+        r_function: "Z_BevertonHolt",
+        check: beverton_holt::check_zbevertonholt,
     },
 ];
 
@@ -465,9 +474,13 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         }
         Error::CatchColumnsWithVector => r_message
             .contains("catch_columns selects columns of a catch matrix, but the catch is a vector"),
-        Error::InvalidCatchColumn { ncol, .. } => r_message.contains(&format!(
-            "catch_columns has to contain column numbers of the catch matrix (between 1 and {ncol})."
-        )),
+        // catchCurve's message; R's indexing in Z_BevertonHolt and powell_wetherall
+        Error::InvalidCatchColumn { ncol, .. } => {
+            r_message.contains(&format!(
+                "catch_columns has to contain column numbers of the catch matrix (between 1 and {ncol})."
+            )) || r_message == "subscript out of bounds"
+                || r_message == "undefined columns selected"
+        }
         Error::CatchMatrixWithoutColumns => r_message.contains(
             "The catch curve with constant time interval is not applicable to length-frequency data",
         ),
@@ -475,6 +488,7 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::CatchLengthMismatch { .. } => {
             r_message.contains("Age/length classes and catch vector do not have the same length!")
                 || r_message.contains("incorrect length for 'group'")
+                || r_message.contains("Ages and catch do not have the same length!")
         }
         Error::MissingGrowthParameters => {
             r_message.contains("You need to assign values to Linf and K")
@@ -520,6 +534,10 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::UnknownSelectionCurve(name) => r_message.contains(&format!(
             "{name} not recognised, possible curve types are"
         )),
+        Error::CatchColumnsRequired => r_message.contains(
+            "Please provide numbers indicating which column of the catch matrix should be analysed!",
+        ),
+        Error::NoPrimeClass(_) => r_message.contains("argument of length 0"),
         _ => false,
     }
 }
@@ -1371,7 +1389,9 @@ type CatchCurveInputs = (
     CatchCurveOptions,
 );
 
-fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
+/// The classes and catch of a case in catchCurve's files (`midlengths.csv` or `ages.csv`, and
+/// `catch.csv`), which the `zbevertonholt` cases use too.
+fn read_classes_catch(dir: &Path) -> Result<(CatchCurveClasses, Array2<f64>, CatchKind), String> {
     let ages = dir.join("ages.csv");
     let classes = if ages.is_file() {
         let text = fs::read_to_string(&ages).map_err(|e| e.to_string())?;
@@ -1401,7 +1421,11 @@ fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
     } else {
         CatchKind::Matrix
     };
+    Ok((classes, catch, kind))
+}
 
+fn read_catchcurve_inputs(dir: &Path) -> Result<CatchCurveInputs, String> {
+    let (classes, catch, kind) = read_classes_catch(dir)?;
     let mut growth = CatchCurveGrowth::new(f64::NAN, f64::NAN);
     let mut m = None;
     for (name, value) in read_name_values(&dir.join("param.csv"))? {

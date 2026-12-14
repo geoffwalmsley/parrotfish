@@ -444,7 +444,9 @@ pub enum Error {
     CatchColumnsWithVector,
 
     /// A column of `catch_columns` is not in the catch matrix. R: "catch_columns has to
-    /// contain column numbers of the catch matrix (between 1 and n)."
+    /// contain column numbers of the catch matrix (between 1 and n)." (`catchCurve`);
+    /// R's indexing, "subscript out of bounds" of a matrix or "undefined columns selected" of
+    /// a data frame (`Z_BevertonHolt`, `powell_wetherall`).
     #[error("catch column {} is not in the catch matrix, which has {ncol} columns", .column + 1)]
     InvalidCatchColumn {
         /// The 0-based column.
@@ -462,7 +464,8 @@ pub enum Error {
     CatchMatrixWithoutColumns,
 
     /// The catch and the length or age classes differ in length. R: "Age/length classes and
-    /// catch vector do not have the same length!"
+    /// catch vector do not have the same length!" (`catchCurve`); "Ages and catch do not have
+    /// the same length!" (`Z_BevertonHolt`, `powell_wetherall`).
     #[error("{classes} length or age classes, but {catch} catches")]
     CatchLengthMismatch {
         /// The number of length or age classes.
@@ -710,6 +713,19 @@ pub enum Error {
         /// The parameters it lacks, by their R names (`"L75"`, `"L50 or Lc"`).
         parameter: &'static str,
     },
+
+    /// `Z_BevertonHolt` with a catch matrix and no `catch_columns`. R: "Please provide numbers
+    /// indicating which column of the catch matrix should be analysed!"
+    #[error(
+        "Please provide numbers indicating which column of the catch matrix should be analysed!"
+    )]
+    CatchColumnsRequired,
+
+    /// No class to start the mean from: `Lprime_tprime` (or `tprime`) is NA, or no class has a
+    /// value (`which.min()` of NAs is `integer(0)`). R stops indexing from it with "argument of
+    /// length 0".
+    #[error("no length or age class is nearest to Lprime_tprime {0}")]
+    NoPrimeClass(f64),
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
