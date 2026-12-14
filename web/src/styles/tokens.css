@@ -1,0 +1,127 @@
+/*
+ * The colour tokens of DESIGN.md, "Colour": light under :root (and [data-theme="light"]), dark
+ * under [data-theme="dark"] and, when no theme is chosen, prefers-color-scheme: dark. The theme
+ * toggle sets data-theme on <html> (src/theme/theme.ts). Components use these through the
+ * Tailwind theme (src/index.css); the Plotly theme reads them with getComputedStyle
+ * (src/plot/plotTheme.ts). tests/tokens.test.ts checks every value against DESIGN.md's table and
+ * every contrast pair of DESIGN.md against these values, so change DESIGN.md, this file and
+ * docs/design/build_boards.py's TOKENS together.
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --color-page: #f4f6f7; /* Page background */
+  --color-surface: #ffffff; /* Panels, rail, plot background, inputs */
+  --color-surface-sunken: #eaeef1; /* Table headers, readouts, code, wells */
+  --color-text: #141a20; /* Text */
+  --color-text-muted: #4f5a65; /* Hints, captions, axis ticks */
+  --color-border: #d6dce1; /* Hairlines, panel edges */
+  --color-border-strong: #7a8591; /* Input and button edges, plot frame (3:1) */
+  --color-accent: #0a6670; /* Primary button, selected segment, ticked box, progress, links */
+  --color-accent-hover: #084f57; /* Hover on accent */
+  --color-on-accent: #ffffff; /* Text on accent */
+  --color-accent-soft: #e1f1f2; /* Selected segment, running status */
+  --color-focus: #1d5fd6; /* Focus ring, hovered bar outline */
+  --color-success: #1c7a3e; /* Passed check, finished */
+  --color-success-soft: #e6f4ea; /* Its tint */
+  --color-warning: #8a5300; /* Worth a look, stopped */
+  --color-warning-soft: #fcf1d9; /* Its tint */
+  --color-danger: #b3261e; /* Error, invalid setting */
+  --color-danger-soft: #fbe9e7; /* Its tint */
+  --plot-positive: #161b21; /* Positive score bar (TropFishR black) */
+  --plot-negative-edge: #3b434c; /* Negative score bar edge (hollow bar) */
+  --plot-count: #5a6673; /* Count bars */
+  --plot-shade-positive: #d3dcfb; /* Shading behind positive scores (pale blue) */
+  --plot-shade-negative: #fbd5d2; /* Shading behind negative scores (pale red) */
+  --plot-curve: #c2410c; /* Growth curves (over a surface halo) */
+  --plot-best: #2554a6; /* Best fitness per generation */
+  --plot-mean: #6d7884; /* Mean fitness per generation */
+  --plot-grid: #e3e7eb; /* Grid lines */
+  --plot-div-n3: #b2182b; /* Heatmap scale, most negative */
+  --plot-div-n2: #d6604d; /* Heatmap scale, negative */
+  --plot-div-n1: #f4a582; /* Heatmap scale, slightly negative */
+  --plot-div-0: #f4f6f7; /* Heatmap scale, zero */
+  --plot-div-p1: #92c5de; /* Heatmap scale, slightly positive */
+  --plot-div-p2: #4393c3; /* Heatmap scale, positive */
+  --plot-div-p3: #2166ac; /* Heatmap scale, most positive */
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-page: #0d1115;
+  --color-surface: #151a20;
+  --color-surface-sunken: #0a0d10;
+  --color-text: #e6eaee;
+  --color-text-muted: #a2acb6;
+  --color-border: #2a323b;
+  --color-border-strong: #76818c;
+  --color-accent: #5fc4c4;
+  --color-accent-hover: #8fd8d6;
+  --color-on-accent: #062224;
+  --color-accent-soft: #11302f;
+  --color-focus: #8ab4f8;
+  --color-success: #62c987;
+  --color-success-soft: #10291a;
+  --color-warning: #e8b04c;
+  --color-warning-soft: #2e2410;
+  --color-danger: #ff8a80;
+  --color-danger-soft: #361614;
+  --plot-positive: #e6eaee;
+  --plot-negative-edge: #b9c2cb;
+  --plot-count: #99a5b1;
+  --plot-shade-positive: #1f2a52;
+  --plot-shade-negative: #45212a;
+  --plot-curve: #d65f24;
+  --plot-best: #8ab4f8;
+  --plot-mean: #8d98a4;
+  --plot-grid: #232a32;
+  --plot-div-n3: #f4a582;
+  --plot-div-n2: #b5524a;
+  --plot-div-n1: #5a2a2e;
+  --plot-div-0: #151a20;
+  --plot-div-p1: #1f3a5c;
+  --plot-div-p2: #3d72ad;
+  --plot-div-p3: #92c5de;
+}
+
+/* The system's dark theme, unless the user chose light. The same values as [data-theme="dark"]. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-page: #0d1115;
+    --color-surface: #151a20;
+    --color-surface-sunken: #0a0d10;
+    --color-text: #e6eaee;
+    --color-text-muted: #a2acb6;
+    --color-border: #2a323b;
+    --color-border-strong: #76818c;
+    --color-accent: #5fc4c4;
+    --color-accent-hover: #8fd8d6;
+    --color-on-accent: #062224;
+    --color-accent-soft: #11302f;
+    --color-focus: #8ab4f8;
+    --color-success: #62c987;
+    --color-success-soft: #10291a;
+    --color-warning: #e8b04c;
+    --color-warning-soft: #2e2410;
+    --color-danger: #ff8a80;
+    --color-danger-soft: #361614;
+    --plot-positive: #e6eaee;
+    --plot-negative-edge: #b9c2cb;
+    --plot-count: #99a5b1;
+    --plot-shade-positive: #1f2a52;
+    --plot-shade-negative: #45212a;
+    --plot-curve: #d65f24;
+    --plot-best: #8ab4f8;
+    --plot-mean: #8d98a4;
+    --plot-grid: #232a32;
+    --plot-div-n3: #f4a582;
+    --plot-div-n2: #b5524a;
+    --plot-div-n1: #5a2a2e;
+    --plot-div-0: #151a20;
+    --plot-div-p1: #1f3a5c;
+    --plot-div-p2: #3d72ad;
+    --plot-div-p3: #92c5de;
+  }
+}

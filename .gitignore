@@ -21,9 +21,10 @@ dist/
 /crates/parrotfish-wasm/pkg/
 /crates/parrotfish-wasm/pkg-node/
 
-# Web front end (Phase 4)
+# Web app (web/, #21): dependencies, the build, and Vitest's screenshots of failed browser tests
 node_modules/
 /web/dist/
+/web/.vitest/
 
 # Editors and OS
 .DS_Store

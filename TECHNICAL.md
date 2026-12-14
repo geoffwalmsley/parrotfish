@@ -155,6 +155,23 @@ reference/                    R reference setup and committed outputs (reference
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
   bench/bench.R, bench_r.sh   R's timings of the benchmarked calls, in the reference image
+web/                          the web app (see "Web app"): Vite, React, TypeScript, Tailwind
+  index.html                  the page; the build adds the Content-Security-Policy
+  public/theme-init.js        applies the chosen theme before the first paint
+  src/main.tsx, App.tsx       starts the app and the WebAssembly package; the page the hash names
+  src/app/                    routes.ts (the hash routes), store.ts (zustand: the data in use)
+  src/wasm/                   parrotfish.ts (the package, loaded once), elefanWorker.ts (the worker)
+  src/plot/                   plotly.ts (the partial bundle), plotTheme.ts (the theme), Plot.tsx
+  src/theme/theme.ts          light and dark, the toggle, localStorage
+  src/styles/tokens.css       DESIGN.md's colour tokens, light and dark
+  src/index.css               Tailwind, its theme from the tokens, the type scale, base styles
+  src/components/             AppBar, Button, Badge, icons (DESIGN.md, Components)
+  src/pages/                  LoadPage, WorkspacePage (the frames; the screens come with #22-#24)
+  src/csp.ts                  the Content-Security-Policy
+  tests/                      Vitest: unit tests (Node.js) and *.browser.test.tsx (Chrome)
+  vite.config.ts              the build, the alias to the package, the tests' two projects
+  biome.json                  Biome, the linter and formatter
+  package.json, package-lock.json   scripts and exact versions
 DESIGN.md                     the web app's design language (agreed in #20; built by #21-#24)
 docs/design/                  the design boards: static HTML per screen, light and dark
   build_boards.py             generates them from DESIGN.md's tokens and reference/output/
@@ -2157,8 +2174,9 @@ things:
 
 The Node tests stop a fit of each method in a worker (`elefanGa` with `SharedArrayBuffer`
 removed from the main thread), and check that the result equals the in-thread function
-stopped by `progress` at the same step, bit for bit. The browser path (`MessageChannel`) has
-not been run in a browser by a test; it is the technique React's scheduler uses there.
+stopped by `progress` at the same step, bit for bit. The browser path (`MessageChannel`) runs
+in Chrome in the web app's tests (#21; see "Web app", "Tests"): a fit stopped at its third
+generation resolves with `stop` `"cancelled"` and the generations run.
 
 Times of `ELEFAN_GA` with TropFishR's defaults (`popSize = 100`, `maxiter = 200`, `run = 50`,
 `MA = 5`), measured 2026-12-09 on an Apple M2 Max (`wasm-pack build --release --target web`;
@@ -2234,6 +2252,84 @@ with the figures above). `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf`
 `ageAtLength` (#78) add 82 KB (33 KB gzipped), among them the long CSV reader and the
 `as.character` of `lfqCreate`'s and `lfqModify`'s grouping: 499,396 bytes, 213,060 gzipped, up
 from 417,862 and 180,049 on `main` (measured 2026-12-15 with wasm-pack 0.12.1 on both).
+
+## Web app
+
+`web/` is the web app (#21; its design is `DESIGN.md`'s): Vite 8, React 19, TypeScript 7 and
+Tailwind 4, on the WebAssembly package of `crates/parrotfish-wasm`. It runs in the browser
+only: no server, and no request to another site. Every assessment number comes from the
+package; TypeScript formats it and does display arithmetic only (the app bar's counts, later
+axis ranges and bar lengths). #21 built the frame the screens of #22 (Load), #23 (the plot)
+and #24 (the fit) fill in.
+
+| Part | Where | What |
+| --- | --- | --- |
+| The package | `src/wasm/parrotfish.ts` | `loadParrotfish()`: `init()` once, then the module; `main.tsx` starts it at load, so the first file reads at once |
+| The worker | `src/wasm/elefanWorker.ts` | `elefanWorker()`: one `ElefanWorker` per page, made at the first fit, on the package's `elefan-worker.js` (see "Fitting in a Web Worker") |
+| Pages | `src/app/routes.ts`, `App.tsx` | Load (`#/`) and the workspace (`#/analysis`), in the URL's hash, so Back and Forward work on any static host (#25) without a server rewriting paths; anything else is Load |
+| State | `src/app/store.ts` | A zustand store, in memory only: the data in use (`LfqData.toArrays()`, the file name, the unit). The screens add their state to it |
+| Theme | `src/theme/theme.ts`, `public/theme-init.js` | The system's theme until the toggle picks one, which sets `data-theme` on `<html>` and is kept in `localStorage` (`parrotfish-theme`), the only thing the app stores; `theme-init.js` applies it before the first paint |
+| Tokens | `src/styles/tokens.css`, `src/index.css` | `DESIGN.md`'s colour tokens as custom properties: light under `:root` and `[data-theme="light"]`, dark under `[data-theme="dark"]` and, unless light is chosen, `prefers-color-scheme: dark`. Tailwind's theme names the same variables (`--color-page: var(--color-page)`, in its `theme` layer, which the unlayered tokens override), so its colour utilities (`bg-surface`, `text-text-muted`, `border-border-strong`) are the tokens and nothing else: its default palette is removed. The type scale (`--text-2xl` to `--text-xs`, with line height and weight), the system font stacks, the radii and the overlay shadow are Tailwind theme values; numbers use tabular figures everywhere |
+| Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes; it loads the bundle on first use |
+| Components | `src/components/` | `AppBar`, `Button`, `Badge` and the icons (`DESIGN.md`, Components) |
+| Policy | `src/csp.ts`, `vite.config.ts` | The Content-Security-Policy the build puts first in `index.html`'s `<head>`: `default-src`, `connect-src`, `worker-src`, `font-src` `'self'`; `script-src 'self' 'wasm-unsafe-eval'` (the module is compiled from this origin); `style-src 'self' 'unsafe-inline'` (Plotly's styles); `img-src 'self' data: blob:` (the exports); `object-src`, `base-uri` and `form-action` `'none'`. Not in the dev server, whose React refresh is an inline script |
+
+How it is put together:
+
+- **The package** is `crates/parrotfish-wasm/pkg` (`npm run build:web` there, or `npm run wasm`
+  in `web/`; git-ignored), aliased as `parrotfish-wasm` in `vite.config.ts` and in the
+  TypeScript `paths`, rather than an npm dependency: `pkg/` is built, not installed, and a
+  `file:` dependency would make `npm ci` depend on it being there. `typecheck`, the tests and
+  the build need it built.
+- **The worker** is started with `new Worker(new URL("parrotfish-wasm/elefan-worker.js",
+  import.meta.url), { type: "module" })`, which Vite follows: it bundles the worker with the
+  package's glue, and both find the same `.wasm` file. `worker.format` is `"es"`, since the glue
+  finds the `.wasm` file with `import.meta.url`.
+- **Plotly.js** 4 is CommonJS; Vite bundles it. Its `has-hover` reads Node's `global`, which
+  `define` maps to `globalThis`.
+- **`base: "./"`**: the build uses relative URLs, so it runs from any path of a static host.
+- **Versions** are exact in `package.json`, and `package-lock.json` pins the rest; `npm ci`
+  installs them into `web/node_modules`, never globally. Node.js 22.12 or later (Vitest 5,
+  Plotly.js 4); CI uses 24. TypeScript is the 7 of `crates/parrotfish-wasm`'s type check;
+  `npm run typecheck` is `tsc -b` over three projects (the app, the Vite config, the tests).
+  **Biome** lints and formats (`npm run lint`, `npm
+  run format`): one tool, as ruff is for the Python package.
+
+The workspace is the frame of `docs/design/restructure.html`: the app bar (48px), then the
+settings rail (304px), the plot (the rest, at least 640px) and the estimates (320px), each
+column empty but for its landmark and the "Estimates" heading; below 1024px they stack in that
+order and the app bar wraps onto more lines, with the same content. The load page has its
+title and lead. Without data the workspace shows its empty frame; #22 decides what it does then.
+
+Size of the build (`npm run build`, measured 2026-12-15, with the package from wasm-pack 0.12.1
+locally): the page's script 238 KB (75 KB gzipped: React, the app, the package's glue), its CSS
+15 KB (4 KB), the `.wasm` file 418 KB (182 KB). Plotly's partial bundle is a chunk of its own,
+1,142 KB (395 KB gzipped) and 71 KB of CSS, loaded with the first plot; the worker, 13 KB. Until
+#23 and #24 draw a plot and run a fit, the build has neither chunk: nothing imports them yet.
+They were built and run once by hand (a page that drew the three traces and ran
+`elefan_ga_defaults_alba` in the worker, served by `vite preview` with the policy, in Chrome):
+the estimates were R's, the plot was drawn in both themes, and there were no console errors,
+policy violations or requests to another origin.
+
+### Tests
+
+`npm test` runs Vitest's two projects (`vite.config.ts`): **unit**, in Node.js
+(`tests/*.test.ts`), and **browser**, in Chrome through Playwright (`tests/*.browser.test.tsx`),
+headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`channel:
+"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 91 tests, in about
+3 seconds.
+
+| File | Tests |
+| --- | --- |
+| `tokens.test.ts` | `tokens.css` has `DESIGN.md`'s 34 tokens, light and dark, the same dark values under `prefers-color-scheme`, and the boards' values (`build_boards.py`'s `TOKENS`); each of `DESIGN.md`'s 29 contrast pairs reaches its minimum in both themes with the CSS's values, and the ratio `DESIGN.md` prints is the one they give, to 2 decimals. This is the contrast check `build_boards.py` makes, moved into the app's tests (#21) so CI runs it; the script still makes its own |
+| `csp.test.ts` | `connect-src` is `'self'`; no directive names another origin; scripts are not inline or `eval`ed; `index.html` and `theme-init.js` name no other site |
+| `app.test.ts`, `plotTheme.test.ts` | The routes, the app bar's summary (dates in any order), the theme's storage key in both files; the Plotly theme's colours are the tokens, and a plot's axes merge over the theme's |
+| `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data and the workspace with data, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
+| `wasm.browser.test.ts` | The package on the main thread: `LfqData.fromCsv` and `lfqRestructure` of synLFQ4 with `MA = 11`, every score and `ASP` bit-identical to R's (`restructure/synLFQ4_ma11`). The worker: `elefanGa` on alba with TropFishR's defaults and seed 1 gives R's `Linf`, `K` and `t_anchor` bit for bit, R's `phiL` within `CLOSE`, R's 57 generations, and a progress message for each (`elefan_ga/elefan_ga_defaults_alba`); a fit stopped with `stopSignal` at its third generation keeps its result (`stop` `"cancelled"`). No resource was requested from another origin |
+| `plot.browser.test.tsx` | The partial bundle draws a heatmap, bars and a line, in the light theme's colours and, after the toggle, the dark theme's |
+
+The browser tests run the dev server's modules, not the build, so the policy is not in force
+there; `csp.test.ts` checks the policy itself.
 
 ## catchCurve
 
@@ -3608,6 +3704,13 @@ is followed), and the decisions taken for the ports still to come.
   `ELEFAN_GA` and `ELEFAN_SA` cases) and `npm run typecheck`. `elefan_sa_statistics.test.mjs`
   runs only with `PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node/` (see its
   header).
+- The web app, in `web/` (see "Web app"): Node.js 22.12 or later, npm only into
+  `web/node_modules` (`npm ci`, as `package-lock.json` pins it; never globally), and Google
+  Chrome for the browser tests. Build the package first (`npm run wasm`, which is `npm run
+  build:web` in `crates/parrotfish-wasm`, again after Rust changes); then `npm run dev` (the dev
+  server), `npm run lint` (Biome; `npm run format` fixes), `npm test` (`test:unit`,
+  `test:browser`), `npm run typecheck` and `npm run build` (`tsc -b`, then `vite build` into
+  `web/dist/`, git-ignored; `npm run preview` serves it with its Content-Security-Policy).
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
 
 ### Continuous integration
@@ -3633,6 +3736,10 @@ as steps of this job, not as new jobs.
 | Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
 | wasm-pack | `taiki-e/install-action` installs the prebuilt wasm-pack 0.15.1 |
 | WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests: R parity of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, 20 of the 21 `ELEFAN_GA` cases and 13 of the 15 `ELEFAN_SA` cases, and the Web Worker in `worker_threads`) and `npm run typecheck`; Node.js is the runner's |
+| Web app changed? | Whether `web/`, `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or this workflow differ from `HEAD^1` (main: the checkout is two commits deep); always by hand. The next three steps run only if so |
+| Node.js | `actions/setup-node`, Node.js 24 (Vitest 5 and Plotly.js 4 need 22.12 or later), with npm's cache keyed on `web/package-lock.json` |
+| Package for the web | In `crates/parrotfish-wasm`: `npm run build:web` (`wasm-pack build --release --target web`, and the worker), into `pkg/` |
+| Web app | In `web/`: `npm ci`, `npm run lint` (Biome), `npm test` (Vitest: unit tests, and the browser tests in the runner's Google Chrome) and `npm run build` (`tsc -b`, `vite build`) |
 
 | When | Runs? |
 | --- | --- |
@@ -3641,6 +3748,7 @@ as steps of this job, not as new jobs.
 | Push to `main` | Yes (and saves the cache) |
 | Push to another branch | No: its pull request covers it |
 | Only `*.md`, `.claude/` or `LICENSE` changed | No (`paths-ignore`; for a pull request, judged on its whole diff) |
+| Neither `web/`, the crates nor the workflow changed | The job runs, but not the web app's steps |
 | A newer push to the same pull request or branch | Cancels the older run (`concurrency`) |
 | By hand | `workflow_dispatch` |
 

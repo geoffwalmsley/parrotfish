@@ -1,0 +1,132 @@
+/*
+ * The app's styles: Tailwind, with DESIGN.md's tokens as its theme. Only the tokens exist as
+ * colours (Tailwind's default palette is removed), so `bg-surface`, `text-muted`,
+ * `border-strong` and so on are the only colour utilities.
+ */
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+/* Theme variables point at the tokens. tokens.css declares the same names unlayered, so its
+   values win over these (which Tailwind puts in its theme layer) and switch with the theme. */
+@theme {
+  --color-*: initial;
+  --color-page: var(--color-page);
+  --color-surface: var(--color-surface);
+  --color-surface-sunken: var(--color-surface-sunken);
+  --color-text: var(--color-text);
+  --color-text-muted: var(--color-text-muted);
+  --color-border: var(--color-border);
+  --color-border-strong: var(--color-border-strong);
+  --color-accent: var(--color-accent);
+  --color-accent-hover: var(--color-accent-hover);
+  --color-on-accent: var(--color-on-accent);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-focus: var(--color-focus);
+  --color-success: var(--color-success);
+  --color-success-soft: var(--color-success-soft);
+  --color-warning: var(--color-warning);
+  --color-warning-soft: var(--color-warning-soft);
+  --color-danger: var(--color-danger);
+  --color-danger-soft: var(--color-danger-soft);
+  /* The plot colours, for plot legends only (DESIGN.md, "Each colour has one job"). */
+  --color-plot-positive: var(--plot-positive);
+  --color-plot-negative-edge: var(--plot-negative-edge);
+  --color-plot-count: var(--plot-count);
+  --color-plot-shade-positive: var(--plot-shade-positive);
+  --color-plot-shade-negative: var(--plot-shade-negative);
+  --color-plot-curve: var(--plot-curve);
+  --color-plot-best: var(--plot-best);
+  --color-plot-mean: var(--plot-mean);
+
+  /* DESIGN.md, "Typography, names and numbers": the system stacks, no web fonts. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* The type scale: size, line height (1.5 text, 1.25 headings) and weight. */
+  --text-*: initial;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 1.25;
+  --text-2xl--font-weight: 650;
+  --text-xl: 20px;
+  --text-xl--line-height: 1.25;
+  --text-xl--font-weight: 650;
+  --text-lg: 18px;
+  --text-lg--line-height: 1.25;
+  --text-lg--font-weight: 600;
+  --text-md: 16px;
+  --text-md--line-height: 1.3;
+  --text-md--font-weight: 650;
+  --text-base: 14px;
+  --text-base--line-height: 1.5;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.5;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-tick: 11px;
+  --text-tick--line-height: 1.5;
+
+  /* Radii: controls, panels, the drop zone (DESIGN.md, "Layout"). */
+  --radius-*: initial;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-drop: 10px;
+
+  /* Shadow only on overlays: tooltips, menus, dialogs. */
+  --shadow-*: initial;
+  --shadow-overlay: 0 4px 14px rgb(0 0 0 / 0.18);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-page);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: 1.5;
+    /* Tabular figures wherever a number is shown: everywhere, so none is missed. */
+    font-variant-numeric: tabular-nums;
+  }
+
+  h1,
+  h2,
+  h3 {
+    line-height: 1.25;
+  }
+
+  code,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+
+  a {
+    color: var(--color-accent);
+    text-underline-offset: 2px;
+  }
+
+  /* The focus ring: --color-focus, 2px, offset 2px (DESIGN.md, "Accessibility"). */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
+/* R's names, as written in R. */
+@utility r-name {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+/* A label in capitals over a group (DESIGN.md, `--text-xs`, uppercase, 0.05em). */
+@utility group-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
