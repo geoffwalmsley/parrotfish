@@ -35,7 +35,7 @@ never pick a side silently.
    - every field: R's name, its plain label, its unit, its default, its hint;
    - every piece of copy: headings, labels, buttons, empty states, errors (the wording is part
      of the design; the core's error messages are quoted verbatim, not rewritten);
-   - the states it shows (entered curves, running, finished, cancelled, invalid, error);
+   - the states it shows (entered curves, running, finished, stopped, invalid, error);
    - what is **not** spec: the "Mock-up" banner, the doc header and notes, file names, run #2,
      timings, and any value the notes call illustrative.
 5. **Map the board to the app:** its colours are the tokens of the same names (the boards use

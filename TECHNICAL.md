@@ -142,7 +142,7 @@ reference/                    R reference setup and committed outputs (reference
   TROPFISHR_COMMIT            the pinned TropFishR commit
   TropFishR/                  the R source at that commit (git-ignored; fetch_tropfishr.sh)
   bench/bench.R, bench_r.sh   R's timings of the benchmarked calls, in the reference image
-DESIGN.md                     the web app's design language (#20; a proposal until #21-#24 build it)
+DESIGN.md                     the web app's design language (agreed in #20; built by #21-#24)
 docs/design/                  the design boards: static HTML per screen, light and dark
   build_boards.py             generates them from DESIGN.md's tokens and reference/output/
 .claude/skills/               port-from-r, update-technical-docs, ticket, build-to-design

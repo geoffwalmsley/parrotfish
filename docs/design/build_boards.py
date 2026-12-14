@@ -941,7 +941,7 @@ def rail(state: str) -> str:
         curves = ('<section class="rsec closed"><header><h2><span class="step done">3</span>Growth curves</h2>'
                   '<span class="sum">Fitted (ELEFAN)</span></header></section>')
     else:
-        src = "Fitted (ELEFAN_GA)" if state == "results" else ("Best so far" if running else "Entered")
+        src = "Fitted (ELEFAN_GA)" if state == "results" else ("Drawn when the fit ends" if running else "Entered")
         curves = ('<section class="rsec closed"><header><h2><span class="step done">3</span>Growth curves</h2>'
                   f'<span class="sum">{src}</span></header></section>')
 
@@ -1026,11 +1026,11 @@ def plot_toolbar(view="Scores", style="Bars", shading=True):
             f'<button class="btn btn-sm btn-ghost">Table</button></div>')
 
 
-def legend_scores(curve_label, dash=False):
+def legend_scores(curve_label):
+    curve = f'<span><i class="lg-curve"></i>{curve_label}</span>' if curve_label else ""
     return ('<div class="legend"><span><i class="lg-pos"></i>Positive score</span>'
             '<span><i class="lg-neg"></i>Negative score</span>'
-            '<span><i class="lg-shade"></i>Shading: score, negative to positive</span>'
-            f'<span><i class="lg-curve{" dash" if dash else ""}"></i>{curve_label}</span></div>')
+            f'<span><i class="lg-shade"></i>Shading: score, negative to positive</span>{curve}</div>')
 
 
 SYN4_X = (yeardec(SYN4_DATES[0]) - 0.05, yeardec(SYN4_DATES[-1]) + 0.05)
@@ -1135,7 +1135,8 @@ def board_restructure():
         "The plot here is R's own output: <code>lfqRestructure(synLFQ4, MA = 11)</code> and "
         "<code>lfqFitCurves</code> at synLFQ4's true parameters (Rn 0.453), from <code>reference/output/</code>.",
         "Not spec: the illustrative file name and the alternative views below, which show the switch's "
-        "other states (Counts, and Heatmap: open question 1).",
+        "other states (Counts, and Heatmap). Bars are the default view; Heatmap is a toggle, for long "
+        "series where the bars get thin.",
     ]
     return page(
         "Restructured data and growth curves", "restructure",
@@ -1157,14 +1158,15 @@ def ws_fit(running: bool):
             since += 1
         else:
             break
-    plot = lfq_plot(SYN4_MIDS, SYN4_DATES, SYN4_SCORES, kind="scores", curves=ga_curves(),
-                    curve_style="dash" if running else "solid", w=770, h=470 if running else 520,
-                    title="Restructured scores with the fitted growth curves")
+    plot = lfq_plot(SYN4_MIDS, SYN4_DATES, SYN4_SCORES, kind="scores",
+                    curves=None if running else ga_curves(), w=770, h=470 if running else 520,
+                    title="Restructured scores" if running
+                    else "Restructured scores with the fitted growth curves")
     if running:
         head = ('<header><h2>Fitting: generation ' + f'{upto} of {maxiter}</h2>'
                 '<span class="badge b-accent">Running</span><span class="spacer" style="flex:1"></span>'
                 '<span class="muted" style="font-size:13px">0:02 elapsed</span>'
-                '<button class="btn">Cancel fit</button></header>')
+                '<button class="btn">Stop</button></header>')
         pct = upto / maxiter * 100
     else:
         head = ('<header><h2>Fit progress</h2><span class="badge b-success">Finished</span>'
@@ -1181,18 +1183,18 @@ def ws_fit(running: bool):
             '<div class="legend" style="flex-direction:column;align-items:flex-start">'
             '<span><i class="lg-best"></i>Best of the generation</span>'
             '<span><i class="lg-mean"></i>Mean of the generation</span></div></div></section>')
-    curve_label = ("Best so far (generation 32): Linf 75.5, K 0.59 …" if running
+    curve_label = (None if running
                    else "Fitted: Linf 75.54, K 0.589, t_anchor 0.284, C 0.42, ts 0.56")
     main = ('<main class="main"><div style="display:flex;align-items:baseline;gap:12px;margin-bottom:10px">'
             f'<h1 class="page" style="font-size:20px">{"Fitting ELEFAN_GA" if running else "Restructured data"}</h1>'
             '<span class="muted" style="font-size:13px"><span class="mono">lfqRestructure</span>, '
             '<span class="mono">MA</span> 11</span></div>'
-            + plot_toolbar() + f'<div class="plotwrap">{plot}' + legend_scores(curve_label, dash=running)
+            + plot_toolbar() + f'<div class="plotwrap">{plot}' + legend_scores(curve_label)
             + f'</div>{prog}</main>')
     if running:
         side = ('<aside class="side" aria-label="Estimates"><h2>Estimates</h2>'
-                '<div class="status run">' + ICON["chev"] + '<span>Best so far, generation 32. These change '
-                'until the fit ends.</span></div>' + est_table(GA_PAR, best, muted=True) + '</aside>')
+                '<div class="status run">' + ICON["chev"] + '<span>Fitting. The estimates and the fitted '
+                'curves appear when the fit ends, or when you stop it.</span></div></aside>')
     else:
         side = side_results()
     return appbar(syn4_ctx()) + f'<div class="ws">{rail("running" if running else "results")}{main}{side}</div>'
@@ -1221,7 +1223,7 @@ def side_results():
             '<table class="est" style="font-size:12px;margin-top:4px"><tbody>'
             '<tr><td class="mono">#1 · seed 1111</td><td style="text-align:right" class="num">Rn 0.417 · Linf 75.5 · K 0.589</td></tr>'
             '<tr><td class="mono muted">#2 · seed 42</td><td style="text-align:right" class="num muted">Rn 0.409 · Linf 79.1 · K 0.512</td></tr>'
-            '</tbody></table><p class="note">Open question 4: a list of this session\'s runs.</p></aside>')
+            '</tbody></table><p class="note">Kept in memory only, until the page is closed.</p></aside>')
 
 
 def fit_validation():
@@ -1242,12 +1244,12 @@ def fit_validation():
             '<p class="note">Fix the 2 settings marked to run.</p></div>')
 
 
-def cancelled():
+def stopped():
     return ('<div style="width:840px;padding:16px 20px">'
-            '<section class="progress"><header><h2>Fit cancelled at generation 18 of 50</h2>'
-            '<span class="badge b-warning">Cancelled</span></header>'
+            '<section class="progress"><header><h2>Fit stopped at generation 18 of 50</h2>'
+            '<span class="badge b-warning">Stopped</span></header>'
             '<p style="font-size:13px;margin:8px 0 0">The result is the best of the 18 generations run: the same as a '
-            'run with <span class="mono">maxiter = 18</span>. Keep it, or run again.</p>'
+            'run with <span class="mono">maxiter = 18</span>. It is shown and exported as stopped. Keep it, or discard it.</p>'
             '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-primary">Keep the result</button>'
             '<button class="btn">Discard</button></div></section></div>')
 
@@ -1256,26 +1258,27 @@ def board_fit():
     notes = [
         "Running state of the workspace (#24). The Fit section is open; the other sections fold to "
         "one-line summaries. Every field shows TropFishR's argument name in mono with a plain label.",
-        "Settings are locked (read-only, not hidden) while the fit runs; Cancel is the only action. The "
+        "Settings are locked (read-only, not hidden) while the fit runs; Stop is the only action. The "
         "progress panel updates once a generation (throttled to the screen's frame rate); the screen reader "
         "hears it every 10 generations and at the end (<code>aria-live=polite</code>).",
-        "The best solution's curves are drawn dashed on the plot as the fit runs, and the right column "
-        "shows its estimates dimmed: they are provisional until the fit ends.",
+        "No curves or estimates are drawn while the fit runs: the progress message has no best solution, "
+        "and a fit with TropFishR's defaults takes well under a second in the browser. The curves and "
+        "estimates appear when the fit ends, or is stopped.",
         "The fitness chart is <code>GA::plot</code>'s: best and mean per generation. 'No gain for' is "
         "the GA's <code>run</code> counter, which stops the fit when it reaches <code>run</code>.",
         "The fitness values are R's: <code>ELEFAN_GA</code>'s example on synLFQ4 (seasonalised, "
-        "<code>popSize</code> 40, <code>maxiter</code> 50, <code>run</code> 20, <code>seed</code> 1111). "
-        "The dashed curves are the final ones (illustrative: R does not report the best of generation 32).",
+        "<code>popSize</code> 40, <code>maxiter</code> 50, <code>run</code> 20, <code>seed</code> 1111).",
         "Below: validation (a setting the GA would reject is marked before the run, and the Run button "
-        "says how many to fix) and a cancelled fit (#18: cancelling at generation <i>g</i> gives exactly "
-        "the run with <code>maxiter = g</code>).",
+        "says how many to fix) and a stopped fit (#59: stopping at generation <i>g</i> gives exactly "
+        "the run with <code>maxiter = g</code>, the worker's <code>stopSignal</code>). Cancelling, which "
+        "ends the worker and keeps nothing, is used only when a new run or leaving the page replaces it.",
     ]
     return page("Fit settings and progress", "fit",
                 "<p>Setting up and running <code>ELEFAN_GA</code> in the Web Worker (#24, with #18).</p>",
                 notes,
                 [("Workspace: fit running", "generation 32 of 50", lambda: ws_fit(True)),
                  ("Settings: validation", "the rail's Fit section", fit_validation),
-                 ("Progress: cancelled", "the progress panel", cancelled)])
+                 ("Progress: stopped", "the progress panel", stopped)])
 
 
 def board_results():
@@ -1290,7 +1293,7 @@ def board_results():
         "Numbers on screen are rounded for reading (<code>Linf</code> 2 places, <code>K</code> 3, "
         "<code>Rn</code> 3); exports have every digit (17 significant).",
         "The estimates and fitness are R's own (<code>ELEFAN_GA</code>'s example on synLFQ4). "
-        "Run #2 in 'This session' is invented, to show the list (open question 4).",
+        "Run #2 in 'This session' is invented, to show the list (in memory only; select a run to view it).",
     ]
     return page("Results and export", "results",
                 "<p>The estimates, the fitted curves on the data, and the exports (#24).</p>",
@@ -1331,9 +1334,9 @@ def ws_surface():
 
 def board_surface():
     notes = [
-        "Target: drawn for the record, not for a ticket yet. It needs <code>ELEFAN</code> (response "
-        "surface analysis, ported in #12) in the WebAssembly package. The method menu in the Fit "
-        "section offers it beside <code>ELEFAN_GA</code> and, later, <code>ELEFAN_SA</code> (#13).",
+        "Target: drawn for the record, not for a ticket yet. <code>ELEFAN</code> (response surface "
+        "analysis, #12) is in the WebAssembly package as <code>elefanRsa</code> (#61). The method menu "
+        "in the Fit section offers it beside <code>ELEFAN_GA</code> and <code>ELEFAN_SA</code>.",
         "The surface replaces the plot in the middle column ('Surface' | 'Data and curves'); the "
         "estimates column is the same component as after a GA fit, plus the surface's CSV.",
         "With <code>Linf_fix</code>, ELEFAN is a K-scan: the surface becomes a line of <code>Rn</code> "
