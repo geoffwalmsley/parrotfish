@@ -14,7 +14,7 @@ parity tests compare against (`crates/parrotfish-core/tests/parity.rs`).
 
 | What | Where | Value |
 | --- | --- | --- |
-| TropFishR | [`TROPFISHR_COMMIT`](TROPFISHR_COMMIT) | `15cf896` (2026-11-15, version 1.7.7, the GitHub development version) |
+| TropFishR | [`TROPFISHR_COMMIT`](TROPFISHR_COMMIT) | `f64e2c1` (2026-12-09, version 1.7.8, the GitHub development version) |
 | R | [`r/Dockerfile`](r/Dockerfile) | 4.6.1 (`rocker/r-ver:4.6.1`, Ubuntu 24.04) |
 | BLAS and LAPACK | [`r/Dockerfile`](r/Dockerfile) | Ubuntu's reference (netlib) BLAS and LAPACK 3.12.0, in place of the image's OpenBLAS, so `lm()` gives the same bits on every machine (`TECHNICAL.md`, "Linear algebra") |
 | TropFishR's CRAN dependencies | [`r/Dockerfile`](r/Dockerfile) | Posit Package Manager snapshot of 2026-11-16 |
@@ -312,8 +312,11 @@ one column, summed columns with the ogive), fractional catches (`rowsum()`'s dou
 the re-binning stops. The `catchcurve_age_*` cases cover age data: the examples (`whiting` with
 `catch_columns = 1` and without, `synCAA2` cumulative), `reg_int`, summed columns, the cumulative
 constant parameter system of a data frame and of a matrix, age labels (`"5+"`, `"+6"`), a cohort
-shorter than the ages, a class without catch, and each way it stops (the selection ogive
-included).
+shorter than the ages, a class without catch, the selection ogive (of a catch column, of the
+constant parameter system, and with too few points), and each way it stops. The
+`catchcurve_ogive_not_estimated`, `catchcurve_age_ogive_not_estimated` and
+`catchcurve_age_ogive_sobs_one` cases cover the selection ogive that TropFishR f64e2c1 fixed:
+too few points (R warns, the selection parameters are NA) and `Sobs` of exactly 1.
 
 ### gensa
 
@@ -606,7 +609,7 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `options.csv` | The other arguments, as `name,value` rows (`catch_columns` and a `reg_int` pair space-separated, lines separated by `;`). The Rust test reads them |
 | `points.csv` | The points of the catch curve (`x,y`: `t_midL` and `lnC_dt`, or `ln_Linf_L` and `lnC`; for ages `tplusdt_2` or `classes.num`, and `lnC_dt` or `lnC`) |
 | `lines.csv` | Per regression line: its first and last point, `summary.lm`'s `coefficients[1]`, `[2]` and `[4]`, `r.squared`, the residual degrees of freedom, `Z`, `se`, the confidence interval and `FM` |
-| `ogive.csv` | With `calc_ogive`: `intercept`, `T1`, `T2`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95` (`name,value,r_name`; read by position, with the name R's result gives each, since lines 672-674 rename some) |
+| `ogive.csv` | With `calc_ogive`: `intercept`, `T1`, `T2`, `t50`, `t75`, `t95` and, for length data, `L50`, `L75`, `L95` (`name,value,r_name`; read by position, with the name R's result gives each, which the Rust test checks: up to TropFishR 15cf896 `catchCurve` renamed some) |
 | `sobs.csv`, `sest.csv` | With `calc_ogive`: `Sobs` and `ln_1_S_1`; `Sest` |
 
 `output/gensa/<case>/`:
