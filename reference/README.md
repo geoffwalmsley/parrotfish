@@ -67,6 +67,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
 | `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
 | `powellwetherall` | [`cases/powellwetherall.csv`](cases/powellwetherall.csv) | `powell_wetherall` (with `reg_int`) | `parrotfish_core::mortality::powell_wetherall` |
+| `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, without `landings` and `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -456,6 +457,23 @@ reason, one-sample data with a failed selection ogive and with knife-edge select
 stops: several years without `yearCombine`, a `yearSel` not in the data, `calc_ogive` with
 `cumulative`, and `binSize` with one sample.
 
+### vpa
+
+Each case calls `VPA(param, ...)` with `plot = FALSE` on age or length-frequency data given as
+an R expression, without `landings` and `boot`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of the `param` list: `whiting`, `hake`, a `local({...})` block that changes one, or a `list(age = , ...)` or `list(midLengths = , ...)` by hand |
+| `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`, `terminalE`, `analysis_type`, `algorithm`, `plus_group`, `LW_unit` | `VPA`'s arguments, as R expressions; an empty cell leaves R's default |
+
+Cases cover `VPA`'s four examples and `test-VPA.R`'s calls, the real cohort of a data frame and
+a matrix, several catch columns, the old algorithm, `plus_group = FALSE`, `terminalF` and both
+terminal values, `catch_corFac`, every `catch_unit`, `M` per class or of another length,
+parameters in `par`, R's partial match of `res$a` to `res$age`, a single class, missing catches,
+cohorts longer and shorter than the ages, `M = 0`, F above 10, classes above `Linf`, mid-lengths
+through 15 digits, and every stop.
+
 ### bootunisummary
 
 Each case calls `TropFishR:::bootUniSummary(x, CI)` on a vector given as an R expression, and
@@ -766,6 +784,17 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `param.csv` | `catch_columns` and `reg_int` (`name,value`; numbers separated by blanks, `NA` for R's default, empty for `numeric(0)`). The Rust test reads it |
 | `points.csv` | `Lprime` and `Lmean_Lprime`, a row per length class |
 | `result.csv` | `Linf_est`, `se_Linf`, `confidenceInt_Linf_lo` and `_up`, `ZK`, `se_ZK`, `confidenceInt_ZK_lo` and `_up` as `name,value` |
+
+`output/vpa/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `ages.csv` or `midlengths.csv` | The ages (`age` for numbers, `label` for text such as `7+`) or the mid-lengths. The Rust test reads them |
+| `catch.csv` | The catch: `catch` for a vector, `catch1, ...` for a matrix, `frame1, ...` for a data frame. The Rust test reads it |
+| `param.csv` | The parameters as `VPA` reads them (from `par`, else the data): `M` (a vector repeats its name), `a` (before `LW_unit`; `NA` for a value that is not a number, such as the ages `res$a` matches), `b`, `Linf`, `K`; a missing one has no row. The Rust test reads them |
+| `options.csv` | The other arguments (`name,value`; `NA` when not given, `catch_columns` as `a b`). The Rust test reads them |
+| `messages.txt` | What `VPA` prints (`writeLines`), when it prints |
+| `results.csv` | `output,i,value`: `classes.num`, `catch.cohort` (age data), `catch_numbers` (for age data `plot_mat`'s `catch` row), `FM_calc`, `Z`, `survivors_L1`, `survivors_L2`, `annualMeanNr`, `natLoss`, and for length data `meanBodyWeight`, `meanBiomassTon`, `yieldTon` (the script checks `plot_mat` holds these) |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

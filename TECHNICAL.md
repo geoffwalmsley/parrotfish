@@ -43,6 +43,7 @@ results or behaviour.
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6290/6291 on aarch64 macOS (the other within 8.9e-16; `maxDen` of 1 of the 42 summaries from R's resamples, see "Kernel density") |
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
+| `VPA` (without `landings` and `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, R's warnings and messages (not `landings`, #109; `boot`, #110; the plot) | 89/89 reference cases (5602 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
 The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
@@ -127,6 +128,8 @@ crates/
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; bootLfq; bootUniSummary from boot.rs)
     src/selectivity/          selection curves
       ogive.rs                select_ogive, SelectivityParams, SelectionCurve (select_ogive.R)
+    src/vpa.rs                vpa_age, vpa_length (VPA.R, with checkTerminal and lwUnitA): VPA and cohort analysis
+    src/vpa/tests.rs          its unit tests
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
@@ -141,6 +144,7 @@ crates/
     tests/parity/selectivity.rs  the selectogive family's comparison
     tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
     tests/parity/powell_wetherall.rs  the powellwetherall family's comparison
+    tests/parity/vpa.rs       the vpa family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -223,7 +227,7 @@ docs/design/                  the design boards: static HTML per screen, light a
 ```
 
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan`, `mortality` and
-`selectivity` now; VPA, yield per recruit and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
+`selectivity`, `vpa` now; yield per recruit and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
@@ -3628,6 +3632,127 @@ TropFishR f64e2c1. With Apple's libm in place of the port, 19 values of the thre
 "Input validation"). Removing the `as.character` rounding of the knife edge fails
 `selectogive_knife_edge_ascharacter` and `selectogive_knife_edge_ascharacter_above`.
 
+## VPA
+
+`vpa_age(ages, catch, params, options)` and `vpa_length(mid_lengths, catch, params, options)`
+(`parrotfish_core::vpa`) port TropFishR's `VPA` (`R/VPA.R` at the pinned commit) and its helpers
+`checkTerminal` (lines 760-789) and `lwUnitA` (lines 748-755): the age-based VPA and Pope's
+cohort analysis of age composition data (lines 312-505), and the length-based VPA and Jones'
+length-based cohort analysis of length-frequency data (lines 510-742). `vpa` is a new family
+module: VPA is neither growth nor mortality estimation, and `VPA_boot` and the yield per recruit
+methods that read its F at length will join it. Not ported: `landings`, `sampleWeight` and
+`raiseBy` (`lfqRaise`, #109), `boot` (`VPA_boot`, #110) and the plot; the bindings are #111.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$age` | `ages: AgeClasses` (`Numeric` or `Labels`, as `catch_curve_age`) | `vpa_age` |
+| `param$midLengths` | `mid_lengths: &[f64]` | `vpa_length` |
+| `param$catch` | `catch: Catch` (`Vector`, `Matrix`, `Frame`, as `catchCurve`) | A data frame is a matrix to `VPA` |
+| `M`, `a`, `b`, `Linf`, `K` (from `param$par`, else `param`) | `VpaParams::m` (empty for `NULL`), `a`, `b`, `linf`, `k` (`None` for `NULL`) | `t0`, `C` and `ts` are read but not used |
+| `catch_columns` | `VpaOptions::catch_columns` (0-based; `None` or empty for NA) | |
+| `catch_unit` | `VpaOptions::catch_unit` (`Option<String>`, R's spellings) | |
+| `catch_corFac`, `terminalF`, `terminalE` | `catch_cor_fac`, `terminal_f`, `terminal_e` (`None` or NaN for NA) | |
+| `analysis_type`, `algorithm`, `plus_group`, `LW_unit` | `AnalysisType`, `Algorithm`, `plus_group`, `LwUnit` | R's defaults in `VpaOptions::with_terminal_e` and `with_terminal_f` |
+| `classes.num`, `catch.cohort`, `FM_calc`, `Z`, `survivors_L1`, `survivors_L2`, `annualMeanNr`, `natLoss`, `meanBodyWeight`, `meanBiomassTon`, `yieldTon`, `catch_numbers` | `Vpa::classes_num`, `catch_cohort`, `fm_calc`, `z`, `survivors_l1`, `survivors_l2`, `annual_mean_nr`, `nat_loss`, `mean_body_weight`, `mean_biomass_ton`, `yield_ton`, `catch_numbers` | `catch_cohort` for age data, the weights for length data; `catch_numbers` is `plot_mat`'s `catch` row for age data |
+| `plot_mat` | Not returned | The rows `survivors_l2`, `nat_loss`, `catch_numbers`, `fm_calc` (and the weights): the R runner checks it is that |
+| `warning()`s, `writeLines()` | `Vpa::warnings` (`VpaWarning`), `Vpa::messages` (`VpaMessage`), with R's texts | |
+
+The steps, in R's order:
+
+1. `checkTerminal`: NA (or `NULL`) is not given; a value given has to be finite; `terminalF`
+   has to be above 0 and wins, with a warning, over `terminalE`, which has to be in `(0, 1)`.
+2. `lwUnitA`: `a / 1000` for `LW_unit = "g"`. The catch: `res$catch`, a column of it, or
+   `rowSums(na.rm = TRUE)` of several (`rnum::sum`). Then `a` and `b`, and `M`, are required,
+   for age data too.
+3. Age data: `classes.num` from `as.character(age)` up to a `+`; a vector of another length
+   stops, a matrix of another diagonal length warns. `M_vec`: `M` if one per class, else its
+   first value (with a message for several). `terminalE <- terminalF / (terminalF + M)` or
+   `terminalF <- M * terminalE / (1 - terminalE)`, `terminalZ <- terminalF + M`, with the last
+   `M`. A matrix without `catch_columns`: the real cohort `diag(catch)` (with a message), and the
+   ages and `M_vec` cut to it. Then `catch_corFac` and `catch_unit` (thousands, millions; weights
+   stop). The survivors of the last age with a catch, `C / E` (plus group) or `C / (E (1 -
+   exp(-Z)))`; then Pope's `N(t) = (N(t+1) exp(M/2) + C(t)) exp(M/2)` and `F(t) = log(N(t) /
+   N(t+1)) - M`, or the VPA's F of `F/Z (exp(Z) - 1) = C / N(t+1)` and `N(t) = N(t+1)
+   exp(Z)`.
+4. Length data: a matrix without `catch_columns` stops, a catch of another length stops; the
+   class width is `classes.num[2] - classes.num[1]`, the class limits `L -/+ width / 2`, the last
+   upper limit `Linf` with a plus group; `meanBodyWeight <- a ((L1 + L2) / 2)^b`; `catch_unit`
+   (weights in kg or tonnes divided by the mean body weight); `dt <- (1/K) log((Linf - L1) /
+   (Linf - L2))`. The survivors of the last class `C / E` or `C / (E (1 - exp(-Z dt)))`; Jones'
+   `N(L1) = (N(L2) H + C) H` with `H = ((Linf - L1) / (Linf - L2))^(M / 2K)`, `F/Z = C / (N(L1) -
+   N(L2))` and `F = M (F/Z) / (1 - F/Z)`; or the VPA's F of `F/Z (exp(Z dt) - 1) = C / N(L2)`.
+5. Both: `Z <- M + F`, `annualMeanNr` (the deaths over Z, the last class's survivors over its
+   Z), `survivors_L2` (the next class's survivors, 0 for the last), `natLoss`, and for length
+   data the biomass and yield in tonnes.
+
+The VPA's F comes from `optimise(Fcalc, c(0, 100))` (`roptim::optimize`, R's default `tol`) for
+`algorithm = "new"`, and for `"old"` from Sparre and Venema's trial and error: for steps of 0.1
+down to 1e-7, F runs over `seq(F, 10, step)` until the right-hand side passes the left, then goes
+back one step. R builds that `seq()` (up to 10^8 values); `vpa::seq_by` generates R's values
+(`pmin(from + (0:n) by, 10)`, `n = as.integer((10 - from)/by + 1e-10)`) one at a time.
+
+### R behaviour reproduced on purpose
+
+1. **The real cohort's terminal values come from the last `M` of all the ages** (lines 332-339,
+   before the cut at lines 351-357): with `M` per age and a cohort shorter than the ages, the
+   last age of the cohort gets `terminalF` (or `terminalE`) from another age's `M`
+   (`vpa_whiting_m_vector`, `vpa_age_cohort_short`).
+2. **Jones' last F is `M E / (1 - E)`** (line 627), not `terminalF`: with `terminalF`, `E = F /
+   (F + M)` and the last F is `F` only up to rounding (`vpa_hake_terminal_f_ca`).
+3. **The old length-based algorithm takes `exp(F + M) * dt - 1`** (line 654), where the new one
+   and the survivors take `exp((F + M) * dt)`: its F solves another equation (`vpa_hake_old`).
+   Taking `exp((F + M) * dt)` fails `vpa_hake_old` and `vpa_hake_old_noplus`.
+4. **The old algorithm stops below 10**: `seq()` ends at 10, so an F above it ends one step of
+   1e-7 below 10 (`vpa_age_high_f_old`); the new one finds it in `c(0, 100)` (`vpa_age_high_f`).
+5. **`optimise()` of NA values**: a missing catch (or survivors) makes `Fcalc` NA; R's `fcn1`
+   replaces it by `DBL_MAX` and warns at each evaluation, and Brent's search over a constant ends
+   near 100 (`vpa_age_middle_na`, `vpa_length_trailing_na`, `vpa_hake_above_linf`). The old
+   algorithm's `if (LHS - RHS < 0)` stops instead (`vpa_age_middle_na_old`), as it does for
+   `M = 0` (`0/0` at `F = 0`, `vpa_age_m_zero_old`).
+6. **One class**: `(n - 1):1` is `0:1`. Index 0 reads and writes nothing in the cohort
+   analysis, and index 1 then overwrites the class's survivors with NA (`vpa_age_one_class_ca`;
+   Jones' F is still `M E / (1 - E)`, `vpa_length_one_class`). The VPA stops at index 0:
+   `optimise()` of an empty value ("invalid function value in 'optimize'") or the old
+   algorithm's `if()` of one ("argument is of length zero"): `Error::VpaOneClass`. Without a plus
+   group one length class has no width, and `if (NA > Linf)` stops.
+7. **The last class with a catch**: `lastLengthClass` is the last class whose catch is not NA.
+   For age data the survivors start there (`vpa_age_trailing_na`); for length data they start at
+   the last class anyway, so the VPA of a catch whose last value is missing takes NA survivors
+   and every F from `DBL_MAX` (`vpa_length_trailing_na`). No catch at all makes it `-Inf` (R
+   warns in `max()`), which stops the loops `(lastLengthClass - 1):1` ("result would be too long
+   a vector", `Error::VpaNoCatch`); Jones' cohort analysis does not use it and returns NA.
+8. **`a` and `b` are required for age data**, which does not use them (line 304).
+9. **The classes go through `as.character()`** (15 significant digits) and are cut at a `+`:
+   `0.1 + 0.2` is 0.3 (`vpa_length_digits`), `"7+"` is 7, as in `catchCurve`.
+10. **`log()` of a negative number warns**: classes above `Linf` make `t_L1`, `t_L2` (computed,
+   not used) and `dt` NaN, one "NaNs produced" per `log()` call; `upperLength[n] > Linf` prints
+   R's message (`vpa_hake_above_linf`).
+11. **The weights of a catch in weight divide by the mean body weight at the class's centre**
+   (`a ((L1 + L2) / 2)^b`, the FAO manual's), not Beyer's mean over the class (commented out in
+   R).
+
+`res$a` in R matches `res$age` partially when the data has no `a` (and `res$par$a` matches
+`par$agemax`), so R finds an `a` that is the ages (`vpa_whiting_a_partial`) and goes on. Rust's
+`VpaParams` has no names to match: the caller gives `a`, and the case passes it as NaN, which age
+data does not use. `analysis_type` and `algorithm` other than R's values (R: an undefined
+`FM_calc`, or F = 0), and `terminalF` or `terminalE` of several values (R: `checkTerminal`
+stops), are not representable (`AnalysisType`, `Algorithm`, `Option<f64>`).
+
+### Parity
+
+89 cases (`reference/cases/vpa.csv`): `VPA`'s four examples (`whiting` age VPA and Pope's CA,
+`hake` length VPA and Jones' CA), `test-VPA.R`'s calls (`LW_unit = "g"`, `checkTerminal`'s
+stops), the real cohort of a data frame and a matrix, several columns (with a missing value),
+the old algorithm (age and length, the cap at 10), `plus_group = FALSE`, `terminalF`, both
+terminal values, `catch_corFac`, every `catch_unit` (R's spellings, weights, unknown units),
+`M` per class and of another length, parameters in `par`, missing `a`, `b`, `M`, `Linf`, every
+`catch_columns` stop, numeric ages, a single class, missing catches, a cohort longer or shorter
+than the ages, `M = 0`, classes above `Linf`, and mid-lengths through 15 digits. R writes the
+inputs it used, every output, its warnings and what it prints. Every output is `CLOSE`, R's
+warnings, printed messages and errors `EXACT`, word for word and in order. Every value (5602)
+is bit-identical to R on x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI) and on aarch64
+macOS (measured 2026-12-15).
+
 ## R's statistics (rstats)
 
 `parrotfish_core::rstats` ports what the methods call from R's `stats` package, for R 4.6.1.
@@ -3866,8 +3991,8 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -3933,7 +4058,9 @@ stops with it fails 3 of the 21 cases, and ignoring `robustReg`'s test fails
 `ccboot_alba_robust`. In `bootUniSummary`'s kernel density, binning the value at `linbin`'s last
 grid point fails 12 `bootunisummary` and 12 `catchcurve_boot` cases, and `symconv.1d` without
 R's half-to-even `round()` 5 and 7. In `bootSummary`'s binned density, placing `symconv.nd`'s
-counts from `L` instead of `round(N/2) + 1` fails `bootsummary_binned3`.
+counts from `L` instead of `round(N/2) + 1` fails `bootsummary_binned3`. In `VPA`, taking
+`exp((F + M) * dt)` in the old length-based algorithm fails `vpa_hake_old` and
+`vpa_hake_old_noplus`.
 
 `KDE` is not `CLOSE` because the bandwidth comes from a BFGS search over a function computed
 with eigen and singular value decompositions that are not LAPACK's (see "Kernel density" under
@@ -4146,6 +4273,12 @@ library's `pow` through `std::hint::black_box`, so it is called whatever the bas
 and debug builds give the same parity summary; the port is plain Rust, which LLVM does not
 rewrite.
 
+`VPA` calls C's `exp` and `log` on scalars (the survivors, `Fcalc`, Pope's F: `rnum::c_exp`,
+`rnum::c_log`) and R's `log` and `^` on vectors (`dt`: `rnum::c_log`, which `R_log` calls for a
+positive value and matches at 0 and below; Jones' `H` and the mean body weight: `rnum::pow`).
+Its 89 cases (5602 values) are bit-identical to R on x86_64 Linux and aarch64 macOS (measured
+2026-12-15).
+
 ### Linear algebra
 
 R's `lm()` does its QR decomposition with BLAS calls (`dnrm2`, `ddot`, `daxpy`, `dscal`) and
@@ -4250,7 +4383,7 @@ below 2147483647 fish in one class; above that R's count is 0 and Rust's the sum
 ### Warnings
 
 R's `warning()`s are recorded by the reference script (`warnings.txt`) and shown in the parity
-summary; Rust has no warnings. Seven cases warn. Two warn "NaNs produced": `VBGF` with infinite
+summary; Rust has no warnings, but for `VPA` (below). Seven cases warn. Two warn "NaNs produced": `VBGF` with infinite
 ages (`sin(Inf)`), and `M_empirical` with a negative temperature (`log10(-2)`,
 `mempirical_negative_temp`); `length_at_age` and `m_empirical` return the same NaN without a
 warning. `runif(n, a, b)` with `b < a` warns "NAs produced", where `RRng::runif` returns NaN;
@@ -4302,6 +4435,13 @@ word, and `catchCurve(boot = )`'s as fields: `skip` (R's reason per resample), `
 than texts, as the core does.
 `select_ogive`'s lognormal curve warns "NaNs produced" for a negative length (`log(-1)`,
 `selectogive_lognormal_special`); `select_ogive` returns the same NaN without a warning.
+`VPA` is the one port that returns R's warnings and printed messages (`writeLines`) as they are
+(`Vpa::warnings`, `Vpa::messages`, with R's texts): `checkTerminal`'s, the real cohort's, the
+missing `catch_unit`'s, `log()`'s "NaNs produced", `max()`'s for no catch, and one
+`optimize()` warning ("NA/NaN replaced by maximum positive value") per evaluation of a value
+that is not finite (390 in `vpa_hake_above_linf`). The R script writes the printed messages to
+`messages.txt`; the parity tests compare both, word for word and in order. A case that stops
+keeps only R's error (`Error` carries no warnings).
 
 ### Input validation
 
@@ -4380,6 +4520,10 @@ nonsense from:
 | `powell_wetherall`'s catch of integers | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (no case) |
 | `powell_wetherall`'s `reg_int` not whole, below 1, NA, or not two numbers | Fractions are truncated by indexing, 0 and negatives drop rows, NA stops in `:`; other than two numbers stops ("You have to provide 2 numbers in reg_int.") | Not representable (`(usize, usize)`, 0-based) |
 | `powell_wetherall` without `reg_int` | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable: `reg_int` is required |
+| `VPA`'s `param` without `a` (or with `par` but no `a` in it) | `res$a` matches `res$age` (or `par$agemax`) partially, and is taken as `a` | Not representable: `VpaParams::a` is given or `None`; `vpa_whiting_a_partial` passes R's ages as NaN, which age data does not use |
+| `VPA` of length data without `K` | Computes NA from an empty `K` (`1/NULL`), with `optimise()`'s warnings | `VpaMissingK` |
+| `VPA`'s `analysis_type` or `algorithm` other than R's values, `terminalF` or `terminalE` of several values, `catch_columns` not whole | An undefined `FM_calc` (stops), F = 0 (`algorithm`), `checkTerminal` stops, `[` truncates | Not representable (`AnalysisType`, `Algorithm`, `Option<f64>`, `usize`, 0-based) |
+| `VPA` with no ages or mid-lengths | Stops in `strsplit` or later | `EmptyData` |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -4472,6 +4616,18 @@ The ported functions fail where R stops, with reworded messages:
 | `catchCurve(boot = )` (`lfqModify(vectorise_catch = TRUE)`) | "Catch is not of class matrix. To vectorise catch, it has to be a matrix." (`binSize` with one sample, or re-binned into one class) | `VectoriseCatchNotMatrix` |
 | `catchCurve(boot = )` | "It is not possible to estimate the selection ogive for the cumulative catch curve." (before any resample) | `OgiveWithCumulative` |
 | `catchCurve(boot = )` (`ccAutoRegInt`) | "missing value where TRUE/FALSE needed" (`robustReg` and no finite point above 0.2; unreachable after a catch curve that did not stop, no case) | `RobustRegressionNoPoints` |
+| `VPA` (`checkTerminal`) | "Please provide either the terminal exploitation rate (terminalE) or the terminal fishing mortality rate (terminalF)!" | `VpaNoTerminal` |
+| `VPA` (`checkTerminal`) | "'terminalF' has to be > 0.", "'terminalE' has to be > 0 and < 1.", "'terminalF' has to be a finite number." | `VpaTerminalFNotPositive`, `VpaTerminalEOutOfRange`, `VpaTerminalNotFinite` |
+| `VPA` (`[`) | "incorrect number of dimensions" (`catch_columns` of a catch vector), "subscript out of bounds" or "undefined columns selected" (a column beyond a matrix or data frame) | `CatchColumnsWithVector`, `InvalidCatchColumn` |
+| `VPA` | "VPA requires information about the length-weight relationship. Please provide 'a' and 'b' estimates in res.", "Please provide a natural mortality estimate 'M' in res." | `VpaMissingLengthWeight`, `VpaMissingM` |
+| `VPA` | "Age/length classes and catch do not have the same length!", "Midlengths and catch do not have the same length!" | `CatchLengthMismatch` |
+| `VPA` (`rep`) | "invalid 'times' argument" (a real cohort longer than the ages) | `CohortLongerThanAges` |
+| `VPA` | "The age-based VPA/CA is not applicable to catch in weight. ...", "<unit> not known. Please use either ..." (two messages, age and length data) | `VpaCatchInWeightForAges`, `UnknownCatchUnit` |
+| `VPA` | "The length-based Cohort analysis is not applicable to length frequency data. Please provide catch as vector or use the argument 'catch_columns'." | `VpaCatchMatrixWithoutColumns` |
+| `VPA` | "replacement has length zero" (no `Linf`, plus group), "argument is of length zero" (no `Linf`, none) | `VpaMissingLinf` |
+| `VPA` (`:`) | "result would be too long a vector" (no catch, after `max()` warns) | `VpaNoCatch` |
+| `VPA` (`optimize`, `if`) | "invalid function value in 'optimize'", "argument is of length zero" (the VPA of one class) | `VpaOneClass` |
+| `VPA` (`if`) | "missing value where TRUE/FALSE needed" (the old algorithm of a missing catch or `M = 0`; one length class without plus group) | `VpaMissingCondition` |
 | `optim(method = "BFGS")` | "initial value in 'vmmin' is not finite", "non-finite finite-difference value [i]", "non-finite value supplied by optim", "'ndeps' is of the wrong length" | `OptimStopped`, with R's message |
 | `select_ogive` | "`<type>` not recognised, possible curve types are "knife_edge", "trawl_ogive", "lognormal" and "normal_fixed"" (lines 128-130) | `UnknownSelectionCurve`, from `SelectionCurve::from_str` |
 | `Z_BevertonHolt` | "Please provide numbers indicating which column of the catch matrix should be analysed!" (a catch matrix without `catch_columns`) | `CatchColumnsRequired` |
@@ -4498,7 +4654,10 @@ there); a unit test does.
 `pmutation`, then the bounds, and so does `GaOptions::check`.
 
 `VBGF` checks the ages before `Linf`, and so does `length_at_age`; `age_at_length` checks the
-lengths, `Linf`, then `C` and `D`. `catch_curve` stops in R's order: the catch columns, the
+lengths, `Linf`, then `C` and `D`. `vpa_age` and `vpa_length` stop in R's order: `checkTerminal`, the
+catch columns, `a` and `b`, `M`, then the analysis's own stops in the order of `VPA.R` (for
+length data a missing `Linf` with a plus group before `catch_unit`, without one after it).
+`catch_curve` stops in R's order: the catch columns, the
 catch's length, `Linf` and `K`, the VBGF, every line's points, each line's regression, then the
 selection ogive. `M_empirical` checks the
 methods in a fixed order (Reproduced behaviour 6), and so does `m_empirical`. `lfqFitCurves`
