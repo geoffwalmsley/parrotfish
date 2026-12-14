@@ -1,0 +1,2 @@
+NaNs produced
+The selection ogive could not be estimated: fewer than two length or age classes below the regression interval have an observed selectivity between 0 and 1. The selection parameters (t50, L50, ...) are NA. Try a regression interval (reg_int) that starts at a larger length or age.
