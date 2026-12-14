@@ -30,6 +30,7 @@ pub mod elefan;
 mod error;
 pub mod ga;
 pub mod gensa;
+mod glibc;
 pub mod growth;
 mod kernsmooth;
 mod ks;

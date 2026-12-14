@@ -194,7 +194,9 @@ pub(crate) fn same(a: f64, b: f64) -> bool {
 }
 
 /// Whether this is the platform R ran on (x86_64 Linux, glibc's maths library), where a search
-/// replays R's bit for bit.
+/// must replay R's bit for bit. Since #68 C's `exp`, `log`, `sin`, `pow` and `log10` are
+/// glibc's everywhere (the port in `parrotfish_core`'s `glibc` module), so the other platforms
+/// replay R's too, but are held only to `PATH`.
 pub(crate) const REFERENCE_PLATFORM: bool = cfg!(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -206,9 +208,10 @@ pub(crate) const PATH_REL: f64 = 1e-6;
 pub(crate) const PATH_ABS: f64 = 1e-12;
 
 /// The comparison of a search with R's (TECHNICAL.md, "Tolerance tiers"): `EXACT` on the
-/// reference platform. Elsewhere `exp`, `log` and `sin` may differ from glibc's in the last
-/// bit, and a visiting step that depends on them leaves R's path (`PATH`): the evaluations
-/// must be identical up to there, the counts equal, and the results within [`PATH_REL`].
+/// reference platform. Elsewhere `PATH`: should a function (a compiler's contraction, a maths
+/// function not ported) differ from glibc's in the last bit, a visiting step that depends on it
+/// leaves R's path; the evaluations must be identical up to there, the counts equal, and the
+/// results within [`PATH_REL`].
 #[derive(Default)]
 pub(crate) struct PathCompare {
     pub problems: Vec<String>,

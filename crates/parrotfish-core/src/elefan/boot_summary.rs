@@ -217,10 +217,10 @@ pub fn boot_summary(
     let (linf, k) = (col("Linf"), col("K"));
     let (max_linf, max_k) = (max_dens[0], max_dens[1]);
     // maxDens <- c(maxDens, phiL = phiL(maxDens), agemax = tmax(maxDens))
-    max_dens.push(max_k.log10() + 2.0 * max_linf.log10());
+    max_dens.push(rnum::c_log10(max_k) + 2.0 * rnum::c_log10(max_linf));
     max_dens.push(options.agemax.unwrap_or_else(|| {
         // ceiling((1/-p[["K"]]) * log(1-((p[["Linf"]]*0.95)/p[["Linf"]])))
-        ((1.0 / -max_k) * (1.0 - ((max_linf * 0.95) / max_linf)).ln()).ceil()
+        ((1.0 / -max_k) * rnum::c_log(1.0 - ((max_linf * 0.95) / max_linf))).ceil()
     }));
 
     // derived <- data.frame(phiL = log10(x$K) + 2 * log10(x$Linf),
@@ -228,12 +228,12 @@ pub fn boot_summary(
     let phi_l: Vec<f64> = k
         .iter()
         .zip(linf)
-        .map(|(&k, &l)| k.log10() + 2.0 * l.log10())
+        .map(|(&k, &l)| rnum::c_log10(k) + 2.0 * rnum::c_log10(l))
         .collect();
     let agemax: Vec<f64> = match options.agemax {
         Some(a) => vec![a; n],
         None => {
-            let minus_log = -(0.05_f64.ln());
+            let minus_log = -rnum::c_log(0.05);
             k.iter().map(|&k| (minus_log / k).ceil()).collect()
         }
     };

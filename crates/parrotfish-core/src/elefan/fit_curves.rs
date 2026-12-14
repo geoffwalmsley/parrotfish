@@ -320,7 +320,7 @@ impl FitCurvesData {
         // as f64::ln.
         let agemax = options
             .agemax
-            .unwrap_or_else(|| ((1.0 / -k) * (1.0 - (linf * 0.95) / linf).ln()).ceil());
+            .unwrap_or_else(|| ((1.0 / -k) * rnum::c_log(1.0 - (linf * 0.95) / linf)).ceil());
 
         // ncohort <- agemax + ceiling(diff(range(yeardec)))
         let ncohort = agemax + self.span.ceil();
@@ -521,7 +521,7 @@ impl FitCurvesData {
         // agemax, ncohort and the anchor years as in fit
         let agemax = options
             .agemax
-            .unwrap_or_else(|| ((1.0 / -k) * (1.0 - (linf * 0.95) / linf).ln()).ceil());
+            .unwrap_or_else(|| ((1.0 / -k) * rnum::c_log(1.0 - (linf * 0.95) / linf)).ceil());
         let ncohort = agemax + self.span.ceil();
         let years = seq_by_one((self.tmax - ncohort).floor(), self.tmax.floor())
             .map_err(|reason| Error::InvalidCohortCount { ncohort, reason })?;
@@ -596,7 +596,7 @@ impl FitCurvesData {
                 }
                 // C's exp and sin for a cohort with a single time, R's for several
                 let lt = if n_use == 1 {
-                    vbgf.length(t, sin_c[i], f64::exp)
+                    vbgf.length(t, sin_c[i], rnum::c_exp)
                 } else {
                     vbgf.length(t, sin_r[i], rnum::exp)
                 };

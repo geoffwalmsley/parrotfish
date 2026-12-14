@@ -248,7 +248,7 @@ pub(crate) fn lgammafn(x: f64) -> f64 {
         return -y.ln(); // denormalized range, R change
     }
     if y <= 10.0 {
-        return gammafn(x).abs().ln();
+        return crate::rnum::c_log(gammafn(x).abs());
     }
     // ELSE  y = |x| > 10
     if y > XMAX {

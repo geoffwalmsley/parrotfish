@@ -13,9 +13,10 @@
 //!
 //! R's `exp()` and `sin()` of a vector, and its `^`, special-case some arguments before they
 //! call the C library (`exp`, `sin`, `pow`; R 4.6.1, `src/main/arithmetic.c`), so they
-//! can differ from [`f64::exp`], [`f64::sin`] and [`f64::powf`] in the last bit. The C library
-//! itself (glibc in the R reference image) can differ from Rust's maths library in the last
-//! bit too; TECHNICAL.md, "Maths library", has the measured differences.
+//! can differ from C's `exp`, `sin` and `pow` in the last bit. C's `exp`, `log`, `sin`, `pow`
+//! and `log10` themselves (`c_exp` and the others) are glibc's, as R's reference platform
+//! rounds them, on every target (the crate-private `glibc` module; TECHNICAL.md, "Maths
+//! library").
 
 /// Neumaier's compensated summation: the rounded sum and the rounding error it lost.
 fn compensated_sum(xs: impl IntoIterator<Item = f64>) -> (f64, f64) {
@@ -96,7 +97,7 @@ pub(crate) fn exp(x: f64) -> f64 {
     if x.abs() <= f64::EPSILON.sqrt() {
         1.0 + x
     } else {
-        x.exp()
+        c_exp(x)
     }
 }
 
@@ -115,14 +116,14 @@ pub(crate) fn sin(x: f64) -> f64 {
     if x.abs() <= (3.0 * f64::EPSILON).sqrt() {
         x
     } else {
-        x.sin()
+        c_sin(x)
     }
 }
 
 /// R's `sin(x)` for an element of a vector ([`sin`]) and C's `sin(x)` (byte code's, for a
 /// length-1 argument), with C's sine computed once: `(R's, C's)`.
 pub(crate) fn sin_r_and_c(x: f64) -> (f64, f64) {
-    let c = x.sin();
+    let c = c_sin(x);
     // the shortcuts of sin(): +0 at +0 and -0, x where |x| <= sqrt(3 DBL_EPSILON)
     let r = if x == 0.0 {
         0.0
@@ -207,12 +208,89 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     f64::NAN
 }
 
-/// C's `pow(x, y)`, out of reach of LLVM's rewrites of `pow` with a constant base: optimised
-/// builds turn `pow(10.0, y)` into `exp10(y)` (and `pow(2.0, y)` into `exp2(y)`), which can round
-/// differently from `pow`. Without this, `fESP = 10^(ESP/ASP)/10` differed from R's in a release
-/// build (#14; TECHNICAL.md, "Maths library").
-fn c_pow(x: f64, y: f64) -> f64 {
-    std::hint::black_box(x).powf(y)
+/// Whether this platform's C library is the one R's reference platform runs: glibc on x86_64
+/// Linux with FMA and AVX2, where glibc picks the FMA builds that [`crate::glibc`] follows. There
+/// the C library is called (2 to 3 times as fast as the port, whose fused multiply-adds are
+/// calls of `fma` without the `fma` target feature) and gives the same results
+/// (`glibc::tests::port_is_bit_identical_to_the_system_glibc`, in CI); elsewhere the port.
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+#[inline]
+fn system_libm_is_rs() -> bool {
+    std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("avx2")
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
+#[inline]
+const fn system_libm_is_rs() -> bool {
+    false
+}
+
+/// C's `pow(x, y)` as R's reference platform rounds it: glibc's (TECHNICAL.md, "Maths
+/// library"; [`crate::glibc`]).
+///
+/// `pow(x, 1)` is `x` without the call. The VBGF's `^(1/D)` makes it the commonest call by far
+/// (`D = 1`), and glibc computes it as `exp(1 * log(x))`, which rounds to `x` itself: its error
+/// before the last rounding is under 0.01 ulp, and no argument tried gives anything else
+/// (`glibc::tests::pow_of_x_and_1_is_x`). Without it the score takes 1.8 times as long.
+///
+/// The C library's `pow` is called through [`std::hint::black_box`], out of reach of LLVM's
+/// rewrites of `pow` with a constant base: optimised builds turned `pow(10.0, y)` into
+/// `exp10(y)`, which can round differently, and `fESP = 10^(ESP/ASP)/10` differed from R's in a
+/// release build (#14). The port is plain Rust, which LLVM does not rewrite.
+#[allow(clippy::float_cmp)] // y == 1 exactly
+#[inline]
+pub(crate) fn c_pow(x: f64, y: f64) -> f64 {
+    if y == 1.0 {
+        return x;
+    }
+    if system_libm_is_rs() {
+        std::hint::black_box(x).powf(y)
+    } else {
+        crate::glibc::pow(x, y)
+    }
+}
+
+/// C's `exp(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]). R calls it for
+/// a length-1 argument in byte-compiled code (TropFishR's functions), and through [`exp`] for a
+/// vector.
+#[inline]
+pub(crate) fn c_exp(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.exp()
+    } else {
+        crate::glibc::exp(x)
+    }
+}
+
+/// C's `log(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[inline]
+pub(crate) fn c_log(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.ln()
+    } else {
+        crate::glibc::log(x)
+    }
+}
+
+/// C's `sin(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]). R calls it for
+/// a length-1 argument in byte-compiled code, and through [`sin`] for a vector.
+#[inline]
+pub(crate) fn c_sin(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.sin()
+    } else {
+        crate::glibc::sin(x)
+    }
+}
+
+/// C's `log10(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[inline]
+pub(crate) fn c_log10(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.log10()
+    } else {
+        crate::glibc::log10(x)
+    }
 }
 
 /// R's `seq(from, to, length.out = n)` for finite `from` and `to` and `n > 2`

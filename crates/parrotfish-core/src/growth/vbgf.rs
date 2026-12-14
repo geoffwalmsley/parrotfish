@@ -93,7 +93,7 @@ pub fn length_at_age(param: &VbgfParams, t: &[f64]) -> Result<Vec<f64>> {
     // exp() and sin() of the length(t) vectors: C's for a single age (byte code's FastMath1
     // and math1funs), R's math1_ari for several.
     let (exp, sin): (MathFn, MathFn) = if t.len() == 1 {
-        (f64::exp, f64::sin)
+        (rnum::c_exp, rnum::c_sin)
     } else {
         (rnum::exp, rnum::sin)
     };
@@ -127,7 +127,7 @@ impl Vbgf {
     #[inline]
     pub(crate) fn new(param: &VbgfParams) -> Self {
         // ((C*K*D)/(2*pi)) * sin(2*pi*(t0-ts)): a length-1 argument, so C's sin
-        Self::new_with(param, |arg, ckd_2pi| ckd_2pi * arg.sin())
+        Self::new_with(param, |arg, ckd_2pi| ckd_2pi * rnum::c_sin(arg))
     }
 
     /// [`Vbgf::new`], with `S(t0)` computed by `s_t0(2*pi*(t0-ts), (C*K*D)/(2*pi))`.
@@ -172,7 +172,7 @@ impl Vbgf {
             if ckd_2pi == 0.0 && arg.is_finite() {
                 ckd_2pi * 0.0
             } else {
-                ckd_2pi * arg.sin()
+                ckd_2pi * rnum::c_sin(arg)
             }
         })
     }

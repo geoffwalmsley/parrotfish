@@ -13,6 +13,7 @@ use crate::error::Result;
 use crate::ga::{self, Ga, GaMonitor, GaOptions};
 use crate::lfq::LfqData;
 use crate::par::Evaluation;
+use crate::rnum;
 use crate::rrandom::RRng;
 
 /// Some of the growth parameters: an R `list(Linf = , K = , ...)` that may leave any of them
@@ -332,7 +333,7 @@ impl Prepared {
         // final_res <- lfqFitCurves(lfq, par = pars, flagging.out, agemax)
         let final_res = self.data.fit(&par, self.fit_options)?;
         // phiL <- log10(pars$K) + 2 * log10(pars$Linf)
-        let phi_l = par.k.log10() + 2.0 * par.linf.log10();
+        let phi_l = rnum::c_log10(par.k) + 2.0 * rnum::c_log10(par.linf);
 
         Ok(ElefanGa {
             par,

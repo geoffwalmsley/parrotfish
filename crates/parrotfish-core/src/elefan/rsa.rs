@@ -203,7 +203,7 @@ pub struct ElefanProgress {
 /// to 10, evenly spaced on a log scale.
 pub fn default_k_range() -> Vec<f64> {
     // log() of a scalar is C's log; exp() of the vector is R's (rnum::exp)
-    rnum::seq_length_out(0.1_f64.ln(), 10_f64.ln(), 100)
+    rnum::seq_length_out(rnum::c_log(0.1), rnum::c_log(10.0), 100)
         .into_iter()
         .map(rnum::exp)
         .collect()
@@ -467,7 +467,7 @@ impl ElefanRun {
         // agemax.i <- ceiling((1/-Ks[ki])*log(1-((Linfs[li]*0.95)/Linfs[li])))
         let agemax_i = self
             .agemax
-            .unwrap_or_else(|| ((1.0 / -k) * (1.0 - (linf * 0.95) / linf).ln()).ceil());
+            .unwrap_or_else(|| ((1.0 / -k) * rnum::c_log(1.0 - (linf * 0.95) / linf)).ceil());
         let fit_options = FitCurvesOptions {
             agemax: Some(agemax_i),
             flagging_out: self.flagging_out,
@@ -595,7 +595,7 @@ impl ElefanRun {
         let k_est = r_number(&k_names[best.0]);
         let tanch_est = r_number(&as_character(t_anchor_mat[best]));
         // phiL <- log10(Kest) + 2 * log10(Linfest)
-        let phi_l = k_est.log10() + 2.0 * linf_est.log10();
+        let phi_l = rnum::c_log10(k_est) + 2.0 * rnum::c_log10(linf_est);
         let par = ElefanPar {
             linf: linf_est,
             k: k_est,
@@ -675,12 +675,12 @@ fn cross_t_anchor(
         seq_by(from, to, 0.01).map_err(|reason| Error::InvalidCrossGrid { from, to, reason })?;
     // A single t0 takes C's exp and sin (byte code), a vector R's own (TECHNICAL.md, "VBGF").
     let (exp, sin): (MathFn, MathFn) = if t0s.len() == 1 {
-        (f64::exp, f64::sin)
+        (rnum::c_exp, rnum::c_sin)
     } else {
         (rnum::exp, rnum::sin)
     };
     // the term of cross.date is a scalar: C's sin
-    let s_cross = ((c * k) / (2.0 * PI)) * (2.0 * PI * (cross - ts)).sin();
+    let s_cross = ((c * k) / (2.0 * PI)) * rnum::c_sin(2.0 * PI * (cross - ts));
     let squares = t0s.iter().map(|&t0| {
         let lt = linf
             * (1.0
