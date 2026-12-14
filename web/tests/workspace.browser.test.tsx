@@ -193,7 +193,10 @@ test("Show, Style and Table switch the view; the table holds the plotted matrix"
     (page.getByRole("checkbox", { name: "Shading" }).element() as HTMLInputElement).disabled,
   ).toBe(true);
   await userEvent.click(page.getByRole("button", { name: "Table" }));
-  const table = await until(() => document.querySelector("table"));
+  // The plot's table view (section 4's bounds are a table too).
+  const table = await until(() =>
+    document.querySelector("[aria-labelledby='lfq-table-title'] table"),
+  );
   expect(table.querySelectorAll("tbody tr")).toHaveLength(72);
   expect(table.querySelectorAll("thead th")).toHaveLength(26);
   expect(text()).toContain("Counts by length class and sample");

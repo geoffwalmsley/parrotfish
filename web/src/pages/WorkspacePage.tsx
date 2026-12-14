@@ -1,18 +1,34 @@
-// The analysis workspace (DESIGN.md, "Layout"; board docs/design/restructure.html): the app bar,
-// then three columns that stay put: the settings rail (304px), the plot (the rest, at least
-// 640px) and the estimates (320px). Below 1024px they stack, in the same order. #23 builds the
-// rail's sections 1 Data, 2 Restructure and 3 Growth curves, the plot of the restructured data
-// with the curves, and the estimates' empty state; section 4 Fit and the results are #24's.
+// The analysis workspace (DESIGN.md, "Layout"; boards docs/design/restructure.html, fit.html and
+// results.html): the app bar, then three columns that stay put: the settings rail (304px), the
+// plot (the rest, at least 640px) and the estimates (320px). Below 1024px they stack, in the same
+// order. #23 built the rail's sections 1 Data, 2 Restructure and 3 Growth curves, the plot of the
+// restructured data with the curves, and the estimates' empty state; #24 the rail's section 4 Fit,
+// the progress panel under the plot, and the results in the estimates column.
 
-import { type ReactNode, useMemo } from "react";
-import { type Analysis, analyse, type CurvePar } from "../app/analysis";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import tropfishrCommit from "../../../reference/TROPFISHR_COMMIT?raw";
+import { type Analysis, analyse, type CurvePar, type FittedCurves } from "../app/analysis";
+import { clock, currentRun, type FitRun, howItEnded, seconds, useFitStore } from "../app/fit";
+import { cancelFit, stopFit } from "../app/fitRunner";
 import { fileStem, fixed, plain } from "../app/format";
 import { hrefOf, navigate } from "../app/routes";
 import { type LoadedData, summarise, useLoadedData } from "../app/store";
 import { useWorkspaceStore, type WorkspaceSettings } from "../app/workspace";
-import { AppBar, LfqPlot } from "../components";
+import {
+  AppBar,
+  Badge,
+  ChevronRightIcon,
+  downloadPlot,
+  Estimates as EstimatesTable,
+  ExportPanel,
+  FitProgress,
+  LfqPlot,
+  RunList,
+} from "../components";
 import { useDebounced } from "../hooks/useDebounced";
 import { useParrotfish } from "../hooks/useParrotfish";
+import type { PlotlyHTMLElement } from "../plot/plotly";
+import type { Parrotfish } from "../wasm/parrotfish";
 import { Rail } from "./workspace/Rail";
 
 function Name({ children }: { children: string }) {
@@ -26,12 +42,40 @@ function parList(par: CurvePar, seasonal: boolean): string {
   return items.join(", ");
 }
 
+/** The fitted curves' parameters, rounded by the number rules (DESIGN.md). */
+function fittedList(run: FitRun): string {
+  const f = run.fit;
+  const items = [
+    `Linf ${fixed(f.Linf, 2)}`,
+    `K ${fixed(f.K, 3)}`,
+    `t_anchor ${fixed(f.tAnchor, 3)}`,
+  ];
+  if (f.seasonalised) items.push(`C ${fixed(f.C, 2)}`, `ts ${fixed(f.ts, 2)}`);
+  return items.join(", ");
+}
+
+/** The legend's line for the curves drawn. */
+function curvesLabel(
+  analysis: Analysis,
+  run: FitRun | null,
+  seasonal: boolean,
+  fitting: boolean,
+): string | null {
+  if (fitting || !analysis.par || !analysis.fit) return null;
+  if (analysis.curves === "fitted" && run) {
+    const stopped = run.stoppedAt !== null ? ` (stopped at generation ${run.stoppedAt})` : "";
+    return `Fitted${stopped}: ${fittedList(run)}`;
+  }
+  return `Entered curves: ${parList(analysis.par, seasonal)}`;
+}
+
 /** The plot's text summary for screen readers (DESIGN.md, "Rules for every plot"). */
 function plotLabel(
   data: LoadedData,
   analysis: Analysis,
   settings: Pick<WorkspaceSettings, "show" | "style" | "shading" | "entered">,
   ma: number | undefined,
+  curves: string | null,
 ): string {
   const s = summarise(data);
   const what =
@@ -45,14 +89,96 @@ function plotLabel(
         ? "as bars over a shading of the scores"
         : "as bars";
   let text = `${what}: ${s.nLengths} length classes by ${s.nSamples} samples, ${s.firstDate} to ${s.lastDate}, ${how}.`;
-  if (analysis.par && analysis.fit) {
-    text += ` Growth curves entered: ${parList(analysis.par, settings.entered.seasonal)}; Rn ${fixed(analysis.fit.fESP, 3)}.`;
+  if (curves && analysis.curves === "entered" && analysis.fit) {
+    text += ` Growth curves entered: ${parList(analysis.par as CurvePar, settings.entered.seasonal)}; Rn ${fixed(analysis.fit.fESP, 3)}.`;
+  } else if (curves) {
+    text += ` Growth curves ${curves}.`;
   }
   return text;
 }
 
-function Estimates({ analysis }: { analysis: Analysis | null }) {
-  const fit = analysis?.fit;
+function EstimatesEmpty({ analysis }: { analysis: Analysis | null }) {
+  const fit = analysis?.curves === "entered" ? analysis.fit : null;
+  return (
+    <div className="mt-3 rounded-panel border border-dashed border-border-strong p-4 text-sm text-text-muted">
+      <p className="m-0">
+        No fit yet.
+        {fit ? (
+          <>
+            {" "}
+            The curves on the plot are the ones you entered; their score is{" "}
+            <b className="text-text">
+              <Name>Rn</Name> {fixed(fit.fESP, 3)}
+            </b>
+            .
+          </>
+        ) : null}
+      </p>
+      <p className="mt-3 mb-0">
+        Set up the fit in step 4 and run it to estimate <Name>Linf</Name>, <Name>K</Name> and{" "}
+        <Name>t_anchor</Name>.
+      </p>
+    </div>
+  );
+}
+
+/** The versions the exports record: the package's, and the TropFishR commit the port follows. */
+function versionsOf(pf: Parrotfish | null) {
+  return { parrotfish: pf?.version() ?? "unknown", tropfishr: tropfishrCommit.trim() };
+}
+
+function Estimates({
+  analysis,
+  pf,
+  plotElement,
+}: {
+  analysis: Analysis | null;
+  pf?: Parrotfish | null;
+  plotElement?: () => PlotlyHTMLElement | null;
+}) {
+  const phase = useFitStore((s) => s.phase.phase);
+  const run = useFitStore(currentRun);
+  const runs = useFitStore((s) => s.runs);
+  const select = useFitStore((s) => s.select);
+  let body: ReactNode;
+  if (phase === "running") {
+    body = (
+      <div className="mt-3 flex items-start gap-2 rounded-panel bg-accent-soft p-3 text-sm text-text">
+        <ChevronRightIcon size={12} className="mt-1 flex-none text-accent" />
+        <span>
+          Fitting. The estimates and the fitted curves appear when the fit ends, or when you stop
+          it.
+        </span>
+      </div>
+    );
+  } else if (run) {
+    const element = plotElement?.() ?? null;
+    body = (
+      <>
+        <p className="mt-1 mb-0 text-xs text-text-muted">
+          <Name>ELEFAN_GA</Name> · {run.data.fileName} · <Name>MA</Name> {run.options.ma} · seed{" "}
+          <span className="font-mono">{run.options.seed}</span> · run #{run.id}
+        </p>
+        {run.stoppedAt !== null ? (
+          <p className="mt-1.5 mb-0">
+            <Badge tone="warning">
+              Stopped at generation {run.stoppedAt} of {run.options.maxiter}
+            </Badge>
+          </p>
+        ) : null}
+        <EstimatesTable fit={run.fit} unit={run.data.unit} />
+        <ExportPanel
+          run={run}
+          versions={versionsOf(pf ?? null)}
+          onSvg={element ? (fileName) => downloadPlot(element, "svg", fileName) : null}
+        />
+        <hr className="my-4 border-0 border-t border-border" />
+        <RunList runs={runs} current={run.id} onSelect={select} />
+      </>
+    );
+  } else {
+    body = <EstimatesEmpty analysis={analysis} />;
+  }
   return (
     <aside
       aria-labelledby="estimates-title"
@@ -61,31 +187,84 @@ function Estimates({ analysis }: { analysis: Analysis | null }) {
       <h2 id="estimates-title" className="text-md">
         Estimates
       </h2>
-      <div className="mt-3 rounded-panel border border-dashed border-border-strong p-4 text-sm text-text-muted">
-        <p className="m-0">
-          No fit yet.
-          {fit ? (
-            <>
-              {" "}
-              The curves on the plot are the ones you entered; their score is{" "}
-              <b className="text-text">
-                <Name>Rn</Name> {fixed(fit.fESP, 3)}
-              </b>
-              .
-            </>
-          ) : null}
-        </p>
-        <p className="mt-3 mb-0">
-          Set up the fit in step 4 and run it to estimate <Name>Linf</Name>, <Name>K</Name> and{" "}
-          <Name>t_anchor</Name>.
-        </p>
-      </div>
+      {body}
     </aside>
+  );
+}
+
+/** Re-renders every quarter second while `on`, for the elapsed time. */
+function useTicking(on: boolean): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const id = setInterval(() => setTick((t) => t + 1), 250);
+    return () => clearInterval(id);
+  }, [on]);
+}
+
+/** The progress panel under the plot: the fit running, or the run shown, or a failure. */
+function Progress({ run }: { run: FitRun | null }) {
+  const phase = useFitStore((s) => s.phase);
+  const { keep, discard } = useFitStore.getState();
+  useTicking(phase.phase === "running");
+  if (phase.phase === "running") {
+    return (
+      <FitProgress
+        state="running"
+        iter={phase.last?.iter ?? 0}
+        maxiter={phase.maxiter}
+        best={phase.best}
+        mean={phase.mean}
+        runCount={phase.last?.run ?? 0}
+        run={phase.run}
+        seed={phase.seed}
+        time={clock(performance.now() - phase.startedAt)}
+        onStop={stopFit}
+      />
+    );
+  }
+  if (phase.phase === "failed") {
+    return (
+      <FitProgress
+        state="failed"
+        iter={0}
+        maxiter={0}
+        best={[]}
+        mean={[]}
+        runCount={0}
+        run={0}
+        seed={phase.seed}
+        time=""
+        message={phase.message}
+      />
+    );
+  }
+  if (!run) return null;
+  const stopped = run.stoppedAt !== null;
+  return (
+    <FitProgress
+      state={stopped ? "stopped" : "finished"}
+      pending={stopped && !run.kept}
+      iter={run.fit.iter}
+      maxiter={run.options.maxiter}
+      best={Array.from(run.fit.bestFitness)}
+      mean={Array.from(run.fit.meanFitness)}
+      runCount={run.runCount}
+      run={run.options.run}
+      seed={run.options.seed}
+      time={seconds(run.elapsedMs)}
+      ended={howItEnded(run)}
+      onKeep={() => keep(run.id)}
+      onDiscard={() => discard(run.id)}
+    />
   );
 }
 
 function Workspace({ data }: { data: LoadedData }) {
   const { pf, error } = useParrotfish();
+  const run = useFitStore(currentRun);
+  const fitting = useFitStore((s) => s.phase.phase === "running");
+  const plotElement = useRef<PlotlyHTMLElement | null>(null);
   const ma = useWorkspaceStore((s) => s.ma);
   const addlSqrt = useWorkspaceStore((s) => s.addlSqrt);
   const curveSource = useWorkspaceStore((s) => s.curveSource);
@@ -100,7 +279,51 @@ function Workspace({ data }: { data: LoadedData }) {
   const settings = useDebounced(
     useMemo(() => ({ ma, addlSqrt, curveSource, entered }), [ma, addlSqrt, curveSource, entered]),
   );
-  const analysis = useMemo(() => (pf ? analyse(pf, data, settings) : null), [pf, data, settings]);
+  const fitted = useMemo<FittedCurves | null>(
+    () =>
+      run
+        ? {
+            par: {
+              Linf: run.fit.Linf,
+              K: run.fit.K,
+              tAnchor: run.fit.tAnchor,
+              C: run.fit.C,
+              ts: run.fit.ts,
+            },
+            ma: run.options.ma,
+            addlSqrt: run.options.addlSqrt,
+          }
+        : null,
+    [run],
+  );
+  const analysis = useMemo(
+    () => (pf ? analyse(pf, data, settings, fitted) : null),
+    [pf, data, settings, fitted],
+  );
+
+  // The runs belong to the data they were made on: other data (another file, a sample left out)
+  // forgets them. Leaving the workspace cancels a running fit (DESIGN.md, decision 10).
+  useEffect(() => {
+    const store = useFitStore.getState();
+    if (store.runsFor !== data.lfq) {
+      cancelFit();
+      store.clearRuns(data.lfq);
+    }
+  }, [data.lfq]);
+  useEffect(() => () => cancelFit(), []);
+  // Fitted needs a run: back to none when the last one is discarded.
+  useEffect(() => {
+    if (!run && curveSource === "fitted") set({ curveSource: "none" });
+  }, [run, curveSource, set]);
+  // Escape stops a running fit, keeping the result so far, as Stop does.
+  useEffect(() => {
+    if (!fitting) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") stopFit();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fitting]);
   const restructuredMa = analysis?.restructured?.ma;
 
   let subtitle: ReactNode;
@@ -116,7 +339,9 @@ function Workspace({ data }: { data: LoadedData }) {
         ) : null}
       </>
     );
-  if (analysis?.fit && subtitle) subtitle = <>{subtitle}, with the curves you entered</>;
+  if (analysis?.curves === "entered" && analysis.fit && subtitle && !fitting)
+    subtitle = <>{subtitle}, with the curves you entered</>;
+  const legend = analysis ? curvesLabel(analysis, run, entered.seasonal, fitting) : null;
 
   let plot: ReactNode;
   if (error) {
@@ -140,20 +365,19 @@ function Workspace({ data }: { data: LoadedData }) {
         counts={data.lfq.catch}
         scores={analysis.restructured?.rcounts ?? null}
         scoresError={analysis.error ?? analysis.fieldErrors.ma ?? null}
-        lines={analysis.lines}
-        curvesLabel={
-          analysis.par && analysis.fit
-            ? `Entered curves: ${parList(analysis.par, entered.seasonal)}`
-            : null
-        }
+        lines={fitting ? [] : analysis.lines}
+        curvesLabel={legend}
         unit={data.unit}
         dataName={fileStem(data.fileName)}
-        label={plotLabel(data, analysis, { show, style, shading, entered }, restructuredMa)}
+        label={plotLabel(data, analysis, { show, style, shading, entered }, restructuredMa, legend)}
         show={show}
         style={style}
         shading={shading}
         table={table}
         onChange={set}
+        onPlotElement={(el) => {
+          plotElement.current = el;
+        }}
       />
     );
   }
@@ -164,18 +388,19 @@ function Workspace({ data }: { data: LoadedData }) {
         aria-label="Settings"
         className="border-border bg-surface pt-1 pb-6 max-lg:border-b lg:overflow-y-auto lg:border-r"
       >
-        <Rail data={data} analysis={analysis} onChangeData={() => navigate("load")} />
+        <Rail data={data} analysis={analysis} pf={pf} onChangeData={() => navigate("load")} />
       </aside>
       <main className="min-w-0 px-5 pt-4 pb-6">
         <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-xl" style={{ letterSpacing: "-0.01em" }}>
-            Restructured data
+            {fitting ? "Fitting ELEFAN_GA" : "Restructured data"}
           </h1>
           {subtitle ? <span className="text-sm text-text-muted">{subtitle}</span> : null}
         </div>
         {plot}
+        <Progress run={run} />
       </main>
-      <Estimates analysis={analysis} />
+      <Estimates analysis={analysis} pf={pf} plotElement={() => plotElement.current} />
     </>
   );
 }

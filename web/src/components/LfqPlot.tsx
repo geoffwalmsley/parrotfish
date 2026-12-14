@@ -6,6 +6,7 @@
 import type { Matrix } from "parrotfish-wasm";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CurveLine } from "../app/analysis";
+import { saveText } from "../app/download";
 import { exact, fixed, grouped, plain } from "../app/format";
 import type { PlotShow, PlotStyle, WorkspaceSettings } from "../app/workspace";
 import { type Cell, type LfqFigure, lfqFigure } from "../plot/lfqTraces";
@@ -42,6 +43,8 @@ export interface LfqPlotProps {
   onChange: (
     settings: Partial<Pick<WorkspaceSettings, "show" | "style" | "shading" | "table">>,
   ) => void;
+  /** The plot's element once drawn, and null when it goes (for the results' "Plot (SVG)"). */
+  onPlotElement?: (element: PlotlyHTMLElement | null) => void;
 }
 
 /** The plot's height on screen. */
@@ -152,16 +155,17 @@ function caption(show: PlotShow, style: PlotStyle): ReactNode {
   );
 }
 
-/** Saves text as a file, from the page (no network). */
-function saveText(text: string, fileName: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+/** Saves a drawn plot as PNG (2×) or SVG, in the current theme (`Plotly.downloadImage`). */
+export function downloadPlot(el: PlotlyHTMLElement, format: "png" | "svg", filename: string): void {
+  void import("../plot/plotly").then(({ default: Plotly }) =>
+    Plotly.downloadImage(el, {
+      format,
+      filename,
+      width: el.clientWidth,
+      height: el.clientHeight,
+      scale: format === "png" ? 2 : 1,
+    } as Parameters<typeof Plotly.downloadImage>[1]),
+  );
 }
 
 /** The plotted matrix as CSV: the wide layout, every digit (DESIGN.md, Behaviour, "Exports"). */
@@ -348,16 +352,7 @@ export function LfqPlot(props: LfqPlotProps) {
   const fileBase = `parrotfish-${dataName}-${show}-${style}`;
   const download = (format: "png" | "svg") => {
     const el = element.current;
-    if (!el) return;
-    void import("../plot/plotly").then(({ default: Plotly }) =>
-      Plotly.downloadImage(el, {
-        format,
-        filename: fileBase,
-        width: el.clientWidth,
-        height: el.clientHeight,
-        scale: format === "png" ? 2 : 1,
-      } as Parameters<typeof Plotly.downloadImage>[1]),
-    );
+    if (el) downloadPlot(el, format, fileBase);
   };
 
   const noScores = showScores && !scores;
@@ -442,6 +437,7 @@ export function LfqPlot(props: LfqPlotProps) {
               onUnhover={() => setHover(null)}
               onDrawn={(el) => {
                 element.current = el;
+                props.onPlotElement?.(el);
               }}
             />
             <Legend props={props} />
