@@ -59,7 +59,7 @@ pub enum AgeClasses<'a> {
     Labels(&'a [&'a str]),
 }
 
-/// The growth parameters `catchCurve` takes from the data (`R/catchCurve.R`, lines 345-357):
+/// The growth parameters `catchCurve` takes from the data (`R/catchCurve.R`, lines 353-365):
 /// from `param$par` if the data has it, else from `param` itself.
 ///
 /// `catchCurve` passes only these to `VBGF`: so `D` is 1, and a `t_anchor` in the data is not
@@ -211,7 +211,7 @@ pub struct SelectionOgive {
     pub t2: f64,
     /// `Sobs`: the observed selection of each point before the line's first.
     pub sobs: Vec<f64>,
-    /// `ln_1_S_1`: `log(1/Sobs - 1)`, `+Inf` replaced by NaN (R's NA).
+    /// `ln_1_S_1`: `log(1/Sobs - 1)`, every value that is not finite replaced by NaN (R's NA).
     pub ln_1_s_1: Vec<f64>,
     /// `Sest`: the estimated selection of each point, `1/(1 + exp(T1 - T2 * x))`.
     pub sest: Vec<f64>,
@@ -221,12 +221,27 @@ pub struct SelectionOgive {
     pub t75: f64,
     /// `t95`: `(T1 - log(1/0.95 - 1))/T2`.
     pub t95: f64,
-    /// `L50`: the length at `t50`, `Linf * (1 - exp(-K * (t50 - t0)))`.
-    pub l50: f64,
-    /// `L75`: the length at `t75`.
-    pub l75: f64,
-    /// `L95`: the length at `t95`.
-    pub l95: f64,
+    /// `L50`: the length at `t50`, `Linf * (1 - exp(-K * (t50 - t0)))`; `None` for age data,
+    /// whose result has no `L50`.
+    pub l50: Option<f64>,
+    /// `L75`: the length at `t75`; `None` for age data.
+    pub l75: Option<f64>,
+    /// `L95`: the length at `t95`; `None` for age data.
+    pub l95: Option<f64>,
+}
+
+/// R's warning when the selection ogive cannot be estimated (`R/catchCurve.R`, lines 650-651).
+pub const OGIVE_NOT_ESTIMATED: &str = "The selection ogive could not be estimated: fewer than two length or age classes below the regression interval have an observed selectivity between 0 and 1. The selection parameters (t50, L50, ...) are NA. Try a regression interval (reg_int) that starts at a larger length or age.";
+
+impl SelectionOgive {
+    /// R's warning, [`OGIVE_NOT_ESTIMATED`], when fewer than two classes below the regression
+    /// line have a finite `ln_1_S_1` and age (`sum(is.finite(ln_1_S_1) & is.finite(t_ogive)) <
+    /// 2`): the regression then has one case, and the selection parameters are NaN (R's NA).
+    /// With none, R warns too, but `lm()` stops ([`Error::RegressionNoCases`]).
+    pub fn warning(&self) -> Option<&'static str> {
+        // lm() succeeded, so every case it kept is finite: fit.cases is R's count
+        (self.fit.cases < 2).then_some(OGIVE_NOT_ESTIMATED)
+    }
 }
 
 /// The result of [`catch_curve`] and [`catch_curve_age`].
@@ -471,7 +486,7 @@ fn rev_cumsum(x: &[f64]) -> Vec<f64> {
     cum
 }
 
-/// The regression lines (lines 471-581): the points of each line (`cutterList`), and the fit
+/// The regression lines (lines 479-589): the points of each line (`cutterList`), and the fit
 /// and mortality of each. `z_factor` is `K` for the cumulative catch curve of length data,
 /// which multiplies Z and its standard error (not the confidence interval).
 fn regression_lines(
@@ -559,7 +574,7 @@ fn regression_lines(
 ///
 /// Three catch curves, as R chooses them:
 /// - a catch vector, or the columns `catch_columns` of a catch matrix: `ln(C/dt)` against `t +
-///   dt/2` (lines 415-453), `dt` the step to the next age (missing for the last);
+///   dt/2` (lines 423-461), `dt` the step to the next age (missing for the last);
 /// - with `cumulative`: `ln` of the catch of each age and every older one against `t`;
 /// - a catch matrix without `catch_columns`, the catch curve with constant parameter system
 ///   (lines 288-337): the cohort on the matrix's diagonal (row `i`, column `i`), missing for
@@ -577,9 +592,11 @@ fn regression_lines(
 /// length-frequency data"), `catch_columns` for a catch vector or beyond the matrix, a catch
 /// vector of another length than the ages, a cohort longer than the ages, points of a
 /// regression line beyond the catch curve or equal, no point for `auto`, a regression `lm()`
-/// cannot fit, a selection ogive for the cumulative catch curve, and any other selection
-/// ogive once its regression is fitted ([`Error::OgiveWithoutLinf`]: R has no `Linf` for age
-/// data). Rust also rejects empty ages, an empty age label and an empty list of lines.
+/// cannot fit (the selection ogive's included), and a selection ogive for the cumulative catch
+/// curve. Rust also rejects empty ages, an empty age label and an empty list of lines.
+///
+/// The selection ogive of age data has `t50`, `t75` and `t95` but no lengths
+/// ([`SelectionOgive::l50`] and the others are `None`).
 pub fn catch_curve_age(
     ages: AgeClasses<'_>,
     catch: Catch<'_>,
@@ -720,21 +737,23 @@ pub fn catch_curve_age(
     if options.calc_ogive && options.cumulative {
         return Err(Error::OgiveWithCumulative);
     }
-    if options.calc_ogive {
-        // R's catch.cohort branch takes catch[1:(cutter[1]-1)] as the other branch does: the
-        // cohort, for the constant parameter system. The ogive stops at Linf.
-        selection_ogive(&cutters, &lines, &xvar, &dt, &catch, None)?;
-    }
+    // R's catch.cohort branch takes catch[1:(cutter[1]-1)] as the other branch does: the
+    // cohort, for the constant parameter system. No growth parameters: t50 to t95 only.
+    let ogive = if options.calc_ogive {
+        Some(selection_ogive(&cutters, &lines, &xvar, &dt, &catch, None)?)
+    } else {
+        None
+    };
     Ok(CatchCurve {
         x: xvar,
         y: yvar,
         lines,
-        ogive: None,
+        ogive,
         rebinned: None,
     })
 }
 
-/// `rebinCatch(midLengths, catch, binSize)` (`R/catchCurve.R`, lines 689-710): the catches
+/// `rebinCatch(midLengths, catch, binSize)` (`R/catchCurve.R`, lines 700-721): the catches
 /// summed in classes `binSize` wide from 0, without the empty classes at both ends.
 ///
 /// The breaks are `lfqModify`'s ([`crate::lfq::rebin_breaks`]), but the rest is not: R puts
@@ -821,7 +840,7 @@ fn rebin_catch(mid_lengths: &[f64], catch: Catch<'_>, bin_size: f64) -> Result<R
     })
 }
 
-/// `auto = TRUE` (lines 525-535): `c(which(yvar == max(yvar, na.rm = TRUE)) + 1,
+/// `auto = TRUE` (lines 533-543): `c(which(yvar == max(yvar, na.rm = TRUE)) + 1,
 /// which(xvar == max(xvar[which(yvar > 0.2)], na.rm = TRUE)))`, 0-based.
 #[allow(clippy::float_cmp)] // R compares exactly
 fn auto_points(xvar: &[f64], yvar: &[f64]) -> Vec<usize> {
@@ -843,8 +862,8 @@ fn auto_points(xvar: &[f64], yvar: &[f64]) -> Vec<usize> {
     cutter
 }
 
-/// The selection ogive (lines 612-681). `growth` is `None` for age data, for which R has no
-/// `Linf`: it fits the ogive's regression, then stops at `!is.null(Linf)`.
+/// The selection ogive (lines 620-689). `growth` is `None` for age data, whose `Linf`, `K` and
+/// `t0` are `NULL` (lines 343-349), so it has no `L50`, `L75` or `L95`.
 #[allow(clippy::float_cmp)] // R compares exactly
 fn selection_ogive(
     cutters: &[Vec<usize>],
@@ -899,19 +918,23 @@ fn selection_ogive(
             catch_ogive[i % catch_ogive.len()] / (dt_ogive[i % dt_ogive.len()] * e)
         })
         .collect();
-    // ln_1_S_1 <- log((1/Sobs) - 1); +Inf (not -Inf) to NA, in ln_1_S_1 and t_ogive
-    let ln_1_s_1: Vec<f64> = sobs
-        .iter()
-        .map(|s| {
-            let v = ((1.0 / s) - 1.0).ln();
-            if v == f64::INFINITY { f64::NAN } else { v }
-        })
-        .collect();
+    // ln_1_S_1 <- log((1/Sobs) - 1); ln_1_S_1[which(ln_1_S_1 == Inf)] <- NA;
+    // t_ogive[which(t_ogive == Inf)] <- NA (+Inf only, in t_ogive)
     for t in &mut t_ogive {
         if *t == f64::INFINITY {
             *t = f64::NAN;
         }
     }
+    // the warning (fewer than two finite pairs) is SelectionOgive::warning, from the fit's
+    // cases; then ln_1_S_1[!is.finite(ln_1_S_1)] <- NA: NaN (Sobs above 1) and -Inf (Sobs of
+    // exactly 1) too
+    let ln_1_s_1: Vec<f64> = sobs
+        .iter()
+        .map(|s| {
+            let v = ((1.0 / s) - 1.0).ln();
+            if v.is_finite() { v } else { f64::NAN }
+        })
+        .collect();
     // lm(ln_1_S_1 ~ t_ogive): model.frame stops when they differ in length
     if ln_1_s_1.len() != t_ogive.len() {
         return Err(Error::OgiveLengthsDiffer {
@@ -920,11 +943,6 @@ fn selection_ogive(
         });
     }
     let fit = lm_line(&t_ogive, &ln_1_s_1)?;
-    // if(!is.null(Linf) & !is.null(K)): for age data, Linf is not defined, and R stops ("object
-    // 'Linf' not found"), after T1, T2, Sest and t50 to t95, which cannot fail
-    let Some(&CatchCurveGrowth { linf, k, t0, .. }) = growth else {
-        return Err(Error::OgiveWithoutLinf);
-    };
     let t1 = fit.summary_coefficient(1);
     let t2 = fit.summary_coefficient(2).abs();
     // Sest <- 1/(1+exp(T1 - T2*xvar))
@@ -936,8 +954,11 @@ fn selection_ogive(
     let t50 = t1 / t2;
     let t75 = (t1 + 3.0_f64.ln()) / t2;
     let t95 = (t1 - ((1.0 / 0.95) - 1.0_f64).ln()) / t2;
-    // Linf*(1-exp(-K*(t50-t0))), a scalar: C's exp
-    let length_at = |t: f64| linf * (1.0 - (-k * (t - t0)).exp());
+    // if(!is.null(Linf) & !is.null(K)): L50 <- Linf*(1-exp(-K*(t50-t0))), ..., a scalar: C's
+    // exp; for age data Linf is NULL, and the result has no L50, L75 or L95
+    let length_at = |t: f64| {
+        growth.map(|&CatchCurveGrowth { linf, k, t0, .. }| linf * (1.0 - (-k * (t - t0)).exp()))
+    };
     Ok(SelectionOgive {
         intercept: lines.last().map_or(f64::NAN, |l| l.intercept),
         fit,
@@ -1178,6 +1199,36 @@ mod tests {
         let ogive = res.unwrap().ogive.unwrap();
         assert_eq!(ogive.sobs.len(), 1);
         assert_eq!(ogive.fit.rank, 1);
+        // ... and R warns that the ogive could not be estimated
+        assert_eq!(ogive.warning(), Some(OGIVE_NOT_ESTIMATED));
+        assert!(ogive.l50.is_some_and(f64::is_nan));
+    }
+
+    #[test]
+    fn ogive_drops_every_ln_1_s_1_that_is_not_finite() {
+        // Ages 0 to 7, dt 1, and ln(C/dt) = 0 from age 3 on: the line has intercept and Z 0
+        // exactly, so Sobs is the catch. Age 0: Sobs 0.25, ln(3); age 1: 0.5, ln(1) = 0;
+        // age 2: Sobs 1, -Inf, which stopped lm() up to TropFishR 15cf896 and is NA now.
+        let ages = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        let catch = [0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let opts = CatchCurveOptions {
+            calc_ogive: true,
+            ..lines(&[(3, 6)])
+        };
+        let res = catch_curve_age(AgeClasses::Numeric(&ages), Catch::Vector(&catch), &opts);
+        let o = res.unwrap().ogive.unwrap();
+        assert_eq!(o.sobs, [0.25, 0.5, 1.0]);
+        assert_eq!(o.ln_1_s_1[1], 0.0);
+        assert!(o.ln_1_s_1[2].is_nan());
+        assert_eq!(o.fit.cases, 2);
+        assert_eq!(o.warning(), None);
+        // Sobs above 1 gives NaN: one case left, so R warns
+        let catch = [0.25, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let res = catch_curve_age(AgeClasses::Numeric(&ages), Catch::Vector(&catch), &opts);
+        let o = res.unwrap().ogive.unwrap();
+        assert_eq!(o.fit.cases, 1);
+        assert_eq!(o.warning(), Some(OGIVE_NOT_ESTIMATED));
+        assert!(o.t50.is_nan());
     }
 
     fn rebin(ml: &[f64], catch: &[f64], bin_size: f64) -> Result<Rebinned> {
@@ -1532,12 +1583,14 @@ mod tests {
             }),
             Err(Error::InvalidCatchColumn { column: 2, ncol: 2 })
         );
-        // the selection ogive: its regression is fitted, then R finds no Linf
+        // the selection ogive: t50 to t95, no lengths (TropFishR f64e2c1; it stopped at Linf before)
         let ogive = column(CatchCurveOptions {
             calc_ogive: true,
             ..lines(&[(2, 5)])
         });
-        assert_eq!(cc(&ogive), Err(Error::OgiveWithoutLinf));
+        let o = cc(&ogive).unwrap().ogive.unwrap();
+        assert_eq!((o.l50, o.l75, o.l95), (None, None, None));
+        assert_eq!(o.sobs.len(), 2);
         // the constant parameter system (R's catch.cohort branch) alike
         let cohort = Array2::from_diag(&ndarray::arr1(&[1000.0, 800.0, 400.0, 150.0, 50.0]));
         let constant = catch_curve_age(
@@ -1548,8 +1601,10 @@ mod tests {
                 ..lines(&[(2, 4)])
             },
         );
-        assert_eq!(constant, Err(Error::OgiveWithoutLinf));
-        // ... unless the regression stops first: every Sobs above 1
+        let o = constant.unwrap().ogive.unwrap();
+        assert_eq!(o.sobs.len(), 2);
+        assert_eq!(o.l50, None);
+        // ... and the regression can stop: every Sobs above 1
         let res = catch_curve_age(
             AgeClasses::Numeric(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
             Catch::Vector(&[5000.0, 4000.0, 300.0, 150.0, 70.0, 30.0, 12.0]),

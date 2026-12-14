@@ -22,11 +22,11 @@ use crate::boot::boot_uni_summary;
 use crate::error::{Error, Result};
 use crate::lfq::{Aggregate, LfqData, ModifyOptions, lfq_modify, lfq_resample};
 use crate::mortality::catch_curve::{
-    Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, RegressionPoints, catch_curve,
+    Catch, CatchCurveGrowth, CatchCurveOptions, RegressionPoints, catch_curve,
 };
+use crate::rnum;
 use crate::rrandom::RRng;
 use crate::rstats::lm_line;
-use crate::{rformat, rnum};
 
 /// One resample of a bootstrapped growth analysis: a row of an `lfqBoot` object's `bootRaw`,
 /// with its `seed`.
@@ -224,8 +224,7 @@ pub struct CatchCurveBoot {
 /// As R stops: [`Error::OgiveWithCumulative`] for `calc_ogive` with `cumulative` (before any
 /// resample); at the first resample that has them, [`lfq_resample`]'s and [`lfq_modify`]'s
 /// errors, [`Error::YearsNotInData`], [`Error::VectoriseCatchNotMatrix`],
-/// [`Error::SeveralYears`], [`Error::RobustRegressionNoPoints`] and
-/// [`Error::OgiveL75Missing`]. Rust also rejects natural mortality of another length than the
+/// [`Error::SeveralYears`] and [`Error::RobustRegressionNoPoints`]. Rust also rejects natural mortality of another length than the
 /// resamples ([`Error::NatMortLength`]).
 pub fn catch_curve_boot(
     lfq: &LfqData,
@@ -252,8 +251,8 @@ pub fn catch_curve_boot(
     }
 
     let mut resamples = Vec::with_capacity(n);
-    for (x, b) in boot.iter().enumerate() {
-        resamples.push(catch_curve_resample(lfq, x, b, options)?);
+    for b in boot {
+        resamples.push(catch_curve_resample(lfq, b, options)?);
     }
 
     // new$FM <- Z - boot$bootRaw[[natMort]]
@@ -303,11 +302,10 @@ pub fn catch_curve_boot(
     })
 }
 
-/// Resample `x` (0-based) of [`catch_curve_boot`]: the loop body of `catchCurve_boot` (lines
+/// One resample of [`catch_curve_boot`]: the loop body of `catchCurve_boot` (lines
 /// 83-151), without `FM`.
 fn catch_curve_resample(
     lfq: &LfqData,
-    x: usize,
     b: &BootResample,
     options: &CatchCurveBootOptions,
 ) -> Result<CatchCurveResample> {
@@ -392,12 +390,14 @@ fn catch_curve_resample(
         .collect();
 
     if options.calc_ogive {
-        let (l50, l75) = ogive_lengths(&cc);
+        // cc$L50 and cc$L75: NULL when catchCurve ran again without the ogive
+        let (l50, l75) = cc.ogive.as_ref().map_or((None, None), |o| (o.l50, o.l75));
+        // if(calc_ogive && (is.null(cc$L50) || !is.finite(cc$L50))): knife-edge or no_ogive
         match l50.filter(|l| l.is_finite()) {
             Some(l50) => {
-                // L50[x] <- cc$L50; L75[x] <- cc$L75: no element named L75 stops R
+                // L50[x] <- cc$L50; L75[x] <- cc$L75
                 res.l50 = Some(l50);
-                res.l75 = Some(l75.ok_or(Error::OgiveL75Missing { resample: x })?);
+                res.l75 = l75;
             }
             None => {
                 // before <- seq_len(ri[1] - 1); knife-edge if sum(catch[before] > 0) < 2
@@ -414,28 +414,6 @@ fn catch_curve_resample(
         }
     }
     Ok(res)
-}
-
-/// R's `cc$L50` and `cc$L75` of a catch curve with the selection ogive: `None` where R's
-/// result has no element of that name.
-///
-/// `catchCurve` names every element of its result equal to `L50` "L50", then every one equal to
-/// `L75` "L75", then to `L95` "L95" (`R/catchCurve.R`, lines 672-674, with `%in%`, which
-/// compares lists as text: to 15 significant digits). So when `L75` (or `L95`) equals `L50`
-/// to 15 digits, the elements named "L50" are renamed, and `cc$L50` is `NULL`; the same for
-/// `L75` and `L95`. Another element of the result equal to `L50` to 15 digits before it would
-/// be returned in its place; it differs from `L50` in the last digits at most, which is not
-/// reproduced.
-fn ogive_lengths(cc: &CatchCurve) -> (Option<f64>, Option<f64>) {
-    let Some(o) = &cc.ogive else {
-        // the catch curve without the ogive (after it stopped with it): cc$L50 is NULL
-        return (None, None);
-    };
-    let text = |v: f64| rformat::as_character(v);
-    let (l50, l75, l95) = (text(o.l50), text(o.l75), text(o.l95));
-    let l50_named = l50 != l75 && l50 != l95;
-    let l75_named = l75 != l95;
-    (l50_named.then_some(o.l50), l75_named.then_some(o.l75))
 }
 
 /// The length classes and catch vector of one resample: TropFishR's `bootLfq(lfq, boot, x,

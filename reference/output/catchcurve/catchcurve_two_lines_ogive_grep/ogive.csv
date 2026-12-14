@@ -2,9 +2,9 @@ name,value,r_name
 intercept,9.1969831628567871,intercept
 T1,2.8009945145536368,
 T2,NaN,
-t50,NaN,L95
-t75,NaN,L95
-t95,NaN,L95
-L50,NaN,L95
-L75,NaN,L95
+t50,NaN,t50
+t75,NaN,t75
+t95,NaN,t95
+L50,NaN,L50
+L75,NaN,L75
 L95,NaN,L95

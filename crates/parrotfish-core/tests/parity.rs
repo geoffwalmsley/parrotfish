@@ -62,7 +62,8 @@ use parrotfish_core::lfq::{
 };
 use parrotfish_core::mortality::{
     AgeClasses, Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, EmpiricalInputs,
-    EmpiricalM, EmpiricalMethod, RegressionPoints, catch_curve, catch_curve_age, m_empirical,
+    EmpiricalM, EmpiricalMethod, OGIVE_NOT_ESTIMATED, RegressionPoints, catch_curve,
+    catch_curve_age, m_empirical,
 };
 use parrotfish_core::rstats::{pbeta, pt, qt};
 use parrotfish_core::wide::{WideTable, read_wide_csv};
@@ -474,7 +475,6 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             r_message.contains("binSize requires length-frequency data (midLengths).")
         }
         Error::CohortLongerThanAges { .. } => r_message.contains("invalid 'times' argument"),
-        Error::OgiveWithoutLinf => r_message.contains("object 'Linf' not found"),
         Error::InconsistentBounds { .. } => {
             r_message.contains("Lower and upper bounds are not consistent")
         }
@@ -501,7 +501,6 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::RobustRegressionNoPoints => {
             r_message.contains("missing value where TRUE/FALSE needed")
         }
-        Error::OgiveL75Missing { .. } => r_message.contains("replacement has length zero"),
         _ => false,
     }
 }
@@ -1565,21 +1564,29 @@ fn compare_catchcurve(rust: &CatchCurve, dir: &Path) -> Result<CloseCount, Vec<S
         (None, false) => {}
         (Some(o), true) => {
             let r = rows("ogive.csv", &mut problems);
-            let rust_values = [
+            let mut rust_values = vec![
                 ("intercept", o.intercept),
                 ("T1", o.t1),
                 ("T2", o.t2),
                 ("t50", o.t50),
                 ("t75", o.t75),
                 ("t95", o.t95),
-                ("L50", o.l50),
-                ("L75", o.l75),
-                ("L95", o.l95),
             ];
+            // age data has no L50, L75 or L95, and R's result no element of that name
+            for (name, value) in [("L50", o.l50), ("L75", o.l75), ("L95", o.l95)] {
+                if let Some(v) = value {
+                    rust_values.push((name, v));
+                }
+            }
             if r.len() == rust_values.len() {
                 for ((name, a), row) in rust_values.iter().zip(&r) {
                     if row[0] != *name {
                         problems.push(format!("ogive.csv: {} for {name}", row[0]));
+                    }
+                    // R's names for its values (T1 and T2 are not in its result)
+                    if !matches!(*name, "T1" | "T2") && row.get(2).map(String::as_str) != Some(name)
+                    {
+                        problems.push(format!("ogive.csv: R names {name} {:?}", row.get(2)));
                     }
                     let b = num(&row[1], &mut problems);
                     count.check(name, *a, b, &mut problems);
@@ -1596,6 +1603,15 @@ fn compare_catchcurve(rust: &CatchCurve, dir: &Path) -> Result<CloseCount, Vec<S
                 }
             } else {
                 problems.push(format!("{} Sobs, R {}", o.sobs.len(), sobs.len()));
+            }
+            // R's warning that the ogive could not be estimated, and Rust's
+            let r_warns = fs::read_to_string(dir.join("warnings.txt"))
+                .is_ok_and(|w| w.contains(OGIVE_NOT_ESTIMATED));
+            if o.warning().is_some() != r_warns {
+                problems.push(format!(
+                    "ogive warning: Rust {}, R {r_warns}",
+                    o.warning().is_some()
+                ));
             }
             let sest = rows("sest.csv", &mut problems);
             if sest.len() == o.sest.len() {

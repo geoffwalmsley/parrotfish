@@ -12,8 +12,8 @@ pub mod catch_curve_boot;
 pub mod empirical;
 
 pub use catch_curve::{
-    AgeClasses, Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, Rebinned, RegressionLine,
-    RegressionPoints, SelectionOgive, catch_curve, catch_curve_age,
+    AgeClasses, Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, OGIVE_NOT_ESTIMATED,
+    Rebinned, RegressionLine, RegressionPoints, SelectionOgive, catch_curve, catch_curve_age,
 };
 pub use catch_curve_boot::{
     BootResample, BootUniSummary, CatchCurveBoot, CatchCurveBootOptions, CatchCurveResample,
