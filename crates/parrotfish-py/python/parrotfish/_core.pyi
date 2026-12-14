@@ -2,7 +2,7 @@
 # comments are the docstrings). Keep in step with the Rust.
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import IO, Any, Literal, final
 
@@ -19,16 +19,23 @@ from parrotfish.elefan import (
     SaFit,
     SaProgress,
 )
+from parrotfish.lfq import Measurements
 
 __all__ = [
     "LfqData",
     "ParrotfishError",
     "__version__",
+    "age_at_length",
     "fit_curves",
     "fit_ga",
     "fit_rsa",
     "fit_sa",
+    "lfq_create",
+    "lfq_modify",
+    "read_measurements_csv",
+    "read_measurements_csv_text",
     "restructure",
+    "vbgf",
 ]
 
 __version__: str
@@ -57,6 +64,35 @@ class LfqData:
     @property
     def n_samples(self) -> int: ...
 
+def lfq_create(
+    lengths: npt.ArrayLike,
+    dates: npt.ArrayLike,
+    frequencies: npt.ArrayLike | None = None,
+    *,
+    bin_size: float = 1.0,
+    lmin: float = 0.0,
+    length_unit: Literal["cm", "mm", "m"] = "cm",
+    plus_group: float | Literal[False] | None = None,
+    aggregate_dates: bool = False,
+) -> LfqData: ...
+def lfq_modify(
+    lfq: LfqData,
+    *,
+    bin_size: float | None = None,
+    aggregate: Literal["year", "quarter", "month"] | None = None,
+    plus_group: float | Literal[False] | None = None,
+    min_date: date | str | np.datetime64 | None = None,
+    max_date: date | str | np.datetime64 | None = None,
+    years: int | Sequence[int] | None = None,
+    lmin: float | None = None,
+    lmax: float | None = None,
+) -> LfqData: ...
+def read_measurements_csv(source: str | os.PathLike[str] | IO[str] | IO[bytes]) -> Measurements: ...
+def read_measurements_csv_text(text: str) -> Measurements: ...
+def vbgf(param: Mapping[str, float | None], t: npt.ArrayLike) -> npt.NDArray[np.float64]: ...
+def age_at_length(
+    param: Mapping[str, float | None], L: npt.ArrayLike
+) -> npt.NDArray[np.float64]: ...
 def restructure(lfq: LfqData, ma: int = 5, addl_sqrt: bool = False) -> Restructured: ...
 def fit_curves(
     lfq: LfqData,
