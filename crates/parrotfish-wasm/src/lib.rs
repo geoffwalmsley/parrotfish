@@ -32,6 +32,9 @@
 //!   ([`elefan::boot::elefan_ga_boot`], [`elefan::boot::boot_summary`]): `ELEFAN_GA_boot`, the
 //!   bootstrapped `ELEFAN_GA`, with a `progress` callback that can stop the run and keep the
 //!   fits so far, and its summary `bootSummary`.
+//! - `elefanSaBoot(lfq, options)` ([`elefan::sa_boot::elefan_sa_boot`]): `ELEFAN_SA_boot`,
+//!   the bootstrapped `ELEFAN_SA`, with a `progress` callback that can stop the run and keep
+//!   the fits so far, and `performance.now()` as the clock of each resample's time limit.
 //! - `lfqResample(lfq, options)` ([`lfq::resample::lfq_resample`]): `lfqResample`, the data
 //!   resampled as the bootstrap does.
 //! - `catchCurveBoot(lfq, boot, options)` ([`mortality::boot::catch_curve_boot`]):
@@ -39,10 +42,10 @@
 //! - `bootUniSummary(x, options)` ([`boot::boot_uni_summary`]): `bootUniSummary`, the
 //!   univariate summary of bootstrapped estimates.
 //!
-//! - `ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun` and `ElefanGaBootRun`
+//! - `ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`, `ElefanGaBootRun` and `ElefanSaBootRun`
 //!   ([`elefan::rsa::RsaRun`], [`elefan::ga::GaRun`], [`elefan::sa::SaRun`],
-//!   [`elefan::boot::GaBootRun`]): the fits a step at a time, for a worker that reads messages
-//!   between steps (#59).
+//!   [`elefan::boot::GaBootRun`], [`elefan::sa_boot::SaBootRun`]): the fits a step at a time,
+//!   for a worker that reads messages between steps (#59).
 //!
 //! The package also ships a Web Worker that runs the fits off the main thread, step by
 //! step, so a fit can be cancelled or stopped early with its result so far on any host
@@ -940,7 +943,107 @@ export interface GaBoot {
   stop: Exclude<GaStop, "cancelled">[];
 }
 
-/** A boot object, as the bootstrap functions take it: what `elefanGaBoot` returns, or its parts. */
+/**
+ * Options of `elefanSaBoot`: the arguments of TropFishR's `ELEFAN_SA_boot`, with its defaults:
+ * `elefanSa`'s (`saTime` is per resample) but `nbStopImprovement` and GenSA's `seed`, which
+ * `ELEFAN_SA_boot` does not have.
+ */
+export interface ElefanSaBootOptions extends Omit<ElefanSaOptions, "nbStopImprovement" | "seed" | "progress"> {
+  /** `nresamp`: the number of resamples. Default 200. */
+  nresamp?: number;
+  /**
+   * `seed`: resample `x` uses `set.seed(seed + x)`; a whole number from -2147483648 to
+   * 2147483647. GenSA's own generator is always seeded as R's is. Default: drawn with
+   * `crypto.getRandomValues`, and reported as `baseSeed`.
+   */
+  seed?: number | null;
+  /** Called with each temperature step of each resample, and each resample's fit; can stop the run (R's `outfile` can only watch). */
+  progress?: SaBootProgressCallback | null;
+}
+
+/** A temperature step of a resample's annealing, as `progress` sees it. */
+export interface SaBootIterationProgress extends SaProgress {
+  kind: "iteration";
+  /** The resample, from 1 (R's `x`). */
+  resample: number;
+  /** `nresamp`. */
+  nresamp: number;
+}
+
+/** One resample's fit: a row of `bootRaw`, with its seed, score and annealing. */
+export interface SaBootFit {
+  Linf: number;
+  K: number;
+  tAnchor: number;
+  /** `C`; 0 when not seasonalised. */
+  C: number;
+  /** `ts`; 0 when not seasonalised. */
+  ts: number;
+  phiL: number;
+  agemax: number;
+  /** Its seed, `seed + x`. */
+  seed: number;
+  /** Its score, unrounded. */
+  RnMax: number;
+  ncohort: number;
+  /** The evaluations of the score in its annealing. */
+  evaluations: number;
+  /** GenSA's step when its annealing stopped. */
+  iter: number;
+  /** Why its annealing stopped. */
+  stop: Exclude<SaStop, "nbStopImprovement" | "cancelled">;
+}
+
+/** A resample is done (where R writes "resamp x completed" to its `outfile`), as `progress` sees it. */
+export interface SaBootResampleProgress {
+  kind: "resample";
+  /** The resample, from 1. */
+  resample: number;
+  /** `nresamp`. */
+  nresamp: number;
+  /** Its fit. */
+  fit: SaBootFit;
+}
+
+/** What `elefanSaBoot`'s `progress` gets, and `ElefanSaBootRun.step()` returns. */
+export type SaBootProgress = SaBootIterationProgress | SaBootResampleProgress;
+
+/**
+ * Called after each temperature step (but the one that ends a resample's annealing) and each
+ * resample. Returning `false` (exactly) stops the run there, with the fits so far (`cancelled`
+ * is `true`); anything else goes on. An exception stops the run and is rethrown.
+ */
+export type SaBootProgressCallback = (progress: SaBootProgress) => boolean | void;
+
+/**
+ * What `elefanSaBoot` returns: TropFishR's `ELEFAN_SA_boot` fits (its `bootRaw`, `seed` and
+ * `Rn_max`) without their summary (`bootSummary`), and the runs, which R does not return.
+ * The keys of the Python API's `fit_sa_boot`, in camelCase.
+ */
+export interface SaBoot {
+  /** `bootRaw`: the estimates of each resample. */
+  bootRaw: GaBootRaw;
+  /** `seed`: each resample's seed, `seed + x`. */
+  seed: Float64Array;
+  /** `Rn_max`: each fit's score, unrounded (`bootSummary` rounds it to 3 decimals, as R returns it). */
+  RnMax: Float64Array;
+  /** Whether `C` and `ts` were fitted. */
+  seasonalised: boolean;
+  /** The seed given, or the one drawn. */
+  baseSeed: number;
+  /** Whether the run stopped before its last resample. */
+  cancelled: boolean;
+  /** Each fit's `ncohort`. */
+  ncohort: Float64Array;
+  /** The evaluations of the score in each resample's annealing. */
+  evaluations: Float64Array;
+  /** GenSA's step when each resample's annealing stopped. */
+  iter: Float64Array;
+  /** Why each resample's annealing stopped. */
+  stop: Exclude<SaStop, "nbStopImprovement" | "cancelled">[];
+}
+
+/** A boot object, as the bootstrap functions take it: what `elefanGaBoot` or `elefanSaBoot` returns, or its parts. */
 export interface BootObject {
   /** The estimates of each resample, a column each; `NaN`, `null` or `undefined` is R's `NA`. */
   bootRaw?: { readonly [column: string]: Float64Array | readonly (number | null | undefined)[] | undefined };
@@ -954,7 +1057,7 @@ export interface BootObject {
 export interface BootSummaryOptions {
   /** `CI`: the confidence level of the intervals, in percent. Default 95. */
   CI?: number;
-  /** `agemax`: the one given to `elefanGaBoot`. Default `null` (R's `NULL`): from `K`. */
+  /** `agemax`: the one given to `elefanGaBoot` or `elefanSaBoot`. Default `null` (R's `NULL`): from `K`. */
   agemax?: number | null;
 }
 

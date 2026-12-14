@@ -1,6 +1,6 @@
 //! What the bootstrap functions share ([`parrotfish_core::boot`]): the univariate summary
 //! `bootUniSummary`, and reading a boot object (TropFishR's `lfqBoot`: its `bootRaw` columns
-//! and `seed`), as `elefanGaBoot` returns one.
+//! and `seed`), as `elefanGaBoot` and `elefanSaBoot` return one.
 
 use js_sys::{Array, Object};
 use parrotfish_core::boot::BootUniSummary;

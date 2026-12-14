@@ -7,6 +7,7 @@ import type {
   ElefanGaBootOptions,
   ElefanGaOptions,
   ElefanRsaOptions,
+  ElefanSaBootOptions,
   ElefanSaOptions,
   GaBoot,
   GaBootProgress,
@@ -16,6 +17,8 @@ import type {
   ParrotfishErrorKind,
   RsaFit,
   RsaProgress,
+  SaBoot,
+  SaBootProgress,
   SaFit,
   SaProgress,
 } from "./parrotfish_wasm.js";
@@ -28,9 +31,11 @@ export type ElefanGaWorkerOptions = Omit<ElefanGaOptions, "progress">;
 export type ElefanSaWorkerOptions = Omit<ElefanSaOptions, "progress">;
 /** The options of a fit in a worker: those of `elefanGaBoot`, without `progress` (a function). */
 export type ElefanGaBootWorkerOptions = Omit<ElefanGaBootOptions, "progress">;
+/** The options of a fit in a worker: those of `elefanSaBoot`, without `progress` (a function). */
+export type ElefanSaBootWorkerOptions = Omit<ElefanSaBootOptions, "progress">;
 
-/** The fits a worker runs: `elefanRsa`, `elefanGa`, `elefanSa` and `elefanGaBoot`. */
-export type ElefanMethod = "rsa" | "ga" | "sa" | "gaBoot";
+/** The fits a worker runs: `elefanRsa`, `elefanGa`, `elefanSa`, `elefanGaBoot` and `elefanSaBoot`. */
+export type ElefanMethod = "rsa" | "ga" | "sa" | "gaBoot" | "saBoot";
 
 /** Each fit's options in a worker, its progress and its result. */
 export interface ElefanFits {
@@ -38,6 +43,7 @@ export interface ElefanFits {
   ga: { options: ElefanGaWorkerOptions; progress: GaProgress; result: GaFit };
   sa: { options: ElefanSaWorkerOptions; progress: SaProgress; result: SaFit };
   gaBoot: { options: ElefanGaBootWorkerOptions; progress: GaBootProgress; result: GaBoot };
+  saBoot: { options: ElefanSaBootWorkerOptions; progress: SaBootProgress; result: SaBoot };
 }
 
 /** Main thread to worker: run `method`'s fit on `LfqData.fromArrays(lfq)` with `options`. */
@@ -46,8 +52,8 @@ export interface StartMessage<M extends ElefanMethod = ElefanMethod> {
   /** Identifies the fit in the worker's replies. */
   id: number;
   /**
-   * The fit: `"rsa"` (`elefanRsa`), `"ga"` (`elefanGa`, the default), `"sa"` (`elefanSa`) or
-   * `"gaBoot"` (`elefanGaBoot`).
+   * The fit: `"rsa"` (`elefanRsa`), `"ga"` (`elefanGa`, the default), `"sa"` (`elefanSa`),
+   * `"gaBoot"` (`elefanGaBoot`) or `"saBoot"` (`elefanSaBoot`).
    */
   method?: M;
   lfq: LfqArraysInput;
@@ -103,7 +109,8 @@ export interface WorkerScope {
 
 /**
  * Serves fits on `scope`: every "start" message runs its method's fit once `ready` resolves, a
- * step at a time (`ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`, `ElefanGaBootRun`), posting "progress" after each
+ * step at a time (`ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`, `ElefanGaBootRun`,
+ * `ElefanSaBootRun`), posting "progress" after each
  * step, then "result" or "error"; a "stop" message ends the fit with the result so far.
  */
 export function serveElefan(

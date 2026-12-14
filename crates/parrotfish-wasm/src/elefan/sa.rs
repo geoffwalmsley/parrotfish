@@ -66,8 +66,9 @@ pub fn elefan_sa(lfq: &LfqData, options: Option<ElefanSaOptionsArg>) -> Result<J
     let (options, mut progress) = read_options(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
     let fitted = if options.seasonalised { 5 } else { 3 };
     let mut clock = js_clock();
-    let mut on_iteration =
-        |s: &SaProgress| -> ControlFlow<()> { progress.report(|| progress_object(s, fitted)) };
+    let mut on_iteration = |s: &SaProgress| -> ControlFlow<()> {
+        progress.report(|| progress_object(s, fitted).into())
+    };
     let hooks = SaHooks {
         clock: Some(&mut clock),
         on_iteration: Some(&mut on_iteration),
@@ -120,7 +121,7 @@ impl SaRun {
         self.run.with(SA_RUN, |run| {
             Ok(match run.step()? {
                 Some(_) => JsValue::UNDEFINED,
-                None => progress_object(&run.progress(), fitted),
+                None => progress_object(&run.progress(), fitted).into(),
             })
         })
     }
@@ -148,7 +149,7 @@ impl SaRun {
 
 /// The clock of `SA_time`, in seconds: `performance.now()`, which browsers, workers and Node.js
 /// have, or `Date.now()` where there is no `performance`.
-fn js_clock() -> impl FnMut() -> f64 {
+pub(super) fn js_clock() -> impl FnMut() -> f64 {
     let performance = Reflect::get(&js_sys::global(), &"performance".into())
         .ok()
         .filter(JsValue::is_object);
@@ -176,12 +177,34 @@ fn read_options(value: &JsValue) -> Result<(ElefanSaOptions, JsProgress), JsValu
     let Some(object) = convert::options(value, &KEYS, WHAT)? else {
         return Ok((o, JsProgress::none()));
     };
-    let restructure = read_restructure_options(&object, WHAT)?;
+    read_sa_options(&object, WHAT, &mut o)?;
+    let present = |key: &str| {
+        convert::get(&object, key, WHAT).map(|v| (!(v.is_undefined() || v.is_null())).then_some(v))
+    };
+    if let Some(v) = present("nbStopImprovement")? {
+        o.nb_stop_improvement = Some(convert::integer(&v, "nbStopImprovement")?);
+    }
+    if let Some(v) = present("seed")? {
+        o.seed = u32_number(&v, "seed")?;
+    }
+    Ok((o, JsProgress::read(&object, WHAT)?))
+}
+
+/// The options of `ELEFAN_SA` in `object` into `o`, keeping its values for those left out:
+/// `KEYS` but `nbStopImprovement`, `seed` (GenSA's) and `progress`. Also `elefanSaBoot`'s,
+/// which passes them to `ELEFAN_SA` for each resample (`ELEFAN_SA_boot` has no
+/// `nb.stop.improvement`, and its `seed` is the bootstrap's).
+pub(super) fn read_sa_options(
+    object: &Object,
+    what: &str,
+    o: &mut ElefanSaOptions,
+) -> Result<(), JsValue> {
+    let restructure = read_restructure_options(object, what)?;
     (o.ma, o.addl_sqrt) = (restructure.ma, restructure.addl_sqrt);
-    let fit = read_fit_curves_options(&object, WHAT)?;
+    let fit = read_fit_curves_options(object, what)?;
     (o.agemax, o.flagging_out) = (fit.agemax, fit.flagging_out);
 
-    let get = |key: &str| convert::get(&object, key, WHAT);
+    let get = |key: &str| convert::get(object, key, what);
     // given: not undefined; present: not undefined or null (R's NULL or NA, the default)
     let given = |key: &str| get(key).map(|v| (!v.is_undefined()).then_some(v));
     let present = |key: &str| get(key).map(|v| (!(v.is_undefined() || v.is_null())).then_some(v));
@@ -203,16 +226,10 @@ fn read_options(value: &JsValue) -> Result<(ElefanSaOptions, JsProgress), JsValu
     if let Some(v) = present("maxit")? {
         o.maxit = Some(u32_number(&v, "maxit")?);
     }
-    if let Some(v) = present("nbStopImprovement")? {
-        o.nb_stop_improvement = Some(convert::integer(&v, "nbStopImprovement")?);
-    }
     if let Some(v) = given("saTemp")? {
         o.sa_temp = convert::number_arg(&v, "saTemp")?;
     }
-    if let Some(v) = present("seed")? {
-        o.seed = u32_number(&v, "seed")?;
-    }
-    Ok((o, JsProgress::read(&object, WHAT)?))
+    Ok(())
 }
 
 /// A whole number from 0 to 2^32 - 1.
@@ -243,7 +260,7 @@ fn sa_params(value: &JsValue, what: &str) -> Result<SaParams, JsValue> {
 
 /// `{ iter, maxit, temperature, evaluations, RnMax, par }` (TypeScript: `SaProgress`); `par`
 /// has the parameters fitted.
-fn progress_object(s: &SaProgress, fitted: usize) -> JsValue {
+pub(super) fn progress_object(s: &SaProgress, fitted: usize) -> Object {
     let object = Object::new();
     convert::set(&object, "iter", &JsValue::from(s.iteration));
     convert::set(&object, "maxit", &JsValue::from(s.maxit));
@@ -256,11 +273,11 @@ fn progress_object(s: &SaProgress, fitted: usize) -> JsValue {
     let p = &s.par;
     let par = params::growth_params_object(&[p.linf, p.k, p.t_anchor, p.c, p.ts][..fitted]);
     convert::set(&object, "par", &par.into());
-    object.into()
+    object
 }
 
 /// Why the run stopped, named after the option that stopped it (TypeScript: `SaStop`).
-fn stop_name(stop: SaStop) -> &'static str {
+pub(super) fn stop_name(stop: SaStop) -> &'static str {
     match stop {
         SaStop::MaxIterations => "maxit",
         SaStop::MaxTime => "saTime",

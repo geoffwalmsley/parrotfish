@@ -22,15 +22,15 @@ extern "C" {
 ///
 /// Each sample (column) is drawn again with replacement from its own length distribution, as
 /// many fish as it has (rounded), or `sampSize`, with R's `sample()`; the draws are binned
-/// back into the length classes with `hist()`. The bootstrap (`elefanGaBoot`,
+/// back into the length classes with `hist()`. The bootstrap (`elefanGaBoot`, `elefanSaBoot`,
 /// `catchCurveBoot`) resamples this way after `set.seed(seed + x)`.
 ///
 /// `options` takes `sampSize` (default `null` or `NaN`, R's `NA`: each sample's number of
 /// fish) and exactly one of `seed` (a whole number from -2147483647 to 2147483647: `set.seed(
 /// seed)` first; returns the `LfqData` resampled) and `boot` (a boot object, as
-/// `elefanGaBoot` returns: an `LfqData` per resample, each from its `boot.seed`, the data
-/// sets the bootstrap fitted). R's session generator, which `lfqResample` uses without them,
-/// has no counterpart here.
+/// `elefanGaBoot` or `elefanSaBoot` returns: an `LfqData` per resample, each from its
+/// `boot.seed`, the data sets the bootstrap fitted). R's session generator, which
+/// `lfqResample` uses without them, has no counterpart here.
 #[wasm_bindgen(js_name = lfqResample, unchecked_return_type = "LfqData | LfqData[]")]
 pub fn lfq_resample(lfq: &LfqData, options: LfqResampleOptionsArg) -> Result<JsValue, JsValue> {
     const WHAT: &str = "lfqResample's options";

@@ -5,6 +5,7 @@ import {
   ElefanGaBootRun,
   ElefanGaRun,
   ElefanRsaRun,
+  ElefanSaBootRun,
   ElefanSaRun,
   LfqData,
   ageAtLength,
@@ -18,6 +19,7 @@ import {
   elefanGaBoot,
   elefanRsa,
   elefanSa,
+  elefanSaBoot,
   lfqCreate,
   lfqFitCurves,
   lfqModify,
@@ -36,6 +38,10 @@ import {
   type CatchCurveOptions,
   type CatchCurveSkip,
   type ElefanGaBootOptions,
+  type ElefanSaBootOptions,
+  type SaBoot,
+  type SaBootFit,
+  type SaBootProgress,
   type GaBoot,
   type GaBootProgress,
   type CurveFit,
@@ -77,6 +83,7 @@ import {
   ElefanWorker,
   type ElefanGaBootWorkerOptions,
   type ElefanGaWorkerOptions,
+  type ElefanSaBootWorkerOptions,
 } from "../../js/elefan-client.js";
 import {
   serveElefan,
@@ -493,3 +500,41 @@ export {
   bootLinf, bootC, bootFit, bootFitted, bootRunResult, maxDenK, multiCi, bandwidth, uni, resampled,
   skipped, ccL50, inWorkerBoot, startBoot,
 };
+
+// The bootstrapped ELEFAN_SA: elefanSaBoot, a step at a time, in a worker, and its summary.
+const saBootOptions: ElefanSaBootOptions = {
+  ma: 7,
+  nresamp: 10,
+  saTime: null,
+  maxit: 20,
+  initPar: null,
+  seed: -2,
+  progress: (p) => (p.kind === "resample" ? p.fit.evaluations > 0 : p.temperature > 1),
+};
+const saBoot: SaBoot = elefanSaBoot(lfq, saBootOptions);
+const saBootEvaluations: Float64Array = saBoot.evaluations;
+const saBootRun = new ElefanSaBootRun(lfq, { nresamp: 2, saTime: 1 });
+const saBootStep: SaBootProgress | undefined = saBootRun.step();
+const saBootFit: SaBootFit | undefined = saBootStep?.kind === "resample" ? saBootStep.fit : undefined;
+const saBootRn: number | undefined = saBootStep?.kind === "iteration" ? saBootStep.RnMax : undefined;
+const saBootRunResult: SaBoot = saBootRun.finish();
+saBootRun.free();
+const saSummary: BootSummary = bootSummary(saBoot, { agemax: null });
+lfqResample(lfq, { boot: saBoot });
+catchCurveBoot(lfq, saBoot);
+const saBootInWorker: ElefanSaBootWorkerOptions = { nresamp: 20, seed: 2, maxit: 10 };
+const inWorkerSaBoot: Promise<SaBoot> = anyFit.elefanSaBoot(lfq, saBootInWorker, {
+  onProgress: (p) => console.log(p.kind, p.resample, p.nresamp),
+  stopSignal: stopEarly.signal,
+});
+const startSaBoot: StartMessage<"saBoot"> = {
+  type: "start",
+  id: 4,
+  method: "saBoot",
+  lfq: lfq.toArrays(),
+  options: saBootInWorker,
+};
+// @ts-expect-error: ELEFAN_SA_boot has no nb.stop.improvement
+elefanSaBoot(lfq, { nbStopImprovement: 5 });
+// @ts-expect-error: a progress function cannot be posted to a worker
+anyFit.elefanSaBoot(lfq, { progress: () => {} });

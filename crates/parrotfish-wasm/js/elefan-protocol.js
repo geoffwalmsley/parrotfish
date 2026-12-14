@@ -1,11 +1,12 @@
 // The worker side of the ELEFAN Web Worker: runs one of the fits, `elefanRsa`, `elefanGa`,
-// `elefanSa` or `elefanGaBoot`, for each "start" message, posting "progress" after each step of
-// the fit (a cell of the grid, a generation, a temperature step; for the bootstrap, a
-// generation of a resample or a resample's fit), then "result" or "error" (types:
+// `elefanSa`, `elefanGaBoot` or `elefanSaBoot`, for each "start" message, posting "progress"
+// after each step of the fit (a cell of the grid, a generation, a temperature step; for a
+// bootstrap, a generation or temperature step of a resample, or a resample's fit), then
+// "result" or "error" (types:
 // elefan-protocol.d.ts; TECHNICAL.md, "Fitting in a Web Worker").
 //
-// The fit runs a step at a time (ElefanRsaRun, ElefanGaRun, ElefanSaRun, ElefanGaBootRun), returning to the
-// event loop between steps, so the worker reads a "stop" message during the fit: it then
+// The fit runs a step at a time (ElefanRsaRun, ElefanGaRun, ElefanSaRun, ElefanGaBootRun,
+// ElefanSaBootRun), returning to the event loop between steps, so the worker reads a "stop" message during the fit: it then
 // posts the result so far, as the fit's `progress` returning false would give. That needs no
 // SharedArrayBuffer, so it works on any static host (#59).
 //
@@ -19,6 +20,7 @@ const RUNS = {
   ga: "ElefanGaRun",
   sa: "ElefanSaRun",
   gaBoot: "ElefanGaBootRun",
+  saBoot: "ElefanSaBootRun",
 };
 
 /** How long the worker runs steps before it returns to the event loop, in milliseconds. */
