@@ -115,3 +115,11 @@ export function summarise(data: LoadedData): DataSummary {
     lastDate: dates[dates.length - 1] ?? "",
   };
 }
+
+/**
+ * The data in use, as the workspace reads it: the one seam between the load page (#22), which
+ * puts the data in the store, and the workspace (#23, #24), which only reads it.
+ */
+export function useLoadedData(): LoadedData | null {
+  return useAppStore((state) => state.data);
+}
