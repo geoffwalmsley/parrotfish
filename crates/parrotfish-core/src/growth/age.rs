@@ -15,6 +15,7 @@
 
 use super::vbgf::{VbgfParams, length_at_age};
 use crate::error::{Error, LookupTableError, Result};
+use crate::rnum;
 
 /// The most ages Rust puts in the lookup table: 10^7, 80 MB of ages and as much of lengths,
 /// about 10^4 years (R allows 2^31 - 1; TECHNICAL.md, "Input validation").
@@ -60,7 +61,10 @@ pub fn age_at_length(param: &VbgfParams, l: &[f64]) -> Result<Vec<f64>> {
     }
     if d == 1.0 && c == 0.0 {
         // res <- t0 - (log(1-L/Linf)/K)
-        return Ok(l.iter().map(|&l| t0 - (1.0 - l / linf).ln() / k).collect());
+        return Ok(l
+            .iter()
+            .map(|&l| t0 - rnum::c_log(1.0 - l / linf) / k)
+            .collect());
     }
 
     // Lsub <- L[is.finite(L) & L < Linf]
@@ -72,7 +76,7 @@ pub fn age_at_length(param: &VbgfParams, l: &[f64]) -> Result<Vec<f64>> {
     // tmax <- (t0 * K * D - log(1 - exp(D*log(max(Lsub)/Linf)))) / (K*D); 40 if not finite.
     // Scalars: C's exp and log.
     let tmax = lsub_max.map_or(f64::NAN, |m| {
-        (t0 * k * d - (1.0 - (d * (m / linf).ln()).exp()).ln()) / (k * d)
+        (t0 * k * d - rnum::c_log(1.0 - rnum::c_exp(d * rnum::c_log(m / linf)))) / (k * d)
     });
     let tmax = if tmax.is_finite() { tmax } else { 40.0 };
     // lookup_age <- seq((t0 - 1),(tmax+10),0.001)

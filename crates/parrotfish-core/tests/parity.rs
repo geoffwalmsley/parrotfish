@@ -1782,8 +1782,9 @@ fn port_matches_tropfishr() {
     for line in provenance.lines() {
         writeln!(summary, "# R reference: {line}").unwrap();
     }
-    // exp, sin and pow come from the platform's maths library, so the identical counts of
-    // VBGF depend on it.
+    // C's exp, log, sin, pow and log10 are glibc's on every platform: the system's on x86_64
+    // Linux with FMA and AVX2, the port (parrotfish_core's glibc module) elsewhere. Other
+    // functions (cos, tan, log1p, expm1, ...) come from the platform's maths library.
     let target_env = if cfg!(target_env = "gnu") {
         "-gnu"
     } else if cfg!(target_env = "musl") {
@@ -1793,11 +1794,21 @@ fn port_matches_tropfishr() {
     } else {
         ""
     };
+    #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+    let system =
+        std::arch::is_x86_feature_detected!("fma") && std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
+    let system = false;
     writeln!(
         summary,
-        "# Rust: {}-{}{target_env} (exp, sin and pow from its maths library)",
+        "# Rust: {}-{}{target_env} (C's exp, log, sin, pow and log10: {})",
         std::env::consts::ARCH,
         std::env::consts::OS,
+        if system {
+            "the system's glibc"
+        } else {
+            "glibc 2.39's, ported"
+        },
     )
     .unwrap();
     writeln!(

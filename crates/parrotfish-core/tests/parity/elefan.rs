@@ -279,7 +279,7 @@ pub(crate) fn check_elefan(case: &Case, dir: &Path) -> Result<Checked, String> {
             return Err(format!("evals.csv: '{row}'"));
         };
         let fit_no = i + 1;
-        // R's default K_range calls exp(), whose last bit depends on the maths library: CLOSE
+        // R's default K_range calls exp() (glibc's on every platform since #68): CLOSE
         if options.k_range.is_none() && e.cell.is_some() {
             default_k.check(&format!("fit {fit_no}: K"), e.par.k, k, &mut problems);
         }

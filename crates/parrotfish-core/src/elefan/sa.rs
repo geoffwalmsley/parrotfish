@@ -18,6 +18,7 @@ use crate::elefan::{
 };
 use crate::gensa::{BoxedClock, Clock, GENSA_SEED, GenSaControl, GenSaRun, GenSaStop, Objective};
 use crate::lfq::LfqData;
+use crate::rnum;
 
 /// One of `init_par`, `low_par` and `up_par`: a value per parameter, or `None` where the list
 /// has no entry, so `ELEFAN_SA`'s default applies.
@@ -386,7 +387,7 @@ impl<'a> ElefanSaRun<'a> {
         let par = to_par(&sa_fit.par);
         let final_res = data.fit(&par, fit_options)?;
         // phiL <- log10(pars$K) + 2 * log10(pars$Linf)
-        let phi_l = par.k.log10() + 2.0 * par.linf.log10();
+        let phi_l = rnum::c_log10(par.k) + 2.0 * rnum::c_log10(par.linf);
         Ok(ElefanSa {
             restructured: self.restructured,
             par,

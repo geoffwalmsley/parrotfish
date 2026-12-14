@@ -20,6 +20,7 @@ pub(crate) mod lbfgsb;
 
 use std::ops::ControlFlow;
 
+use crate::rnum::{c_exp, c_log, c_sin};
 use crate::rstats::gamma::lgammafn;
 use crate::{Error, Result};
 use lbfgsb::{Lbfgsb, Task};
@@ -442,7 +443,7 @@ impl YyGas {
                 if s <= 0.0 || s >= 1.0 {
                     continue;
                 }
-                let root = (-2.0 / s * s.ln()).sqrt();
+                let root = (-2.0 / s * c_log(s)).sqrt();
                 self.ranbyx = x * root;
                 let ranbyy = y * root;
                 self.usey = false;
@@ -638,17 +639,17 @@ where
         let q = self.qv;
         let temp = self.tem;
         let pi = 1f64.asin() * 2.0;
-        let fator1 = (temp.ln() / (q - 1.0)).exp();
-        let fator2 = ((4.0 - q) * (q - 1.0).ln()).exp();
-        let fator3 = ((2.0 - q) * 2f64.ln() / (q - 1.0)).exp();
+        let fator1 = c_exp(c_log(temp) / (q - 1.0));
+        let fator2 = c_exp((4.0 - q) * c_log(q - 1.0));
+        let fator3 = c_exp((2.0 - q) * c_log(2.0) / (q - 1.0));
         let fator4 = pi.sqrt() * fator1 * fator2 / (fator3 * (3.0 - q));
         let fator5 = 1.0 / (q - 1.0) - 0.5;
         let d1 = 2.0 - fator5;
-        let fator6 = pi * (1.0 - fator5) / (pi * (1.0 - fator5)).sin() / lgammafn(d1).exp();
-        let sigmax = (-(q - 1.0) * (fator6 / fator4).ln() / (3.0 - q)).exp();
+        let fator6 = pi * (1.0 - fator5) / c_sin(pi * (1.0 - fator5)) / c_exp(lgammafn(d1));
+        let sigmax = c_exp(-(q - 1.0) * c_log(fator6 / fator4) / (3.0 - q));
         let x = sigmax * self.gas.next(&mut self.rng);
         let y = self.gas.next(&mut self.rng);
-        let den = ((q - 1.0) * y.abs().ln() / (3.0 - q)).exp();
+        let den = c_exp((q - 1.0) * c_log(y.abs()) / (3.0 - q));
         x / den
     }
 
@@ -808,8 +809,8 @@ where
             self.ind_trace += 1;
             let s1 = f64::from(it_new);
             let s = s1 + 1.0;
-            let t1 = ((self.qv - 1.0) * 2f64.ln()).exp() - 1.0;
-            let t2 = ((self.qv - 1.0) * s.ln()).exp() - 1.0;
+            let t1 = c_exp((self.qv - 1.0) * c_log(2.0)) - 1.0;
+            let t2 = c_exp((self.qv - 1.0) * c_log(s)) - 1.0;
             self.tem = self.tem_sta * t1 / t2;
             self.step_record += 1;
             if self.step_record as i64 == i64::from(self.max_step) {
@@ -856,7 +857,7 @@ where
                     let pqa = if pqa1 < 0.0 {
                         0.0
                     } else {
-                        (pqa1.ln() / (1.0 - self.qa)).exp()
+                        c_exp(c_log(pqa1) / (1.0 - self.qa))
                     };
                     if r > pqa {
                         self.x = x_backup;

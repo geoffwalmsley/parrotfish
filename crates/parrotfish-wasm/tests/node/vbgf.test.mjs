@@ -1,7 +1,7 @@
 // vbgf and ageAtLength through the JavaScript API, against TropFishR's outputs in
 // reference/output/vbgf/ and ageatlength/, at the tiers of the Rust parity tests (TECHNICAL.md,
-// "Tolerance tiers"): the lengths and ages CLOSE (bit-identical where the maths library is
-// R's, see "Maths library"); R's stops as their kinds.
+// "Tolerance tiers"): the lengths and ages CLOSE (bit-identical: exp, sin and pow are glibc's
+// on every platform, see "Maths library"); R's stops as their kinds.
 //
 // Needs the Node.js build: `npm run build:node` in crates/parrotfish-wasm, then `npm test`.
 

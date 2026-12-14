@@ -1,7 +1,9 @@
 // The statistical acceptance of ELEFAN_SA (#10, option C; TECHNICAL.md, "ELEFAN_SA",
-// "Acceptance") through the JavaScript API, on WebAssembly, whose maths library is not glibc's:
-// there, a run of ELEFAN_SA leaves R's path within tens of evaluations, so the replays of R's
-// runs (rule 1) hold only in part. Rules 2 and 3, on the outcome, must hold, as in
+// "Acceptance") through the JavaScript API, on WebAssembly. Before #68 WebAssembly's maths
+// library was not glibc's, and a run left R's path within tens of evaluations; since #68 the C
+// library's functions are glibc's, ported to Rust, and the replays of R's runs (rule 1) hold:
+// 20 of 20 for each data set within PATH (measured 2026-12-15). They are reported, not
+// asserted. Rules 2 and 3, on the outcome, must hold, as in
 // crates/parrotfish-core/tests/parity/elefansa.rs:
 //
 // 2. From R's 20 starting values with seeds 1 to 100 (five per start), the median Rn_max is at

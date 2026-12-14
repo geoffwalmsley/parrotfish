@@ -6,9 +6,10 @@ Rust. R's GenSA always uses the seed 100377, fit_sa's default, so each run repla
 
 - On x86_64 Linux with glibc (R's platform, and CI's), EXACT, bit for bit: every score
   evaluated (score_trace), the estimates, phiL and Rn_max.
-- Elsewhere PATH: the maths library may differ from glibc's in the last bit, and a visiting step
-  that depends on it leaves R's path. The scores must be identical up to the first that
-  differs, the estimates, phiL and Rn_max within |python - r| <= 1e-6 |r| + 1e-12.
+- Elsewhere PATH. exp, log, sin, pow and log10 are glibc's on every platform (TECHNICAL.md,
+  "Maths library"), so the runs replay R's, but should a last bit differ a visiting step that
+  depends on it leaves R's path: the scores must be identical up to the first that differs,
+  the estimates, phiL and Rn_max within |python - r| <= 1e-6 |r| + 1e-12.
 - Everywhere: the number of evaluations, ncohort and agemax identical; whether R stops, and
   why.
 

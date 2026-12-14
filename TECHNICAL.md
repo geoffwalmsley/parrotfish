@@ -12,34 +12,34 @@ results or behaviour.
 | TropFishR | Rust | Status | Parity with R |
 | --- | --- | --- | --- |
 | `lfqRestructure` | `parrotfish_core::elefan::lfq_restructure` | Ported | 18/18 reference cases; every score bit-identical to R |
-| `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R on x86_64 Linux, 21188/21221 on aarch64 macOS |
-| `VBGF(param, L = L)` | `parrotfish_core::growth::age_at_length` | Ported: age at length, with the lookup table for `C != 0` or `D != 1` | 27/27 reference cases; 1268/1270 ages bit-identical to R on aarch64 macOS, the other two within 8 ulp |
+| `VBGF` | `parrotfish_core::growth::length_at_age` | Ported: length at age (not weight, `L0`, `na.rm`) | 26/26 reference cases; every length bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
+| `VBGF(param, L = L)` | `parrotfish_core::growth::age_at_length` | Ported: age at length, with the lookup table for `C != 0` or `D != 1` | 27/27 reference cases; every age bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
 | `lfqModify` | `parrotfish_core::lfq::lfq_modify` | Ported: `bin_size`, `aggregate`, a numeric `plus_group`, `minDate`, `maxDate`, `years`, `Lmin`, `Lmax` (not `par`, `vectorise_catch`, `lfq2`, the interactive and `"Linf"` plus groups) | 73/73 reference cases (13200 values); every mid-length, date and count bit-identical to R |
-| `catchCurve` | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive and its warning, `FM`; the age-based, cumulative and constant-parameter-system catch curves of age data (#51), with the selection ogive (#81); `boot` below (not `identify()`, the plot) | 85/85 reference cases (4977 values); every value bit-identical to R on x86_64 Linux, 4962/4977 on aarch64 macOS (the rest within 24 ulp) |
+| `catchCurve` | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive and its warning, `FM`; the age-based, cumulative and constant-parameter-system catch curves of age data (#51), with the selection ogive (#81); `boot` below (not `identify()`, the plot) | 85/85 reference cases (4977 values); every value bit-identical to R on x86_64 Linux, 4966/4977 on aarch64 macOS (the rest within 1.8e-15: its own `log` and `exp`, not routed through the port yet, #103) |
 | `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R on x86_64 Linux, 19080/19175 on aarch64 macOS (the rest within 3 ulp, 24 for one `pt` of 6.8e-10) |
-| `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R on x86_64 Linux, 5321/5324 on aarch64 macOS |
+| `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`); `ga_parallel` evaluates each generation in parallel with the same results | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
-| `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical on x86_64 Linux, 16631/16633 values on aarch64 macOS |
-| `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with`, `elefan_with_progress` | Ported, without plotting; the progress bar is a hook per cell (`elefan_with_progress`) | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R on aarch64 macOS but 13 `K` values of the default grid (1 ulp, `exp`) and 2 `phiL` (1 ulp, `log10`) |
+| `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical too |
+| `ELEFAN` | `parrotfish_core::elefan::elefan`, `elefan_with`, `elefan_with_progress` | Ported, without plotting; the progress bar is a hook per cell (`elefan_with_progress`) | 25/25 reference cases (6807 fits): every fit, score and estimate bit-identical to R (x86_64 Linux, aarch64 macOS; wasm32 for the values JavaScript gets) |
 | R's `optimize` (stats) | `parrotfish_core::roptim::optimize` | Ported (`Brent_fmin`) | 22/22 reference cases; every point evaluated and every result bit-identical to R |
 | R's `as.character` and `as.numeric` of doubles | `parrotfish_core::rformat::as_character`, `as_numeric` | Ported, with x86_64's `long double` arithmetic | 6/6 reference cases (2778 numbers); every string and number bit-identical to R |
-| GenSA's `GenSA()` (GenSA 1.1.15) | `parrotfish_core::gensa::gensa` | Ported: what `ELEFAN_SA` uses (`smooth`, `high.dim`; not `threshold.stop`, a constraint function, `simple.function`), with its L-BFGS-B | 10/10 reference cases: every point evaluated, the value, `par` and the count bit-identical to R on x86_64 Linux; on aarch64 macOS 3 runs part from R's path at a visiting step (`PATH`), with the same results |
-| `ELEFAN_SA` | `parrotfish_core::elefan::elefan_sa`, `elefan_sa_with` | Ported, without plots and messages | 15/15 reference cases: with GenSA's seed, every score evaluated and every estimate bit-identical to R on x86_64 Linux; on aarch64 macOS 5 runs part from R's path (`PATH`). Accepted by outcome over 60 R runs (see "ELEFAN_SA", "Acceptance") |
+| GenSA's `GenSA()` (GenSA 1.1.15) | `parrotfish_core::gensa::gensa` | Ported: what `ELEFAN_SA` uses (`smooth`, `high.dim`; not `threshold.stop`, a constraint function, `simple.function`), with its L-BFGS-B | 10/10 reference cases: every point evaluated, the value, `par` and the count bit-identical to R (x86_64 Linux, aarch64 macOS; `PATH` is the tier off x86_64 Linux) |
+| `ELEFAN_SA` | `parrotfish_core::elefan::elefan_sa`, `elefan_sa_with` | Ported, without plots and messages | 15/15 reference cases: with GenSA's seed, every score evaluated and every estimate bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32; `PATH` is the tier off x86_64 Linux). Accepted by outcome over 60 R runs (see "ELEFAN_SA", "Acceptance") |
 | `lfqResample` | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` | Ported (`sampSize`, `boot`'s seeds; not `lfq$raising`) | 15/15 reference cases (10840 values); every resampled count and generator state bit-identical to R |
-| `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample`; the summary `ElefanGaBoot::summary` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max`) and the summary (`maxDen`, `median`, `CI`, `multiCI`, `bootSummary` below), without `outfile` and the cluster | 10/10 reference cases (43216 values): each resample's data, estimates, generations and generator state, and the summary's `maxDen` and `multiCI`, bit-identical to R; `phiL`, `Rn_max`, `median` and `CI` bit-identical but 6 `phiL` (1 ulp, `log10`) on aarch64 macOS |
-| `ELEFAN_SA_boot` | `parrotfish_core::elefan::elefan_sa_boot`, `elefan_sa_boot_with`, `elefan_sa_boot_resample`; the summary `ElefanSaBoot::summary` | Ported: the fits of the resamples and the summary, without `outfile` and the cluster | 9/9 reference cases (33363 values): with GenSA's seed, each resample's data, generator state, every score of the first resample's search, the estimates and the summary bit-identical to R on x86_64 Linux; on aarch64 macOS one resample parts from R's path (`PATH`, `Linf` within 2.9e-9) and 33359/33363 values are bit-identical |
-| `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 13/13 reference cases (8908 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median` and `CI` bit-identical but 7 `phiL` (1 or 2 ulp, `log10`) on aarch64 macOS; the bandwidth matrix and the densities within 5.9e-12 (`KDE`) |
+| `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample`; the summary `ElefanGaBoot::summary` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max`) and the summary (`maxDen`, `median`, `CI`, `multiCI`, `bootSummary` below), without `outfile` and the cluster | 10/10 reference cases (43216 values): each resample's data, estimates, generations and generator state, and the summary's `maxDen` and `multiCI`, `phiL`, `Rn_max`, `median` and `CI` bit-identical to R |
+| `ELEFAN_SA_boot` | `parrotfish_core::elefan::elefan_sa_boot`, `elefan_sa_boot_with`, `elefan_sa_boot_resample`; the summary `ElefanSaBoot::summary` | Ported: the fits of the resamples and the summary, without `outfile` and the cluster | 9/9 reference cases (33363 values): with GenSA's seed, each resample's data, generator state, every score of the first resample's search, the estimates and the summary bit-identical to R (x86_64 Linux, aarch64 macOS; `PATH` is the tier off x86_64 Linux) |
+| `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 13/13 reference cases (8908 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median`, `CI` and `phiL` bit-identical; the bandwidth matrix and the densities within 2.2e-11 (`KDE`) |
 | ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 or 5 columns, no derivatives; exact, and binned for more than 1000 rows of 3 columns) | Through `bootSummary`'s cases (`KDE` tier) |
 | ks 1.15.3's univariate `kde(x)` (binned, on its grid of 401) with KernSmooth 2.23-26's `dpik`; R's `fft()` (stats) | `parrotfish_core::boot::kde_1d`; `kernsmooth` and `rstats::fft` (crate-private) | Ported: the path `bootUniSummary` takes (no derivatives, default grid, `binned = TRUE`); `fft()` of vectors and arrays whose dimensions are powers of two | Through `bootUniSummary`'s and `bootSummary`'s cases: bandwidth, grid and density bit-identical to R on x86_64 Linux; `fft()` of arrays by unit tests against R |
 | `bootUniSummary` (internal) | `parrotfish_core::boot::boot_uni_summary`, `BootUniSummary` | Ported: `maxDen` (the mode of `ks::kde()`), `median`, `CI` | 16/16 reference cases (9701 values); every value bit-identical to R on x86_64 Linux, 9616/9701 on aarch64 macOS (85 densities of one case within 4.3e-13, relative: `KDE`) |
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
-| `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6258/6291 on aarch64 macOS (the rest within 2.7e-15; `maxDen` of 8 of the 42 summaries from R's resamples, see "Kernel density") |
+| `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6290/6291 on aarch64 macOS (the other within 8.9e-16; `maxDen` of 1 of the 42 summaries from R's resamples, see "Kernel density") |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
 The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
@@ -53,8 +53,9 @@ package exposes the same in JavaScript (`LfqData`, `lfqCreate`, `readMeasurement
 `lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`, `catchCurveAge`,
 `lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`), with a Web Worker that
 runs any of the three fits off the main thread, and runs the same reference cases through
-JavaScript (see "WebAssembly API"); `ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by
-outcome, since wasm32's maths library is not glibc's (see "Maths library"). The bootstrap
+JavaScript (see "WebAssembly API"); `ELEFAN_SA`'s through JavaScript at `PATH`. Every value of
+these is bit-identical to R's on wasm32 but those that call functions the port does not cover
+(see "Maths library", #103). The bootstrap
 functions are not bound yet (#80; `ELEFAN_SA_boot`, #101).
 
 ## Repository layout
@@ -71,7 +72,13 @@ crates/
     src/wide.rs               the wide CSV layout (read_wide_csv)
     src/long.rs               the long CSV layout of measurements (read_long_csv)
     src/csvfile.rs            what the two CSV readers share: the csv reader's settings, an error's line
-    src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
+    src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double; C's exp, log, sin, pow, log10 (c_exp, ...)
+    src/glibc/                glibc 2.39's exp, log, pow, sin and log10 (FMA builds), ported: what rnum's c_* call off x86_64 Linux (LGPL-2.1-or-later)
+      exp.rs, log.rs, pow.rs  e_exp.c, e_log.c, e_pow.c (Arm's optimized-routines code)
+      sin.rs, branred.rs      s_sin.c with usncs.h, branred.c (IBM Accurate Mathematical Library)
+      log10.rs                e_log10.c (Sun)
+      *_data.rs, sincostab.rs their tables (e_exp_data.c, e_log_data.c, e_pow_log_data.c, sincostab.c)
+      tests.rs                glibc's results: special values, a digest, the system glibc on x86_64 Linux
     src/par.rs                the parallel feature: rayon's map, or a sequential one (see "Performance")
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
     src/ga.rs                 ga, GaRun: GA 3.2.5's genetic algorithm (ga.R and its C++ operators), whole or a generation at a time
@@ -452,9 +459,10 @@ so `D = 1` there.
    `MissingVbgfParameter` in the first case and `LookupTableUnsorted` in the second; for `C > 1`
    see "Input validation". No reference case; unit tests.
 
-Measured on the 27 cases (1270 ages), all within `CLOSE`: 1268 bit-identical on aarch64 macOS;
-one closed-form age 8 ulp off (`log`, near `t0`) and one interpolated age 2 ulp off (the
-VBGF's `exp` and `sin`; see "Maths library").
+Measured on the 27 cases (1270 ages), all within `CLOSE`: every age bit-identical on x86_64
+Linux, aarch64 macOS and wasm32 (2026-12-15). Before #68, on aarch64 macOS, one closed-form age
+was 8 ulp off (`log`, near `t0`) and one interpolated age 2 ulp off (the VBGF's `exp` and
+`sin`; see "Maths library").
 
 ## M_empirical
 
@@ -1424,14 +1432,16 @@ per data set:
 rule fails for R itself. R's 20 runs share one stream of draws, so their range understates
 the spread of the method. Of 100 runs of R's own algorithm from other starts, 22 to 23 land
 outside the widened range on synLFQ4 (2 to 4 on the others). The rule was therefore made
-relative to that control, and the median rule was kept. Measured 2026-12-09 on x86_64 Linux
-(the macOS figures in brackets where they differ):
+relative to that control, and the median rule was kept. Measured 2026-12-09 on x86_64 Linux;
+on aarch64 macOS the same (2026-12-15, since #68; before it, 13, 15 and 9 of the 20 runs
+replayed bit for bit, the rest within `PATH`, and R's algorithm from other starts put 78/100
+within synLFQ4's range):
 
 | Data | Replays bit for bit | Median `Rn_max`: Rust (100 runs), R (20), R's algorithm from other starts (100) | Within the widened range: Rust, R's algorithm from other starts |
 | --- | --- | --- | --- |
-| synLFQ5 | 20/20 (13/20; the rest within `PATH`) | 0.2782, 0.2755, 0.2751 | 99/100, 98/100 |
-| alba | 20/20 (15/20) | 0.6937, 0.6937, 0.6937 | 100/100, 96/100 |
-| synLFQ4 | 20/20 (9/20) | 0.5007, 0.5072, 0.5056 | 87/100, 77/100 (78/100) |
+| synLFQ5 | 20/20 | 0.2782, 0.2755, 0.2751 | 99/100, 98/100 |
+| alba | 20/20 | 0.6937, 0.6937, 0.6937 | 100/100, 96/100 |
+| synLFQ4 | 20/20 | 0.5007, 0.5072, 0.5056 | 87/100, 77/100 |
 
 On #10's rule as first written (one Rust seed per start, 20 runs), synLFQ5 and alba pass and
 synLFQ4 fails. With seeds 1 to 20, its median was 0.4950 against the rule's 0.4972 (R's median
@@ -1444,9 +1454,12 @@ from R's 20 starts and 0.5056 from 100 others. That is why the test runs five se
 and replaced once the control showed that R's own algorithm scores 77/100. Both results are
 reported in #13's pull request.
 
-Through JavaScript (wasm32), whose maths library replays few of R's runs, rules 2 and 3 are
-checked by `elefan_sa_statistics.test.mjs` (opt-in; see "Maths library" for its results), with
-the control share measured above.
+Through JavaScript (wasm32), rules 2 and 3 are checked by `elefan_sa_statistics.test.mjs`
+(opt-in), with the control share measured above. Measured 2026-12-15 (Node.js 24, a debug
+build), it gives what native Rust does: every replay of R's 20 runs within `PATH`, the medians
+0.2782, 0.6937 and 0.5007, and 99, 100 and 87 of 100 runs within the widened range. Before #68,
+when wasm32's maths library was musl's, it replayed 0, 10 and 0 of the 20 runs, with medians
+0.2778, 0.6937 and 0.5020 and the same shares within the range.
 
 ## GenSA::GenSA() (gensa)
 
@@ -1692,9 +1705,9 @@ evaluations and generator state are `EXACT`; its estimates, `phiL`, `Rn_max` and
 the first resample's search are `EXACT` on x86_64 Linux and `PATH` elsewhere; the summary is at
 `bootSummary`'s tiers, of R's fits where Rust's are not R's to the bit (`PATH`). Measured
 2026-12-15: on x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI) every one of the 33363
-values is bit-identical; on aarch64 macOS 33359 are: resample 4 of `sa_boot_example` (and of
-its parallel version) parts from R's path, its `Linf` within 2.9e-9 and `phiL` within 1.1e-9,
-relative. Breaking the port on purpose (fitting the data instead of the resample) fails all
+values is bit-identical, and on aarch64 macOS too since #68 (before it 33359: resample 4 of
+`sa_boot_example`, and of its parallel version, parted from R's path, its `Linf` within 2.9e-9
+and `phiL` within 1.1e-9, relative; see "Maths library"). Breaking the port on purpose (fitting the data instead of the resample) fails all
 six cases that fit. R takes about 10 s for the nine cases (in Docker on Apple silicon); the
 parity run takes 18 to 19 s in a debug build on an M-series Mac with or without the family,
 within its noise.
@@ -2459,7 +2472,7 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `fitcurves.test.mjs` | All 38 `lfqFitCurves` cases (659 parameter sets, and the curve points of the one-set cases), R's stops as their kinds |
 | `elefan_ga.test.mjs` | The `ELEFAN_GA` cases: everything the Rust test compares but the generator's state; `progress` sees each generation. `elefan_ga_defaults_synLFQ5` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1` (`npm run test:full`); the other 20 run in about 2 s |
 | `elefan_rsa.test.mjs` | All 25 `ELEFAN` cases at the tiers of `tests/parity/elefan.rs`: `scoreMat`'s names and the estimates' `Linf`, `K`, `C`, `ts`, `ncohort` and `agemax` `EXACT`; `scoreMat`, `tAnchor`, `phiL`, `RnMax`, and each cell's `ESP` and `tAnchor` (against R's last evaluation of the cell) `CLOSE`; R's stops as their kinds; `progress` sees every cell with the result's values. 0.9 s |
-| `elefan_sa.test.mjs` | The 15 `ELEFAN_SA` cases, each at `PATH` or by outcome (`OUTCOME`, see "Tolerance tiers"), and R's stops as their kinds. `sa_synlfq5_starts` and `sa_synlfq4_starts` run only with `PARROTFISH_FULL_PARITY=1`; the other 13 run in 1.8 s |
+| `elefan_sa.test.mjs` | The 15 `ELEFAN_SA` cases, each at `PATH` (see "Tolerance tiers"), and R's stops as their kinds. `sa_synlfq5_starts` and `sa_synlfq4_starts` run only with `PARROTFISH_FULL_PARITY=1`; the other 13 run in 1.8 s |
 | `elefan_sa_statistics.test.mjs` | Opt-in (`PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node`; 62 s): #10's rules 2 and 3 for `elefanSa` on wasm32 (see "ELEFAN_SA", "Acceptance") |
 | `lfq.test.mjs` | All 37 `lfqCreate` cases (each also from plain arrays) and all 73 `lfqModify` cases at the tiers of `tests/parity.rs`: the mid-lengths, dates and catch `EXACT`, bit for bit; R's stops as their kinds; the four cases where R returns no samples or length classes as `EmptySelection` or `PlusGroupAcrossSamples` |
 | `vbgf.test.mjs` | All 26 `VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE`, R's stops as their kinds; each also from a plain array with `null` for `NaN` |
@@ -2479,20 +2492,19 @@ Effect on results: on wasm32, all 18 `lfqRestructure` cases match R, and every `
 calls no maths library function but `sqrt`, which IEEE 754 rounds exactly everywhere. All 38
 `lfqFitCurves` cases and all 21 `ELEFAN_GA` cases match R at their tiers, with the estimates,
 solutions and populations bit-identical; scores and lengths differ in the last bits where the
-maths library does (see "Maths library"). All 25 `ELEFAN` cases match R at their tiers, with
-6445 of the 6447 values compared bit-identical (the other two within `CLOSE`). All 37
+maths library did before #68 (see "Maths library"); since #68 every value is bit-identical
+(5324 and 6008). All 25 `ELEFAN` cases match R at their tiers, with all 6447 values compared
+bit-identical (6445 before #68). All 37
 `lfqCreate` and 73 `lfqModify` cases match R, every value bit-identical (47914 and 13200): they
 call no maths library function. All 26 `VBGF` and 27 `VBGF(L = )` cases match R at `CLOSE`, with
-20178 of the 21221 lengths and 1175 of the 1270 ages bit-identical, the rest within 2.3e-14
-of R's, relatively (1.5e-8 of a length of 1.8e7, a fourth power before the anchor in
-`vbgf_d_quarter`), where wasm32's `exp`, `sin` and `pow` round otherwise than glibc's (measured
-2026-12-15, Node.js 24). All 33 `M_empirical` cases match R, every estimate bit-identical (464);
-all 85 `catchCurve` cases match R at `CLOSE`, with 4485 of the 4977 values bit-identical and the
-rest within 2.8e-14 absolutely: the points, through `log`, `exp` and the VBGF's inverse, and the
-fits and ogives built on them (measured 2026-12-15, Node.js 24). `ELEFAN_SA`
-parts from R's path on wasm32 in 11 of its 12 runs, and 5 of them end at other estimates, so
-they are accepted by outcome (see "Maths library" and "Tolerance tiers"; measured 2026-12-09,
-Node.js 24).
+all 21221 lengths and 1270 ages bit-identical (before #68, 20178 and 1175, the rest within
+2.3e-14 of R's, relatively, where musl's `exp`, `sin` and `pow` rounded otherwise than
+glibc's). All 12 `ELEFAN_SA` runs that do not stop follow R's path to the end, every one of
+their 7464 values bit-identical (before #68, 11 parted from it and 5 were accepted by outcome).
+All 33 `M_empirical` cases match R, every estimate bit-identical (464); all 85 `catchCurve`
+cases match R at `CLOSE`, with 4893 of the 4977 values bit-identical (4485 before #68) and the
+rest within 1.4e-14 absolutely: `catch_curve`'s own `log` and `exp`, not routed through the port
+yet (#103). Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
 
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
@@ -2945,10 +2957,11 @@ exactly 1), and every `stop()`.
 Measured on the 85 cases (4977 values: the re-binned classes and catch, points, lines, ogive),
 all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm`
 in Docker, measured 2026-12-15 at TropFishR f64e2c1), the confidence intervals included since
-`pt` is R's (#48); 4962 on aarch64 macOS. The others are within 24 ulp: `log`, `exp` and `sin` of Apple's libm (the points, and
-through them the fits and `Sobs`, where `dt` cancels, and the confidence intervals through
-`qt`: 2 of them in the age cases, `catchcurve_age_labels`, whose one residual degree of freedom
-takes `tanpi`); every re-binned mid-length and catch, and every age point, coefficient,
+`pt` is R's (#48); 4966 on aarch64 macOS (4962 before #68, when the VBGF's ages took Apple's
+`exp` and `sin`). The others are within 1.8e-15: 9 points of the cumulative catch curve
+(`catchcurve_goatfish_cumulative` and `_auto`, `catch_curve`'s own `log` and `exp`, still
+Apple's: #103) and 2 confidence intervals through `qt` in `catchcurve_age_labels`, whose one
+residual degree of freedom takes `tanpi`; every re-binned mid-length and catch, and every age point, coefficient,
 standard error, `r.squared`, Z and `FM`, is bit-identical.
 
 ## catchCurve with boot
@@ -3059,10 +3072,11 @@ data with a failed ogive and with knife-edge selection. R's runner reads `ccAuto
 result and `catchCurve_boot`'s `skip` by `trace()`. Every regression interval, skip reason and
 knife-edge flag is identical. Every value, `maxDen` of the 42 summaries included, is
 bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm` in Docker, as CI, measured
-2026-12-15); on aarch64 macOS 6258 of the 6291 are, the others within 2.7e-15 (`log` and `exp`
-of Apple's libm in the ages, as for `catchCurve`). `maxDen` is `EXACT`, but it moves with the
-last bits of its values (see "bootUniSummary", reproduced behaviour 1), so where a column of
-Rust's resamples is not R's to the bit (8 of the 42 summaries on aarch64 macOS), the test
+2026-12-15); on aarch64 macOS 6290 of the 6291 are (6258 before #68, when the ages took
+Apple's `exp`, `sin` and `log`), the other within 8.9e-16 (`catchCurve`'s own `log` and `exp`,
+#103). `maxDen` is `EXACT`, but it moves with the last bits of its values (see
+"bootUniSummary", reproduced behaviour 1), so where a column of Rust's resamples is not R's to
+the bit (1 of the 42 summaries on aarch64 macOS, `L75` of `ccboot_alba_year`; 8 before #68), the test
 compares `bootUniSummary` of R's column with R's `maxDen` instead, and the summary line names
 those columns. The family adds 0.25 s to the parity test (debug build, aarch64 macOS).
 
@@ -3133,8 +3147,9 @@ of a power of two is `Re(z)/P` exactly.
    position rounds to 401 exactly, and kept (in the last two points) when it rounds below. The
    counts then sum to `n - 1` while `dpik` divides by `n = length(x)`. Which way it goes
    depends on the last bits of the values: a value one ulp off moves the bandwidth and the grid
-   (8 of the 42 summaries of the `catchcurve_boot` cases on aarch64 macOS, where Rust's
-   resamples differ from R's in the last bits: "catchCurve with boot", "Parity"). Binning it
+   (8 of the 42 summaries of the `catchcurve_boot` cases on aarch64 macOS before #68, where
+   Rust's resamples differed from R's in the last bits; 1 since: "catchCurve with boot",
+   "Parity"). Binning it
    anyway fails 12 of the 16 `bootunisummary` cases and 12 of the 21 `catchcurve_boot` cases.
 2. **`symconv.1d` shifts the density one grid point up for an even `L`**: it places the counts
    from `round(N/2) + 1`, `N = 2L - 1`, and R's `round()` takes halves to even (`rnum::round`):
@@ -3349,6 +3364,18 @@ little faster without its hash map). The parallel times depend on the work per g
 batch: alba's generations (100 fits of under a microsecond) are too small to share among
 threads, and its `ELEFAN_GA` is slower with `parallel`; synLFQ5's are four times faster.
 
+#68's port of glibc's `exp`, `log`, `sin`, `pow` and `log10` (see "Maths library"), which
+aarch64 macOS now calls in place of Apple's libm, left the times where they were, measured
+2026-12-15 the same way against `main` (in brackets): `score_50` 35.2, 110 and 106 µs (36.5,
+119, 114), `elefan_ga_run` 4.82, 5.36 and 75.3 ms (4.91, 5.68, 79.0), `elefan_rsa` 3.00, 0.51
+and 4.59 ms (3.34, 0.54, 4.99). The port alone is slower than Apple's libm (`score_50` 65.7 µs
+on alba), and `c_pow(x, 1)`'s shortcut, which skips the VBGF's commonest `pow`, makes up for
+it. On x86_64 the port takes 2.2 to 2.9 times as long as glibc itself, where `mul_add` calls
+`fma()` without the `fma` target feature (Docker's emulation on the same Mac, for the ratio
+only): `elefan_rsa` 21.7 against 9.9 ms (alba), 3.44 against 1.42 (synLFQ4) and 28.8 against
+13.5 (synLFQ5), `score_50` 339 against 115 µs, 891 against 333 and 944 against 351. That is
+why x86_64 Linux with FMA and AVX2 keeps glibc's own functions, which give the same results.
+
 ## Parity testing
 
 ### Reference outputs
@@ -3394,38 +3421,36 @@ reference case and records here what changed.
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
-| `OUTCOME` | `elefansa` through JavaScript (wasm32) where a case fails `PATH` | The scores of the start and the first Markov chain (the first 2n + 1 evaluations) `CLOSE` to R's; `Rn_max` at least R's less 0.01 (#10's margin); `lfqFitCurves` of the estimates gives `fESP` equal to `Rn_max` |
 
 `gensa` and `elefansa` are `EXACT` on x86_64 Linux: there, every point GenSA evaluates, every
 score and every result is bit-identical to R (measured 2026-12-09, `rust:1.97.1-bookworm` in
 Docker, as CI). A search is chaotic: GenSA's visiting step calls `exp`, `log` and `sin`, and a
 last-bit difference in one visit, magnified by the heavy-tailed distribution and wrapped into
-the box, sends the search down another path from there. On aarch64 macOS that happens in 3 of
-the 10 `gensa` runs and 5 of the 15 `elefansa` cases (see "Maths library"), so off x86_64
-Linux the comparison is `PATH`. The results still agree: so far to within 8e-10, relative.
-`PATH` is weaker than `EXACT`, so CI (x86_64 Linux) is the gate. Two changes were tried on
+the box, sends the search down another path from there. Before #68 that happened on aarch64
+macOS in 3 of the 10 `gensa` runs and 5 of the 15 `elefansa` cases, and through JavaScript
+(wasm32) in 11 of the 12 `elefansa` runs. Since #68 those functions are glibc's on every
+platform (see "Maths library"), and every run replays R's on aarch64 macOS and wasm32 too. The
+comparison off x86_64 Linux stays `PATH`, for what the port does not cover (a compiler that
+contracted other arithmetic, a platform not measured): `PATH` is weaker than `EXACT`, so CI
+(x86_64 Linux) is the gate. Tightening it to `EXACT` everywhere is #104. Two changes were tried on
 2026-12-09: evaluating `f(x - e)` before `f(x + e)` in the gradient, and not copying the point
 into the state in `fObjective` (reproduced behaviours 3 and 4 of "GenSA::GenSA() (gensa)"). On
 x86_64 Linux each fails 9 of the 10 `gensa` cases and 11 of the 15 `elefansa` cases; the rest
-are R's errors and `maxit = 1`. On aarch64 macOS, at `PATH`, each still fails the same 11
+are R's errors and `maxit = 1`. On aarch64 macOS before #68, at `PATH`, each still failed the same 11
 `elefansa` cases, but only 1 `gensa` case (`gensa_step2`): the smooth test functions reach the
 same minimum, with the same counts, by another path.
 
-`OUTCOME` (#61) applies to the `elefansa` cases through JavaScript only, never to the Rust or
-Python tests. On wasm32 the maths library is a port of musl's, which rounds `exp`, `log`, `sin`
-and `pow` differently from glibc often enough that a run leaves R's path within 5 to 80
-evaluations (see "Maths library"), and 5 of the 12 runs then end at other estimates, which
-`PATH` rejects. `ELEFAN_SA` is accepted by outcome (#10, option C), and `OUTCOME` is that
-acceptance for one run: the options reached GenSA as R's did (the first chain's scores), the
-search did as well as R's, and the estimates score what the fit says. The statistical rules of
-"ELEFAN_SA", "Acceptance" are checked on wasm32 by an opt-in test (see there).
+An `OUTCOME` tier (#61) accepted `elefansa` runs through JavaScript that failed `PATH`: on
+wasm32 Rust's port of musl's libm left R's path within 5 to 80 evaluations, and 5 of the 12
+runs ended at other estimates. #68 removed it: every case through JavaScript now passes `PATH`,
+with every value bit-identical to R's (measured 2026-12-15, Node.js 24).
 
 These tiers are the acceptance criteria. A case may move to a looser tier only with an entry under
 "Differences between Rust and R" explaining why.
 
 `CLOSE` is not `EXACT` because R's own results differ between platforms in the last bits (see
-"Summation"), and the VBGF calls `exp`, `sin` and `pow`, whose last bit depends on the maths
-library (see "Maths library"). Its margin is wide on both sides: platform noise is about 1e-15,
+"Summation"), and the functions that call C's maths library (`rstats`, `catchCurve`, `ks`)
+depend on the platform's in the last bit, where it is not ported (see "Maths library"). Its margin is wide on both sides: platform noise is about 1e-15,
 while a real change of the algorithm shows up at 1e-2 or more. Moving step F's sums after the
 clearing of the -1 scores (`lfqRestructure`, reproduced behaviour 4) fails 15 of the 18 cases;
 leaving out the VBGF's `S(t0)` term fails 13 of the 26, and ignoring `t_anchor` 12. Storing
@@ -3466,8 +3491,9 @@ with eigen and singular value decompositions that are not LAPACK's (see "Kernel 
 "Differences"): R's own bandwidth moves by about 7e-12, relative, when one input moves by an
 ulp. Measured 2026-12-09 on aarch64 macOS, the largest difference of the exact estimators is
 2.2e-12 of the scale (`bootsummary_seasonalised`), 450 times inside the tier; densities differ
-by at most about 1e-11. The binned ones (`bootsummary_binned3`, 2026-12-15) are within 5.9e-12,
-170 times inside. `H[i, j]` is judged against `sqrt(H[i, i] H[j, j])`, the scale of its variances, because a
+by at most about 1e-11. The binned ones (`bootsummary_binned3`, 2026-12-15) are within 2.2e-11,
+45 times inside (5.9e-12 before #68: ks's `pow` is glibc's on aarch64 macOS since, and the
+search for the bandwidth lands a few ulp elsewhere). `H[i, j]` is judged against `sqrt(H[i, i] H[j, j])`, the scale of its variances, because a
 covariance near 0 has a large relative difference from a tiny absolute one (1.2e-10 relative
 in `bootsummary_alba_boot`, 1.1e-12 of its scale). `maxDen` and `multiCI` stay `EXACT`: they
 are values of the resamples, chosen by comparing densities, and Rust's densities keep R's order.
@@ -3492,15 +3518,11 @@ Every `rcounts` value, `ASP`, decimal year, `M_empirical` estimate, `lfqCreate` 
 value, and
 `rrandom`, `optimise` and `ascharacter` value is bit-identical to R, and so is every cell
 `lfqFitCurves` hits, and every `ELEFAN_GA` estimate, solution and population. Every `ELEFAN`
-fit, score and estimate is bit-identical to R on aarch64 macOS but 13 `K` values of the default
-grid and 2 `phiL` (see "Maths library"). Every `lfqResample` count, and every `ELEFAN_GA_boot`
-resample's data, estimates and generator state, is bit-identical to R; on aarch64 macOS 3 of
-its 42 `phiL` values are not (1 ulp), nor 3 `phiL` of its summaries. `bootSummary`'s `maxDen`
-and `multiCI` are R's; on aarch64 macOS 5 of its `phiL` values are not (1 ulp), and no value of
-the kernel density is (`KDE`). The VBGF's lengths, and
-`lfqFitCurves`'s lengths, relative ages and scores, are all bit-identical on x86_64 Linux; on aarch64 macOS 21188 of 21221 VBGF
-lengths, 5321 of 5324 `lfqFitCurves` values and 16631 of 16633 `ELEFAN_GA` values are (see
-"Maths library"). The
+fit, score and estimate is bit-identical to R, and so is every `lfqResample` count, every
+`ELEFAN_GA_boot` resample's data, estimates, generator state and `phiL`, and `bootSummary`'s
+`maxDen`, `multiCI`, `median` and `CI`, but no value of its kernel density (`KDE`). The VBGF's
+lengths and ages, and `lfqFitCurves`'s lengths, relative ages and scores, are all bit-identical
+on x86_64 Linux, aarch64 macOS and wasm32 (since #68; see "Maths library"). The
 summary reports the identical values per case and per family, the platform Rust ran on and, for
 the VBGF, the largest difference in units in the last place and as a share of `CLOSE`'s
 margin. A fall in an
@@ -3560,160 +3582,120 @@ measured on an aarch64 R).
 
 ### Maths library
 
-R's `exp`, `sin` and `pow` come from the C library: glibc 2.39 in the reference image (Ubuntu
-24.04, x86_64). Rust's `f64::exp`, `f64::sin` and `f64::powf` call the platform's C library on
-native targets (glibc on Linux, Apple's libm on macOS) and a Rust port of musl's libm on wasm32.
-Two libraries can round a result differently in the last bit. In the VBGF, that difference grows
-where `1 - exp(...)` cancels (ages near `t0`), and through `^ (1/D)`.
+R's `exp`, `log`, `sin`, `pow` and `log10` come from the C library: glibc 2.39 in the reference
+image (Ubuntu 24.04, x86_64). There glibc's IFUNC resolver picks the builds compiled with
+`-mfma -mavx2` (`__exp_fma`, `__log_fma`, `__pow_fma`, `__sin_fma`; `log10` has no FMA build
+and calls `log`), because the processor (and Docker's emulation) has FMA and AVX2. Other C
+libraries round some results differently in the last bit: Rust's `f64::exp` and the others call
+the platform's C library on native targets (Apple's libm on macOS) and a Rust port of musl's
+libm on wasm32. In the VBGF that difference grows where `1 - exp(...)` cancels (ages near
+`t0`); in GenSA one different visit sends the search down another path (see "Tolerance
+tiers").
 
-Effect, measured 2026-11-24 on the 26 VBGF cases (21221 lengths), all within `CLOSE`:
+So `parrotfish_core` has its own port of those five functions from glibc 2.39 (#68),
+crate-private, in `src/glibc/`: `exp`, `log` and `pow` from Arm's optimized-routines code in
+glibc (`e_exp.c`, `e_log.c`, `e_pow.c` and their tables), `sin` from the IBM Accurate
+Mathematical Library (`s_sin.c`, `sincostab.c`, `branred.c`) and `log10` from Sun's `e_log10.c`.
+It follows the FMA builds: each multiply-add that GCC fused in `libm.so.6` of the reference
+image (read from its disassembly) is an `f64::mul_add`, which rounds once on every target
+(software on wasm32), and every other operation is unfused. The tables (`exp_data.rs`,
+`log_data.rs`, `pow_log_data.rs`, `sincostab.rs`) and 25 constants were checked against the
+bytes of the reference image's `libm.so.6`. The port sets no `errno` and supports only
+round-to-nearest, as R uses.
 
-| Rust on | Lengths bit-identical to R | Largest difference |
-| --- | --- | --- |
-| x86_64 Linux, glibc 2.39 (as CI) | 21221/21221 | none |
-| aarch64 macOS | 21188/21221 | Relative 7.1e-15 (45 ulp), at lengths near 0 where `1 - exp(...)` cancels; at most 0.17% of `CLOSE`'s margin |
-| wasm32 (musl's libm) | Not measured directly (the VBGF is not bound to JavaScript); see `lfqFitCurves`'s curve points below | Relative 1.4e-14 (`lfqFitCurves`'s lengths) |
+`rnum::c_exp`, `c_log`, `c_sin`, `c_pow` and `c_log10` are C's functions as the ported R code
+calls them (`rnum::exp`, `sin` and `pow`, R's vector `exp()`, `sin()` and `^`, call them in
+turn). On x86_64 Linux with glibc and a processor with FMA and AVX2 they call the C library,
+which gives glibc's FMA results; everywhere else (macOS, wasm32, other Linux targets, an x86_64
+processor without FMA) they call the port. The port costs 2.2 to 2.9 times the C library's time
+in `elefan_rsa` and `score_50` on x86_64 (emulated, see "Benchmarks"), where `mul_add` calls
+`fma()` without the `fma` target feature, so R's platform keeps its C library.
 
-`M_empirical` (`exp`, `log`, `log10`, `pow`) rounds its estimates to 3 decimals, which hides
-such last-bit differences unless one falls on a rounding boundary: its 464 estimates are
-bit-identical to R on x86_64 Linux and on aarch64 macOS (measured 2026-12-09).
+`c_pow(x, 1)` returns `x` without a call, on every target. The VBGF's `^(1/D)` with `D = 1`
+makes it the commonest call by far, and the port takes 1.8 times as long in the score without
+it. glibc computes it as `exp(1 * log(x))` with an error before the last rounding under 0.01
+ulp, so it returns `x`: no argument tried gives anything else (2e8 random arguments through the
+reference image's glibc, 1e9 and every power of two and its neighbours through the port;
+`glibc::tests::pow_of_x_and_1_is_x`).
 
-`lfqFitCurves` adds C's `log` (the default `agemax`) and `pow` (`fESP = 10^(ESP/ASP)/10`) to
-the VBGF's. Effect, measured 2026-12-09 on its 38 cases (5324 lengths, relative ages and
-scores), all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36, in Docker;
-CI's glibc 2.39 is in the CI run's summary); on aarch64 macOS 5321/5324, two lengths (VBGF, at
-most 1.4e-14) and one `fESP` (1 ulp, from `pow`). The cells hit are identical on both: no
-length falls within a maths-library rounding of a bin limit in these cases. One that did would
-move a whole score in or out of `ESP`; `log` could likewise move the default `agemax` only where
-`ceiling` meets a whole number.
+Checks (`src/glibc/tests.rs`, measured 2026-12-15):
 
-On wasm32 (Rust's port of musl's libm), measured 2026-12-09 through JavaScript (Node.js 24,
-see "WebAssembly API"): 5205 of the 5324 values are bit-identical, all within `CLOSE`. The
-lengths differ by at most 1.4e-14 and the scores by at most 5.6e-17 (`pow`); the cells hit,
-`agemax`, `ncohort` and the curve times are identical.
+- Against the reference image's glibc 2.39, every argument the ported R code passes to the five
+  functions in the reference cases (about 16 million, traced in R on x86_64), and 5 million
+  random arguments over every branch, special values included: no result differs.
+- `port_is_bit_identical_to_the_system_glibc` compares 40,000 arguments per function with the
+  C library's on x86_64 Linux with FMA and AVX2 (CI; skipped without them). It passes on glibc
+  2.36 (`rust:1.97.1-bookworm`) and 2.39 (the reference image), in Docker.
+- `port_gives_glibcs_results_on_this_platform` checks the same results' digest on every
+  platform the tests run on, so the port cannot drift from glibc's on macOS or wasm32 unseen.
+- Breaking one fused operation on purpose (the last `scale + scale * tmp` of `exp` unfused)
+  makes 204 of the traced results differ.
 
-`ELEFAN_GA` adds C's `log10` (`phiL`) to `lfqFitCurves`'s. The GA itself calls no maths
-function (`+ - * /` only, as `rrandom`), and the fitness reaches its draws only through
-comparisons and the selection probabilities. Effect, measured 2026-12-09 on its 21 cases
-(16633 values): every value bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm`
-in Docker); on aarch64 macOS 16631/16633: `phiL` of `elefan_ga_no_crossover` (1 ulp, from
-`log10`) and one fitness value of `elefan_ga_example_seed42` (5.6e-17, from `pow`). The
-estimates, solutions, populations and draws are identical on both. A last-bit difference could
-change a run only by moving a growth curve across a bin limit or by changing which of two
-individuals scores higher; neither happens in these cases. If one does, the trace diverges from
-that generation, and #10's answer 2 applies: investigate, record it here, replace the seed.
-On wasm32, measured 2026-12-09 through JavaScript on all 21 cases: the estimates, bounds,
-`ncohort`, `agemax`, generations, solutions and populations are identical to R, and 5905 of
-the 6008 values compared (the generator's state is not exposed to JavaScript) are
-bit-identical: the others are fitness values (`pow`, at most 1.1e-16) and `phiL` (`log10`,
-4.4e-16), all within `CLOSE`. The estimates of the two default runs timed in "Fitting in a Web
-Worker" are identical to R in Chrome 158 and Firefox 140 too.
+Before the port, measured 2026-12-15 on the traced arguments: wasm32's musl port rounds 9.8% of
+`exp`'s, 7% of `log`'s and 3% of `sin`'s otherwise than glibc, `pow`'s 0.03% to 0.09% (1.6% in
+the VBGF); Apple's libm 0.2% of `exp`'s, 0.1% to 0.2% of `log`'s, about 4% of `sin`'s and almost
+no `pow`. Every difference was 1 ulp. #68's issue has the counts per family.
 
-`ELEFAN` adds C's `exp` for its default `K` grid, `exp` and `sin` in the cross method's
-lookup, and `log10` for `phiL`, to `lfqFitCurves`'s. Effect, measured 2026-12-09 on its 25 cases
-(36598 values), all within `CLOSE`: on aarch64 macOS 36583 are bit-identical; 13 of the 1486 fits
-with a `K` of the default grid (one `K`, 6.579332246575685 against R's 6.579332246575686) and the
-`phiL` of the two seasonal cross cases (3.5282737771670436 against 3.528273777167044) differ. That `K` still gives the same `t_anchor`, `ESP` and
-estimates. A `K` one unit off could in principle move `optimise` to another point; none does in
-these cases. The cross method's anchor is chosen by comparing lengths, so a length within a
-rounding of a tie between two anchors could pick the other one.
+Effect, measured 2026-12-15 (`cargo test --workspace` on aarch64 macOS; Node.js 24 for wasm32,
+with `PARROTFISH_FULL_PARITY=1`). On x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI)
+nothing changed: every value of every family is bit-identical to R, but `bootSummary`'s kernel
+density (`KDE`).
 
-`gensa` calls `exp`, `log` and `sin` at every visit (`visita`), and `ELEFAN_SA` adds
-`lfqFitCurves`'s and `log10` for `phiL`. Rust's `ran2`, `yyGas` (`sqrt`, `log`) and L-BFGS-B
-(`sqrt`) follow GenSA's C. Effect, measured 2026-12-09: on x86_64 Linux (glibc 2.36,
-`rust:1.97.1-bookworm` in Docker) every value of the 10 `gensa` and 15 `elefansa` cases, and
-all 60 of R's statistical runs, are bit-identical to R. On aarch64 macOS a visit differs in the
-last bit at some step, and the search parts from R's path there. In `gensa` that happens at
-evaluation 68 of 142 (`gensa_quad2`), 53 of 67 and 385 of 386. In `elefansa` it happens at 33
-of 1307, 96 of 1223, 645 of 700 and 1710 of 2123, in the replay of `sa_synlfq4_starts`'s first start (seen in its result, as the 20-run cases keep no trace), and in 23 of the 60 statistical runs. The
-counts of evaluations are the same, the results agree to within 8e-10 (relative), and `phiL`
-differs by 1 ulp (`log10`) in two cases whose paths do not part. That is the `PATH` tier.
-
-On wasm32 (Rust's port of musl's libm), measured 2026-12-09 through JavaScript (Node.js 24,
-#61). `ELEFAN`: all 25 cases match R at their tiers, and 6445 of the 6447 values compared are
-bit-identical; the other two are a `t_anchor` or `ESP` of one cell (4.4e-16). `ELEFAN_SA`:
-musl's `exp`, `log`, `sin` and `pow` differ from glibc's far more often than Apple's do, so 11
-of the 12 runs that do not stop part from R's path (only `sa_synlfq5_maxit1`, one evaluation,
-does not): at evaluation 5 (`sa_alba_null_init`, `sa_synlfq4_example`, where `pow` makes a
-score of the first chain differ in the last bit), 15 (`sa_synlfq5_test_bounds`,
-`sa_synlfq5_nbstop`, `sa_synlfq5_restart`), 31 (`sa_synlfq5_defaults`), 63
-(`sa_alba_defaults`) and 80 (`sa_alba_options`), and in the replays of the three cases with 20
-starts. Six still end within `PATH`. Five do not, and pass `OUTCOME` (see "Tolerance tiers"):
-`sa_alba_null_init`, `sa_synlfq4_example` and `sa_synlfq4_starts` reach R's `Rn_max` at
-other estimates, and `sa_synlfq5_defaults` and `sa_synlfq5_starts` a higher one (0.2610 and
-0.2744, R 0.2565 and 0.2636). Over #10's statistical runs, on a release build (62 s; opt-in,
-`elefan_sa_statistics.test.mjs`):
-
-| Data | Runs within `PATH` of R's (of 20) | Median `Rn_max`, wasm32 (R) | wasm32 runs within R's widened range (R's own control) |
+| Family | aarch64 macOS before the port | aarch64 macOS now | wasm32 now |
 | --- | --- | --- | --- |
-| synLFQ5 | 0 | 0.2778 (0.2755) | 99/100 (98) |
-| alba | 10 | 0.6937 (0.6937) | 100/100 (96) |
-| synLFQ4 | 0 | 0.5020 (0.5072) | 87/100 (77) |
+| VBGF | 21188/21221 (45 ulp at most) | 21221/21221 | 21221/21221 |
+| `VBGF(L = )` | 1268/1270 | 1270/1270 | 1270/1270 |
+| `lfqFitCurves` | 5321/5324 | 5324/5324 | 5324/5324 |
+| `ELEFAN_GA` | 16631/16633 | 16633/16633 | 6008/6008 (the values JavaScript gets) |
+| `ELEFAN` | 36583/36598 | 36598/36598 | 6447/6447 |
+| `GenSA` | 6976/7016 (3 runs part from R's path) | 7016/7016 | not bound |
+| `ELEFAN_SA` | 7497/7513 (5 runs part) | 7513/7513 | 7464/7464 (12 of 12 runs on R's path) |
+| `ELEFAN_GA_boot` | 43210/43216 | 43216/43216 | not bound |
+| `ELEFAN_SA_boot` | 33359/33363 (1 resample parts from R's path) | 33363/33363 | not bound |
+| `bootSummary` | 7096/8908 | 7103/8908 (the rest `KDE`) | not bound |
+| `catchCurve` | 4962/4977 | 4966/4977 | 4893/4977 (4485 before) |
+| `catchCurve(boot = )` | 6258/6291 | 6290/6291 | not bound |
+| `pt`, `qt`, `pbeta` | 19080/19175 | 19080/19175 | not bound |
+| `bootUniSummary` | 9616/9701 | 9616/9701 | not bound |
 
-So `elefanSa` meets #10's rules 2 and 3 as native Rust does: its runs are as good as R's,
-though few retrace them. Matching R's path on wasm32 would need glibc's `exp`, `log`, `sin` and
-`pow` in Rust for that target (#68).
+Every `rrandom`, `M_empirical`, `lfqCreate`, `lfqModify`, `optimise` and `ascharacter` value was
+bit-identical before and still is. All 60 of R's statistical `ELEFAN_SA` runs now replay bit
+for bit on aarch64 macOS too (before: 13, 15 and 9 of 20), and through JavaScript (before: 0,
+10 and 0 of 20; see "ELEFAN_SA", "Acceptance").
 
-`ELEFAN_GA_boot` adds nothing to `ELEFAN_GA`'s maths: `lfqResample` uses `+ - * /`, R's
-`sum()` and the generator. Its summary (`bootSummary`) adds `log10` (`phiL`), `log` and `exp`.
-Effect, measured 2026-12-09 on its 10 cases (43216 values): on aarch64 macOS 43210 are
-bit-identical; three `phiL` of the resamples differ by 1 ulp (`log10`), two in `boot_defaults`
-and one in `boot_fixed_t_anchor`, and so do three `phiL` of the summaries (`median`, `CI`) of
-the same two cases. The `bootsummary` cases: 7 `phiL` values (`maxDen`, `CI` or `multiCI`) differ
-by 1 or 2 ulp, in 6 of the 13 cases (measured 2026-12-15). The binned density (`bootsummary_binned3`) adds
-`fft()`'s `sin` and `cos` and `log2`; given R's bandwidth matrix it is bit-identical to R's on
-aarch64 macOS too (see "Kernel density" under "Differences"). The data, estimates, generations and states of
-every resample are identical. CI's x86_64 Linux run reports its own count in the summary.
+What is left on aarch64 macOS comes from functions not ported, which `rstats`,
+`mortality::catch_curve`, `ks` and `kernsmooth` still call from the platform: `catchCurve`'s
+11 (its own `log` and `exp`, in the cumulative catch curve: at most 1.8e-15), `catchCurve(boot
+= )`'s 1, `pt`, `qt` and `pbeta`'s 95 (`exp`, `log`, `log1p`, `expm1`, `pow`, `sin`, `cos`,
+`tan`; most within 2 ulp, the largest 24 ulp for one `pt` of 6.8e-10, `pt_summary_lm`), and
+`bootUniSummary`'s 85 densities of `bootuni_rounded` (`dnorm`'s `exp`, `fft()`'s `sin` and
+`cos`; within 4.3e-13, relative: `KDE`, with `maxDen`, `h` and the grid identical). Through
+`catchCurve`, 1 of the `catchcurve_boot` cases' 42 `bootUniSummary` summaries has resamples
+that differ from R's in the last bits on aarch64 macOS (`L75` of `ccboot_alba_year`; before
+#68, 8, and 4 of their `maxDen` from Rust's own resamples were not R's, `L50` of
+`ccboot_alba_robust` by 9.1e-5); the parity test compares `bootUniSummary` of R's resamples
+there. `rstats::gamma::libm_lgamma`
+ports glibc's `lgamma`, which Rust has not, on its platform's `ln`. All within their tiers;
+routing them through the port too is #103.
 
-`ELEFAN_SA_boot` adds `lfqResample` to `ELEFAN_SA`'s maths, so each resample's search is as
-sensitive to the maths library as an `elefansa` run. Effect, measured 2026-12-15 on its 9 cases
-(33363 values): on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm` in Docker) all are
-bit-identical; on aarch64 macOS 33359 are, and resample 4 of `sa_boot_example` (and of
-`sa_boot_example_parallel`) parts from R's path (`PATH`): `Linf` within 2.9e-9 and `phiL` within
-1.1e-9, relative, with the same `K`, `t_anchor`, `Rn_max`, `ncohort` and evaluations.
+`M_empirical` (`exp`, `log`, `log10`, `pow`) rounds its estimates to 3 decimals, so its 464
+estimates were bit-identical everywhere before the port too. `rrandom` calls the maths library
+once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced behaviour 6), which depends on the
+library only where `log2(n)` is within rounding of an integer, for `n` above about 2^48.
 
-`rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
-behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
-integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
-`rrandom` cases are bit-identical on aarch64 macOS too.
-
-`age_at_length` adds C's `log` (closed form) and the VBGF's `exp` and `sin` (its lookup
-table), and `catch_curve` `log` and `exp`. Effect, measured 2026-12-09 on aarch64 macOS, all
-within `CLOSE`: 1268 of 1270 ages and 4274 of 4301 catch curve values bit-identical; the
-largest differences 8 ulp (an age near `t0`) and 24 ulp (`Sobs`, where `dt` subtracts nearly
-equal ages). The x86_64 Linux counts are in CI's parity summary.
-
-`pt`, `qt` and `pbeta` (`rstats`) call `exp`, `log`, `log1p`, `expm1`, `pow`, `sqrt`, `sin`,
-`cos` and `tan` (`qt`'s `tanpi` for `df = 1`), and the C library's `lgamma`, which Rust has not:
-`rstats::gamma::libm_lgamma` ports glibc's, so on Linux it rounds as R's does, and elsewhere it
-inherits the platform's `ln`. Effect, measured 2026-12-09 on the 21 `tdist` cases (19175
-values), all within `CLOSE`: every value bit-identical on x86_64 Linux (glibc 2.36,
-`rust:1.97.1-bookworm` in Docker); on aarch64 macOS 19080/19175, most within 2 ulp (`qt` for
-`df = 1` through `tan`, Newton steps that stop one step apart), the largest 3 ulp for `pbeta`
-and 24 ulp for one `pt` of 6.8e-10 (`pt_summary_lm`). On wasm32 the functions come from musl's
-libm (not measured: not bound to JavaScript yet). catchCurve's confidence intervals follow:
-all bit-identical on x86_64 Linux.
-
-`bootUniSummary`'s kernel density (`ks::kde_1d`) calls `exp` (`dnorm`), `pow` (`dpik`'s
-roots), `sqrt`, `log` and `log2` (the padding), and `sin` and `cos` (`fft()`'s rotation
-factors). Effect, measured 2026-12-15 on the 16 `bootunisummary` cases (9701 values): every
-value bit-identical on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm` in Docker); on aarch64
-macOS 9616, the other 85 densities of `bootuni_rounded` within 4.3e-13, relative (`KDE`), with
-`maxDen`, `h` and the grid identical. `maxDen` also follows the last bits of its values
-(`bootUniSummary`, reproduced behaviour 1): of the `catchcurve_boot` cases' 42 summaries, 8 have
-resamples that differ from R's in the last bits on aarch64 macOS, and 4 of their `maxDen`,
-from Rust's own resamples, are not R's: `L50` of `ccboot_alba_robust` by 9.1e-5 (the bandwidth
-and the grid moved), Z of `ccboot_alba_agerange`, `ccboot_alba_knife_edge` and
-`ccboot_seasonal` in the last bits (the grid's ends moved). The parity test compares `bootUniSummary` of R's resamples there;
-on x86_64 Linux, where the resamples are R's, every `maxDen` is.
+A last-bit difference could still change a fit where a length falls within a rounding of a bin
+limit (a whole score in or out of `ESP`), where `ceiling` of the default `agemax` meets a whole
+number, or where two individuals of the GA, or two anchors of the cross method, tie. None does
+in the cases, and with the port there is no such difference left in these functions.
 
 **Optimised builds and `10^x`.** LLVM rewrites `powf(10.0, y)` as `exp10(y)` when it optimises
 and the target's C library has `exp10` (glibc, Apple's libm). `exp10` is a different function
 and can round differently from `pow`: before #14, a release build (`cargo test --release`, the
 Python wheel) on aarch64 macOS matched R in 5319 of the 5324 `lfqFitCurves` values, two fewer
-than a debug build, through `fESP = 10^(ESP/ASP)/10`. `rnum::pow` now passes the base through
-`std::hint::black_box`, so the C library's `pow` is called whatever the base, and release and
-debug builds give the same parity summary.
+than a debug build, through `fESP = 10^(ESP/ASP)/10`. `rnum::c_pow` passes the base of the C
+library's `pow` through `std::hint::black_box`, so it is called whatever the base, and release
+and debug builds give the same parity summary; the port is plain Rust, which LLVM does not
+rewrite.
 
 ### Linear algebra
 
@@ -3761,8 +3743,9 @@ which only compare densities, are identical to R in every case (`KDE` tier, "Tol
 The binned estimators (`bootsummary_binned3`, 1100 resamples, measured 2026-12-15 on aarch64
 macOS) inherit the same source: the sphered data, and so the binning grid, differ from R's by
 up to 2.6e-14, relative; the binned fourth-order functional by 3.2e-13; the bandwidth matrix
-and the densities at the resamples by at most 5.9e-12 (`KDE`). Given R's bandwidth matrix,
-Rust's binned density at all 1100 resamples is bit-identical to R's: the binning, the kernel on
+and the densities at the resamples by at most 2.2e-11 (`KDE`; 5.9e-12 before #68, when ks's `pow`
+was Apple's). Given R's bandwidth matrix,
+Rust's binned density at all 1100 resamples is bit-identical to R's (measured before #68): the binning, the kernel on
 the grid, `fft()` of the arrays and the interpolation add no difference of their own there.
 `maxDen` and `multiCI` are identical.
 
@@ -4148,6 +4131,13 @@ is followed), and the decisions taken for the ports still to come.
   `test:browser`), `npm run typecheck` and `npm run build` (`tsc -b`, then `vite build` into
   `web/dist/`, git-ignored; `npm run preview` serves it with its Content-Security-Policy).
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
+  `parrotfish-core`'s `src/glibc/` is ported from the GNU C Library 2.39 (`sysdeps/ieee754/dbl-64/`),
+  which is under the LGPL 2.1 or later: Copyright (C) 2018-2024 Free Software Foundation, Inc.
+  (`exp`, `log`, `pow`, from Arm's optimized-routines), Copyright (C) 2001-2024 Free Software
+  Foundation, Inc. (`sin`, `branred`: IBM Accurate Mathematical Library), and Copyright (C) 1993
+  by Sun Microsystems, Inc. (`log10`, with Sun's permission notice). Section 3 of the LGPL 2.1
+  lets that code be used under the GNU GPL instead, so it is part of this GPL-3.0 work;
+  `src/glibc/mod.rs` keeps the notices.
 
 ### Continuous integration
 
