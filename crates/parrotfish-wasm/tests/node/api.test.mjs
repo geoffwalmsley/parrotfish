@@ -84,6 +84,10 @@ test("errors of the core carry its kind and message", () => {
     ["length,15/01/2024\n10.5,1\n", 1],
     ["length,2024-01-15\n10.5,1\n11.5,x\n", 3],
     ["length,2024-01-15,2024-02-15\n10.5,1,2\n11.5,1\n", 3],
+    // The file's line with CRLF line ends and after blank lines (#90)
+    ["length,2024-01-15\r\n10.5,1\r\n11.5,x\r\n", 3],
+    ["length,2024-01-15,2024-02-15\n10.5,1,2\n\n11.5,1\n", 4],
+    ["length,2024-01-15,2024-02-15\r\n\r\n10.5,1,2\r\n11.5,1\r\n", 4],
   ]) {
     assert.throws(
       () => pf.LfqData.fromCsv(csv),

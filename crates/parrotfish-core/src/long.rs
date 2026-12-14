@@ -17,24 +17,24 @@ use std::io::Read;
 
 use chrono::NaiveDate;
 
+use crate::csvfile::CsvFile;
 use crate::error::{Error, Result};
 use crate::lfq::Measurements;
 
 /// Reads measurements in the long layout. Checks its structure (the columns, dates and numbers
 /// that parse) but not its values.
 pub fn read_long_csv(reader: impl Read) -> Result<Measurements> {
-    let mut rdr = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .trim(csv::Trim::All)
-        .from_reader(reader);
+    let file = CsvFile::read(reader)?;
+    let mut rdr = file.reader();
 
-    let header = rdr.headers().map_err(csv_error)?.clone();
+    let header = rdr.headers().map_err(|e| file.error(&e))?.clone();
+    let header_line = file.line(header.position());
     let column = |name: &str| -> Result<Option<usize>> {
         let mut found = header.iter().enumerate().filter(|&(_, h)| h == name);
         let first = found.next().map(|(i, _)| i);
         if found.next().is_some() {
             return Err(Error::Csv {
-                line: 1,
+                line: header_line,
                 message: format!("the header has two columns named '{name}'"),
             });
         }
@@ -42,7 +42,7 @@ pub fn read_long_csv(reader: impl Read) -> Result<Measurements> {
     };
     let required = |name: &str| -> Result<usize> {
         column(name)?.ok_or_else(|| Error::Csv {
-            line: 1,
+            line: header_line,
             message: format!("the header has no column named '{name}'"),
         })
     };
@@ -54,8 +54,8 @@ pub fn read_long_csv(reader: impl Read) -> Result<Measurements> {
         ..Measurements::default()
     };
     for record in rdr.records() {
-        let record = record.map_err(csv_error)?;
-        let line = record.position().map_or(0, csv::Position::line);
+        let record = record.map_err(|e| file.error(&e))?;
+        let line = file.line(record.position());
         let cell = |i: usize| record.get(i).unwrap_or_default();
         let date = match cell(date_col) {
             "" | "NA" => None,
@@ -84,17 +84,6 @@ fn parse_number(cell: &str, line: u64) -> Result<f64> {
             message: format!("'{cell}' is not a number"),
         }),
     }
-}
-
-fn csv_error(err: csv::Error) -> Error {
-    let line = err.position().map_or(0, csv::Position::line);
-    let message = match err.kind() {
-        csv::ErrorKind::UnequalLengths {
-            expected_len, len, ..
-        } => format!("{len} cells, but the header has {expected_len}"),
-        _ => err.to_string(),
-    };
-    Error::Csv { line, message }
 }
 
 #[cfg(test)]
@@ -161,5 +150,53 @@ mod tests {
             read_long_csv("date,length\n2024-01-15\n".as_bytes()),
             Err(Error::Csv { line: 2, .. })
         ));
+    }
+
+    /// The line of an error, of the csv crate's or the reader's own.
+    fn error_line(text: &str) -> u64 {
+        match read_long_csv(text.as_bytes()) {
+            Err(Error::Csv { line, .. }) => line,
+            other => panic!("expected a CSV error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn errors_name_the_files_line() {
+        // CRLF line ends (#90).
+        assert_eq!(
+            read_long_csv("date,length\r\n2024-01-15,3\r\n2024-01-15,ten\r\n".as_bytes()),
+            Err(Error::Csv {
+                line: 3,
+                message: "'ten' is not a number".into()
+            })
+        );
+        // A blank line before a ragged row (#90).
+        assert_eq!(
+            read_long_csv("date,length\n2024-01-15,3\n\n2024-01-15\n".as_bytes()),
+            Err(Error::Csv {
+                line: 4,
+                message: "1 cells, but the header has 2".into()
+            })
+        );
+        assert_eq!(
+            error_line("date,length\r\n\r\n2024-01-15,3\r\n15.01.2024,3\r\n"),
+            4
+        );
+        assert_eq!(
+            error_line("date,length\r\n2024-01-15,3\r\n\r\n2024-01-15\r\n"),
+            4
+        );
+        assert_eq!(
+            error_line("date,length\n2024-01-15,3\n\n\n2024-01-15,x\n"),
+            5
+        );
+        // A quoted cell spanning lines: the record's first line.
+        assert_eq!(error_line("date,length,note\n2024-01-15,x,\"a\nb\"\n"), 2);
+        assert_eq!(
+            error_line("date,length,note\n2024-01-15,3,\"a\r\nb\"\n2024-01-15,x,\n"),
+            4
+        );
+        // The header after blank lines.
+        assert_eq!(error_line("\r\n\r\ndate,len\r\n"), 3);
     }
 }

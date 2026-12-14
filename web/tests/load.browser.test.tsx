@@ -177,6 +177,19 @@ test("a file that can't be read shows the package's message, help, and its lines
   expect(text()).toContain("A missing count must be empty, NA or NaN.");
   expect(document.querySelector("[role=alert] mark")?.textContent).toBe("n/a");
 
+  // CRLF line ends and a blank line (#90): the file's line, marked in the excerpt.
+  await choose(
+    "excel.csv",
+    "length,2024-01-15,2024-02-15\r\n10.5,1,2\r\n\r\n11.5,x,2\r\n12.5,1,1\r\n",
+  );
+  await until(() => text().includes("CSV line 4: 'x' is not a number"), "the CRLF error");
+  const mark = document.querySelector("[role=alert] mark");
+  expect(mark?.textContent).toBe("x");
+  expect(mark?.closest("div")?.firstElementChild?.textContent).toBe("4");
+  expect(document.querySelector("[role=alert] figcaption")?.textContent).toBe(
+    "The file, lines 3 to 5",
+  );
+
   // "Show the format" goes back to the start, with the format open and in focus.
   await act(async () => button("Show the format").click());
   expect(failed()).toBe(false);

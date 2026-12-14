@@ -69,6 +69,7 @@ crates/
     src/lfq/resample.rs       lfq_resample, lfq_resample_seeds (lfqResample.R)
     src/wide.rs               the wide CSV layout (read_wide_csv)
     src/long.rs               the long CSV layout of measurements (read_long_csv)
+    src/csvfile.rs            what the two CSV readers share: the csv reader's settings, an error's line
     src/rnum.rs               R's sum(), mean(), exp(), sin(), ^, round() and as.character() of a double
     src/par.rs                the parallel feature: rayon's map, or a sequential one (see "Performance")
     src/rrandom.rs            RRng: R's random number generator and sample(), and Rcpp's sample()
@@ -239,6 +240,17 @@ A header naming the columns `date` (`YYYY-MM-DD`), `length` and, optionally, `fr
 order (other columns are ignored), then one row per measurement. Empty cells, `NA` and `NaN` are
 missing; `lfq_create` drops rows with a missing date or length, as R does. A missing date is
 `None` in `Measurements::dates`, a missing length or frequency NaN.
+
+A file that can't be read in either layout is an `Error::Csv` with the file's line (1-based; 0
+when unknown, for an I/O error) and the message, `CSV line N: ...`. The line is counted by
+`parrotfish_core::csvfile`, not taken from the csv crate's `Position::line`: a record's position
+is where the reader stood before it skipped the blank lines ahead of the record and the `\n` of
+the previous record's `\r\n`, so the crate's count is one line short with CRLF line ends and
+after blank lines (#90). Each reader reads the whole file into memory, and the line of a record,
+or of an error at it (the header's checks, a ragged row, a cell that does not parse, invalid
+UTF-8), is one more than the line ends (`\r\n`, `\n` or a lone `\r`, as the csv crate takes
+them) before the record's first byte: its first line when a quoted cell spans lines. The header
+is on line 1 unless blank lines come before it.
 
 ## lfqRestructure
 
@@ -2320,10 +2332,10 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `elefan_sa_statistics.test.mjs` | Opt-in (`PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node`; 62 s): #10's rules 2 and 3 for `elefanSa` on wasm32 (see "ELEFAN_SA", "Acceptance") |
 | `lfq.test.mjs` | All 37 `lfqCreate` cases (each also from plain arrays) and all 73 `lfqModify` cases at the tiers of `tests/parity.rs`: the mid-lengths, dates and catch `EXACT`, bit for bit; R's stops as their kinds; the four cases where R returns no samples or length classes as `EmptySelection` or `PlusGroupAcrossSamples` |
 | `vbgf.test.mjs` | All 26 `VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE`, R's stops as their kinds; each also from a plain array with `null` for `NaN` |
-| `lfq-growth-api.test.mjs` | The conversions, defaults (`undefined` and `null`), options and error kinds of `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and `ageAtLength` |
+| `lfq-growth-api.test.mjs` | The conversions, defaults (`undefined` and `null`), options and error kinds of `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and `ageAtLength`; the `line` of a CSV error with CRLF line ends and after blank lines |
 | `mortality.test.mjs` | All 33 `M_empirical` and 85 `catchCurve` cases at the tiers of `tests/parity.rs`: the row names, body lengths, each line's first and last point and degrees of freedom, whether there is an ogive, whether it has `L50` to `L95`, R's names of its values and its `warning` `EXACT`; the estimates, re-binned classes and catch, points, lines and ogive `CLOSE`; R's stops as their kinds; `whiting`'s data frame as `{ columns }`. 0.15 s |
 | `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning` |
-| `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`) and every error kind |
+| `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
 | `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the three fits, a drawn seed, errors, one fit at a time, cancelling, stopping early, an unknown method, a worker that fails to load |
 
 `types.ts` is a compile-time test of the types, the worker's included: `tsc` checks that each
@@ -2464,8 +2476,8 @@ error's `line` (the binding's property, not parsed from the message) and shows t
 and after it, or lines 1 to 4 near the top; the cell marked is the first on that line, after
 the mid-length (or the mid-length itself), whose text is the value the message quotes. Errors
 without a line (`InvalidMidLength`, `InvalidCount`, `EmptyData`) have no excerpt. The line is
-the core's: with CRLF line endings, or blank lines, the csv crate's count is not the file's
-line (#90).
+the core's, the file's line with LF or CRLF line ends and after blank lines (#90); `excerpt`
+splits the text at the same line ends (`\r\n`, `\n`, `\r`).
 
 **The counts plot** (`countsFigure.ts`) is `plot.lfq.R`'s for `Fname = "catch"`, without the
 `image()` shading: per sample and length class a bar from the sample's date to the left, of
@@ -2579,7 +2591,7 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `csp.test.ts` | `connect-src` is `'self'`; no directive names another origin; scripts are not inline or `eval`ed; `index.html` and `theme-init.js` name no other site |
 | `app.test.ts`, `plotTheme.test.ts` | The routes, the app bar's summary (dates in any order), the theme's storage key in both files; the Plotly theme's colours are the tokens, and a plot's axes merge over the theme's |
 | `load.test.ts` | The checks (totals without missing counts, steps compared as printed, dates out of order and repeated, missing counts, empty samples, the smallest sample) and the number formats; leaving samples out and putting them back in the store; the help for each common message and none for the rest; the excerpt's lines and marked cell (lines 1 to 4, the line before and after, CRLF, a quoted cell, the mid-length, no cell for a ragged row, no excerpt without a line); `plot.lfq.R`'s `bin.lower` and `bin.upper`, the bars' lengths (the longest half the shortest gap), bases and the axes; the month ticks |
-| `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count; a file dropped is read; each example has the size and years the page prints, and opens; a bad date and an `n/a` count show the package's message verbatim, the help, the lines and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
+| `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count; a file dropped is read; each example has the size and years the page prints, and opens; a bad date, an `n/a` count and a bad cell after a blank line in a CRLF file show the package's message verbatim, the help, the lines (the CRLF file's line 4 marked) and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
 | `lfq.test.ts` | The number formats (U+2212, signs, grouping, every digit in exports, `t_anchor` as a day); `MA`'s odd steps; `plot.lfq`'s layout: R's bin edges, the samples' order and shortest gap, bar lengths and sides, colours, the tooltip, shading only behind the scores' bars, the heatmap's seven steps, the curves' halo; the axis's months against R's `date2yeardec` (every day of `date2yeardec/date2yeardec_2023_2024`, bit for bit); the entered curves read from the fields; the curves' drawing grid (`seq(tAs[ct], max(t.ct) + tincr, by = tincr)`); the table's CSV |
 | `workspace.browser.test.tsx` | `analyse()` on synLFQ4: every score and `ASP` at `MA = 11` bit-identical to R's (`restructure/synLFQ4_ma11`), `fESP` at the true parameters bit-identical (`fitcurves/fitcurves_synLFQ4_true_flagged`), its curve points R's (`t` exactly, `Lt` within 1e-12); the rail driven as a user would: `MA` from 5 to 11 and 15 gives R's `ASP`, the entered curves give `Rn 0.453` in the rail, the estimates, the legend and the plot's `aria-label`; an `MA` of 4 shows the core's message at the field; one bar per non-zero score, and hovering one outlines it in the focus colour; Show, Style and Table; axe finds nothing on the workspace with curves, in the bars, heatmap and counts views with the table, in light and dark |
 | `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data (which shows Load) and the workspace with synLFQ4, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |

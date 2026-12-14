@@ -15,6 +15,7 @@ use std::io::Read;
 use chrono::NaiveDate;
 use ndarray::Array2;
 
+use crate::csvfile::CsvFile;
 use crate::error::{Error, Result};
 
 /// A table in the wide layout, before any check of its values.
@@ -31,15 +32,14 @@ pub struct WideTable {
 /// Reads a table in the wide layout. Checks its structure (the header's dates, one value
 /// per date in every row, numbers that parse) but not its values.
 pub fn read_wide_csv(reader: impl Read) -> Result<WideTable> {
-    let mut rdr = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .trim(csv::Trim::All)
-        .from_reader(reader);
+    let file = CsvFile::read(reader)?;
+    let mut rdr = file.reader();
 
-    let header = rdr.headers().map_err(csv_error)?.clone();
+    let header = rdr.headers().map_err(|e| file.error(&e))?.clone();
+    let header_line = file.line(header.position());
     if header.len() < 2 {
         return Err(Error::Csv {
-            line: 1,
+            line: header_line,
             message: "the header needs a label for the length column and at least one date".into(),
         });
     }
@@ -48,7 +48,7 @@ pub fn read_wide_csv(reader: impl Read) -> Result<WideTable> {
         .skip(1)
         .map(|cell| {
             NaiveDate::parse_from_str(cell, "%Y-%m-%d").map_err(|_| Error::Csv {
-                line: 1,
+                line: header_line,
                 message: format!("'{cell}' is not a date in the form YYYY-MM-DD"),
             })
         })
@@ -57,8 +57,8 @@ pub fn read_wide_csv(reader: impl Read) -> Result<WideTable> {
     let mut mid_lengths = Vec::new();
     let mut values = Vec::new();
     for record in rdr.records() {
-        let record = record.map_err(csv_error)?;
-        let line = record.position().map_or(0, csv::Position::line);
+        let record = record.map_err(|e| file.error(&e))?;
+        let line = file.line(record.position());
         let mut cells = record.iter();
         let mid = cells.next().unwrap_or_default();
         match parse_cell(mid) {
@@ -93,17 +93,6 @@ fn parse_cell(cell: &str) -> Option<f64> {
         "" | "NA" | "NaN" => Some(f64::NAN),
         _ => cell.parse().ok(),
     }
-}
-
-fn csv_error(err: csv::Error) -> Error {
-    let line = err.position().map_or(0, csv::Position::line);
-    let message = match err.kind() {
-        csv::ErrorKind::UnequalLengths {
-            expected_len, len, ..
-        } => format!("{len} cells, but the header has {expected_len}"),
-        _ => err.to_string(),
-    };
-    Error::Csv { line, message }
 }
 
 #[cfg(test)]
@@ -182,6 +171,50 @@ mod tests {
                 message: "'NA' is not a mid-length".into()
             }
         );
+    }
+
+    /// The line of an error, of the csv crate's or the reader's own.
+    fn error_line(text: &str) -> u64 {
+        match read_wide_csv(text.as_bytes()) {
+            Err(Error::Csv { line, .. }) => line,
+            other => panic!("expected a CSV error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn errors_name_the_files_line() {
+        // CRLF line ends (#90): the bad cell is on line 3.
+        assert_eq!(
+            read_wide_csv("length,2024-01-15\r\n10.5,1\r\n11.5,x\r\n".as_bytes()),
+            Err(Error::Csv {
+                line: 3,
+                message: "'x' is not a number".into()
+            })
+        );
+        // A blank line before a ragged row (#90): the row is on line 4.
+        assert_eq!(
+            read_wide_csv("length,2024-01-15,2024-02-15\n10.5,1,2\n\n11.5,1\n".as_bytes()),
+            Err(Error::Csv {
+                line: 4,
+                message: "2 cells, but the header has 3".into()
+            })
+        );
+        assert_eq!(error_line("length,2024-01-15\n10.5,1\n\n\n11.5,x\n"), 5);
+        assert_eq!(error_line("length,2024-01-15\r\n\r\n10.5,1\r\nNA,1\r\n"), 4);
+        assert_eq!(
+            error_line("length,2024-01-15,2024-02-15\r\n10.5,1,2\r\n\r\n11.5,1\r\n"),
+            4
+        );
+        assert_eq!(error_line("length,2024-01-15\r10.5,1\r11.5,x\r"), 3);
+        // A quoted cell spanning lines: the record's first line.
+        assert_eq!(error_line("length,2024-01-15\n10.5,1\n11.5,\"x\ny\"\n"), 3);
+        assert_eq!(
+            error_line("\"length\n(cm)\",2024-01-15\n10.5,1\n11.5,x\n"),
+            4
+        );
+        // The header after blank lines, and after a byte-order mark.
+        assert_eq!(error_line("\n\nlength,15/01/2024\n10.5,1\n"), 3);
+        assert_eq!(error_line("\u{feff}\r\nlength,2024-01-15\r\n10.5,x\r\n"), 3);
     }
 
     #[test]

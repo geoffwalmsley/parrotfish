@@ -192,6 +192,16 @@ def test_from_csv_errors() -> None:
         LfqData.from_csv(MOCK.with_name("no_such_file.csv"))
 
 
+def test_from_csv_errors_give_the_files_line(tmp_path) -> None:
+    # CRLF line ends and blank lines (#90), from a file read as bytes and from text
+    path = tmp_path / "excel.csv"
+    path.write_bytes(b"length,2024-01-15\r\n10.5,1\r\n\r\n11.5,x\r\n")
+    with pytest.raises(ParrotfishError, match="CSV line 4: 'x' is not a number"):
+        LfqData.from_csv(path)
+    with pytest.raises(ParrotfishError, match="CSV line 4: 2 cells, but the header has 3"):
+        LfqData.from_csv_text("length,2024-01-15,2024-02-15\n10.5,1,2\n\n11.5,1\n")
+
+
 # ---- pandas ---------------------------------------------------------------------------------
 
 
