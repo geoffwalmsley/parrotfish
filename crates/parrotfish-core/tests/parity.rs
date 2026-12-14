@@ -45,6 +45,8 @@
 //!   and `Z` `CLOSE`.
 //! - `powell_wetherall` (`parity/powell_wetherall.rs`): `Lprime`, `Lmean_Lprime`, `Linf`,
 //!   `Z/K`, their standard errors and confidence intervals `CLOSE`.
+//! - `VPA` (`parity/vpa.rs`): R's warnings, printed messages and errors `EXACT`, word for word
+//!   and in order; every output `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -103,6 +105,8 @@ mod rrandom;
 mod sa_boot;
 #[path = "parity/selectivity.rs"]
 mod selectivity;
+#[path = "parity/vpa.rs"]
+mod vpa;
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
@@ -156,7 +160,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 26] = [
+const FAMILIES: [Family; 27] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -286,6 +290,11 @@ const FAMILIES: [Family; 26] = [
         name: "powellwetherall",
         r_function: "powell_wetherall",
         check: powell_wetherall::check_powellwetherall,
+    },
+    Family {
+        name: "vpa",
+        r_function: "VPA",
+        check: vpa::check_vpa,
     },
 ];
 
