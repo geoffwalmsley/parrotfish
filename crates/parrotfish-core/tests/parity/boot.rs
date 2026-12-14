@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// `name,value` rows.
-fn read_pairs(path: &Path) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn read_pairs(path: &Path) -> Result<Vec<(String, String)>, String> {
     read_column(path)?
         .iter()
         .map(|line| {
@@ -37,7 +37,7 @@ fn read_pairs(path: &Path) -> Result<Vec<(String, String)>, String> {
 }
 
 /// A whole number R wrote, as an `i32` seed.
-fn seed(value: &str) -> Result<i32, String> {
+pub(crate) fn seed(value: &str) -> Result<i32, String> {
     let v = parse_r_number(value)?;
     if v.fract() != 0.0 || v < f64::from(i32::MIN) || v > f64::from(i32::MAX) {
         return Err(format!("seed {value}"));
@@ -47,7 +47,7 @@ fn seed(value: &str) -> Result<i32, String> {
 }
 
 /// The generator's state R wrote (`.Random.seed[-1]`, a word per line).
-fn parse_state(lines: &[String]) -> Result<Vec<i32>, String> {
+pub(crate) fn parse_state(lines: &[String]) -> Result<Vec<i32>, String> {
     lines
         .iter()
         .map(|s| s.parse().map_err(|e| format!("state: '{s}': {e}")))
@@ -55,7 +55,7 @@ fn parse_state(lines: &[String]) -> Result<Vec<i32>, String> {
 }
 
 /// Compares resampled data with R's (`catch.csv` and the like), bit for bit.
-fn compare_lfq(
+pub(crate) fn compare_lfq(
     what: &str,
     rust: &LfqData,
     path: &Path,

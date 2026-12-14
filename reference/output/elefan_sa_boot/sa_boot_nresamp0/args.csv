@@ -1,0 +1,7 @@
+name,value
+seasonalised,FALSE
+parallel,FALSE
+maxit,5
+MA,7
+seed,1
+nresamp,0

@@ -33,6 +33,7 @@ results or behaviour.
 | `ELEFAN_SA` | `parrotfish_core::elefan::elefan_sa`, `elefan_sa_with` | Ported, without plots and messages | 15/15 reference cases: with GenSA's seed, every score evaluated and every estimate bit-identical to R on x86_64 Linux; on aarch64 macOS 5 runs part from R's path (`PATH`). Accepted by outcome over 60 R runs (see "ELEFAN_SA", "Acceptance") |
 | `lfqResample` | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` | Ported (`sampSize`, `boot`'s seeds; not `lfq$raising`) | 15/15 reference cases (10840 values); every resampled count and generator state bit-identical to R |
 | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample`; the summary `ElefanGaBoot::summary` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max`) and the summary (`maxDen`, `median`, `CI`, `multiCI`, `bootSummary` below), without `outfile` and the cluster | 10/10 reference cases (43216 values): each resample's data, estimates, generations and generator state, and the summary's `maxDen` and `multiCI`, bit-identical to R; `phiL`, `Rn_max`, `median` and `CI` bit-identical but 6 `phiL` (1 ulp, `log10`) on aarch64 macOS |
+| `ELEFAN_SA_boot` | `parrotfish_core::elefan::elefan_sa_boot`, `elefan_sa_boot_with`, `elefan_sa_boot_resample`; the summary `ElefanSaBoot::summary` | Ported: the fits of the resamples and the summary, without `outfile` and the cluster | 9/9 reference cases (33363 values): with GenSA's seed, each resample's data, generator state, every score of the first resample's search, the estimates and the summary bit-identical to R on x86_64 Linux; on aarch64 macOS one resample parts from R's path (`PATH`, `Linf` within 2.9e-9) and 33359/33363 values are bit-identical |
 | `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 13/13 reference cases (8908 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median` and `CI` bit-identical but 7 `phiL` (1 or 2 ulp, `log10`) on aarch64 macOS; the bandwidth matrix and the densities within 5.9e-12 (`KDE`) |
 | ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 or 5 columns, no derivatives; exact, and binned for more than 1000 rows of 3 columns) | Through `bootSummary`'s cases (`KDE` tier) |
 | ks 1.15.3's univariate `kde(x)` (binned, on its grid of 401) with KernSmooth 2.23-26's `dpik`; R's `fft()` (stats) | `parrotfish_core::boot::kde_1d`; `kernsmooth` and `rstats::fft` (crate-private) | Ported: the path `bootUniSummary` takes (no derivatives, default grid, `binned = TRUE`); `fft()` of vectors and arrays whose dimensions are powers of two | Through `bootUniSummary`'s and `bootSummary`'s cases: bandwidth, grid and density bit-identical to R on x86_64 Linux; `fft()` of arrays by unit tests against R |
@@ -54,7 +55,7 @@ package exposes the same in JavaScript (`LfqData`, `lfqCreate`, `readMeasurement
 runs any of the three fits off the main thread, and runs the same reference cases through
 JavaScript (see "WebAssembly API"); `ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by
 outcome, since wasm32's maths library is not glibc's (see "Maths library"). The bootstrap
-functions are not bound yet (#80).
+functions are not bound yet (#80; `ELEFAN_SA_boot`, #101).
 
 ## Repository layout
 
@@ -102,6 +103,7 @@ crates/
       rsa.rs                  elefan, ElefanRun: response surface analysis and K-scan (ELEFAN.R)
       sa.rs                   elefan_sa, ElefanSaRun (ELEFAN_SA.R)
       boot.rs                 elefan_ga_boot: bootstrapped ELEFAN_GA (ELEFAN_GA_boot.R, bootFits)
+      sa_boot.rs              elefan_sa_boot: bootstrapped ELEFAN_SA (ELEFAN_SA_boot.R, bootFits)
       boot_summary.rs         boot_summary, unwrap_circular (lfqBoot_internal.R: bootSummary, bootKde)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
@@ -114,6 +116,7 @@ crates/
     tests/parity/gensa.rs     the gensa family's comparison, and PathCompare (the PATH tier)
     tests/parity/elefansa.rs  the elefansa family's comparison, and the #[ignore]d statistical test
     tests/parity/boot.rs      the lfqresample and elefan_ga_boot families' comparisons
+    tests/parity/sa_boot.rs   the elefan_sa_boot family's comparison
     tests/parity/boot_summary.rs  the bootsummary family's comparison, and the summaries of elefan_ga_boot
     tests/parity/catchcurve_boot.rs  the catchcurve_boot family's comparison
     tests/parity/boot_uni_summary.rs  the bootunisummary family's comparison
@@ -197,7 +200,7 @@ now; selectivity and the rest later). What they share stays at the root: `LfqDat
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
 `ELEFAN_GA_boot` run), `gensa` (GenSA's simulated annealing, which `ELEFAN_SA`
-and later `ELEFAN_SA_boot` run), `roptim` (R's optimisers), `rformat` (R's conversions
+and `ELEFAN_SA_boot` run), `roptim` (R's optimisers), `rformat` (R's conversions
 between numbers and strings), `rstats` (R's `lm()`, `pt()`, `qt()` and `pbeta()`, for the catch curve and later
 regressions, and `median()` and `quantile()`), `rlinalg` (R's matrix arithmetic) and `ks` (the
 kernel density of every bootstrap summary: `ELEFAN_SA_boot` and the catch curve's `boot` will
@@ -1624,13 +1627,85 @@ are returned. `ElefanGaBoot::cancelled` says the run stopped before the last res
 `checkSampledLfq` warns when the counts are not whole numbers (raised catches); Rust resamples
 them as R does, without a warning (see "Warnings").
 
+## ELEFAN_SA_boot
+
+`elefan_sa_boot(lfq, &ElefanSaBootOptions, seed, &mut monitor)` ports `ELEFAN_SA_boot(lfq, ...,
+seed)` (`R/ELEFAN_SA_boot.R`, lines 113-158 at the pinned commit) and `bootFits`
+(`R/lfqBoot_internal.R`, lines 9-32), as `ELEFAN_GA_boot` is ported: the fits of the resamples,
+and the summary `ElefanSaBoot::summary(&BootSummaryOptions)` (`bootSummary`, see "bootSummary").
+`elefan_sa_boot_with(lfq, options, seed, clock, monitor)` takes the clock `SA_time` is measured
+with (required on wasm32 for a time limit, as for `elefan_sa_with`).
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `seasonalised`, `init_par`, `low_par`, `up_par`, `SA_time`, `SA_temp`, `maxit`, `MA`, `addl.sqrt`, `agemax`, `flagging.out` | `ElefanSaBootOptions::sa` (`ElefanSaOptions`) | Passed to `ELEFAN_SA`, with `ELEFAN_SA`'s defaults (`init_par = list(Linf = 50, ...)`, `SA_time = 60` seconds per resample); `ELEFAN_SA_boot` has no `nb.stop.improvement` (leave `nb_stop_improvement` at `None`), and `sa.seed` is GenSA's (`GENSA_SEED`, R's) |
+| `nresamp` | `nresamp` | 200 |
+| `seed` | `seed` (`i32`, required) | Resample `x` uses `seed + x` for the resampling only; see "R behaviour reproduced on purpose" |
+| `parallel`, `no_cores`, `clusterType` | none; `elefan_sa_boot_resample` | One resample on its own, as for `ELEFAN_GA_boot` |
+| `outfile` | the monitor (`SaBootProgress::Resample`) | See below |
+| `CI` | `BootSummaryOptions::ci` | 95; passed to `bootSummary` with `agemax` (set `BootSummaryOptions::agemax` to `sa.agemax`) |
+| `bootRaw`, `seed`, `Rn_max` | `ElefanSaBoot::fits` (`SaBootFit`: `par`, `phi_l`, `agemax`, `seed`, `rn_max`); `ElefanSaBoot::seeds()` | `par` has `C = ts = 0` when not seasonalised; `Rn_max` unrounded, rounded by `bootSummary` |
+| `maxDen`, `median`, `CI`, `multiCI` | `ElefanSaBoot::summary` (`BootSummary`) | See "bootSummary" |
+| (none) | `SaBootFit::ncohort`, `evaluations`, `iterations`, `stop`, `x`; `ElefanSaBoot::cancelled` | |
+
+For `x` in `1:nresamp`, `fitOne(x)` (lines 133-151):
+
+1. `set.seed(seed + x)`.
+2. `lfqb <- lfqResample(lfq)` (`lfq_resample`).
+3. `ELEFAN_SA(lfqb, ...)` (`elefan_sa_with`): a GenSA run of its own, with its own time limit.
+4. `c(unlist(fitboot$par), agemax = fitboot$agemax, seed + x, fitboot$Rn_max)`: a `SaBootFit`.
+
+### R behaviour reproduced on purpose
+
+1. **`seed` does not reach the annealing.** GenSA draws from its own generator, which GenSA
+   1.1.15 seeds with `idum_ = -100377` in every run (see "ELEFAN_SA", "The seed"). So every
+   resample anneals from the same stream, on its own data, and R's generator is where
+   `lfqResample` left it after `ELEFAN_SA` (the parity test compares the state). #10 (option C)
+   expected `ELEFAN_SA_boot` to be accepted statistically; since each resample is
+   deterministic given `maxit` and no time limit, it is compared resample by resample instead,
+   at `elefansa`'s tiers.
+2. **Resample `x` uses `seed + x`, from 1**, and a seed above 2^31 - 1 stops at its resample
+   (`sa_boot_seed_overflow`), as in `ELEFAN_GA_boot`.
+3. **The default `init_par` has `Linf = 50`**, and the default bounds come from each
+   resample's last mid-length (the data's), as in `ELEFAN_SA` (`sa_boot_defaults`).
+4. **`SA_time` is per resample**: each `ELEFAN_SA` starts its own `GenSA`, whose clock starts
+   then. R measures CPU time, so R's default run (60 s per resample) is not reproducible; the
+   reference cases use `maxit` and `SA_time = NULL`.
+
+### Progress and cancellation
+
+The monitor (`SaBootMonitor`, or any `FnMut(&SaBootProgress) -> ControlFlow<()>`) sees each
+temperature step of each resample (`SaBootProgress::Iteration`, with `x`, `nresamp` and
+`ELEFAN_SA`'s `SaProgress`) and each finished resample (`SaBootProgress::Resample`).
+`ControlFlow::Break(())` during a resample's annealing drops that fit, which is not R's; after a
+resample, the fits so far are returned. `ElefanSaBoot::cancelled` says the run stopped early. A
+resample stopped by `SA_time` (`SaStop::MaxTime`) is kept, as in R.
+
+### Parity
+
+The `elefan_sa_boot` family (9 cases, `SA_time = NULL`, `maxit` from 5 to 50): the documented
+example (`maxit = 50` instead of `SA_time = 1`) and its `parallel = TRUE` version, the call of
+`test-bootstrap.R`, the defaults, seasonalised on synLFQ4, the options (`init_par = NULL`,
+partial bounds, `SA_temp = 1`, `addl.sqrt`, `agemax`, `flagging.out = FALSE`, a negative
+seed), and R's three stops. Each resample's seed, data, `agemax`, `ncohort`, number of
+evaluations and generator state are `EXACT`; its estimates, `phiL`, `Rn_max` and every score of
+the first resample's search are `EXACT` on x86_64 Linux and `PATH` elsewhere; the summary is at
+`bootSummary`'s tiers, of R's fits where Rust's are not R's to the bit (`PATH`). Measured
+2026-12-15: on x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI) every one of the 33363
+values is bit-identical; on aarch64 macOS 33359 are: resample 4 of `sa_boot_example` (and of
+its parallel version) parts from R's path, its `Linf` within 2.9e-9 and `phiL` within 1.1e-9,
+relative. Breaking the port on purpose (fitting the data instead of the resample) fails all
+six cases that fit. R takes about 10 s for the nine cases (in Docker on Apple silicon); the
+parity run takes 18 to 19 s in a debug build on an M-series Mac with or without the family,
+within its noise.
+
 ## bootSummary
 
 `boot_summary(pars, rn_max, seasonalised, &BootSummaryOptions)` ports TropFishR's internal
 `bootSummary(res, CI, agemax)` (`R/lfqBoot_internal.R`, lines 95-177 at the pinned commit) with
 its helpers `bootKde` (lines 37-63), `unwrapCircular` (lines 73-87) and `unwrapTimes` (lines
-88-91). `ELEFAN_GA_boot` calls it on its fits (`ElefanGaBoot::summary`), and so will the other
-bootstrap functions. It draws no random numbers.
+88-91). `ELEFAN_GA_boot` and `ELEFAN_SA_boot` call it on their fits (`ElefanGaBoot::summary`,
+`ElefanSaBoot::summary`). It draws no random numbers.
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -1688,12 +1763,13 @@ bootstrap functions. It draws no random numbers.
    stops at that column ("the leading minor of order k is not positive") and the summary falls
    back; `median()` and `quantile()` drop NA and NaN (`na.rm = TRUE`) but keep infinities, and a
    missing time of the year is left out of `unwrapCircular`'s gaps (`bootsummary_na`,
-   `bootsummary_inf`). The fits `ELEFAN_GA_boot` returns are always finite.
+   `bootsummary_inf`). The fits `ELEFAN_GA_boot` and `ELEFAN_SA_boot` return are always finite.
 
 The `bootsummary` family calls `bootSummary` on given estimates (`alba_boot`, and simulated
 ones), so the density is tested on more resamples than `ELEFAN_GA_boot`'s cases can afford to
-fit; the `elefan_ga_boot` cases check `ElefanGaBoot::summary` too (all but `boot_example` have
-too few resamples for a density: the fallback).
+fit; the `elefan_ga_boot` and `elefan_sa_boot` cases check `ElefanGaBoot::summary` and
+`ElefanSaBoot::summary` too (all but `boot_example`, `sa_boot_example`, `sa_boot_test` and
+`sa_boot_defaults` have too few resamples for a density: the fallback).
 
 ### Kernel density (ks)
 
@@ -3281,7 +3357,7 @@ threads, and its `ELEFAN_GA` is slower with `parallel`; synLFQ5's are four times
 writes the outputs to `reference/output/`, which are committed (`reference/README.md`). The cases
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
-`catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `bootsummary`, `catchcurve_boot`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
+`catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -3314,10 +3390,10 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; every value of `gensa` and `elefansa` on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`: bit for bit, -0 apart from 0) |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
 | `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
-| `PATH` | `gensa` and `elefansa` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
+| `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 | `OUTCOME` | `elefansa` through JavaScript (wasm32) where a case fails `PATH` | The scores of the start and the first Markov chain (the first 2n + 1 evaluations) `CLOSE` to R's; `Rn_max` at least R's less 0.01 (#10's margin); `lfqFitCurves` of the estimates gives `fESP` equal to `Rn_max` |
 
 `gensa` and `elefansa` are `EXACT` on x86_64 Linux: there, every point GenSA evaluates, every
@@ -3377,6 +3453,7 @@ dating the aggregated samples in the order of the groups 4, and aggregating a ve
 In `lfqResample`, rounding the sample size half away from zero (`f64::round`) fails 2 of the 15
 cases. In `ELEFAN_GA_boot`, each resample's estimates are `EXACT` for the reason `ELEFAN_GA`'s
 are, and the resampled data and the generator's state after each resample are compared too.
+In `ELEFAN_SA_boot`, fitting the data instead of the resample fails the 6 cases that fit.
 In `catchCurve(boot = )`, not running the catch curve again without the selection ogive when it
 stops with it fails 3 of the 21 cases, and ignoring `robustReg`'s test fails
 `ccboot_alba_robust`. In `bootUniSummary`'s kernel density, binning the value at `linbin`'s last
@@ -3588,6 +3665,13 @@ by 1 or 2 ulp, in 6 of the 13 cases (measured 2026-12-15). The binned density (`
 aarch64 macOS too (see "Kernel density" under "Differences"). The data, estimates, generations and states of
 every resample are identical. CI's x86_64 Linux run reports its own count in the summary.
 
+`ELEFAN_SA_boot` adds `lfqResample` to `ELEFAN_SA`'s maths, so each resample's search is as
+sensitive to the maths library as an `elefansa` run. Effect, measured 2026-12-15 on its 9 cases
+(33363 values): on x86_64 Linux (glibc 2.36, `rust:1.97.1-bookworm` in Docker) all are
+bit-identical; on aarch64 macOS 33359 are, and resample 4 of `sa_boot_example` (and of
+`sa_boot_example_parallel`) parts from R's path (`PATH`): `Linf` within 2.9e-9 and `phiL` within
+1.1e-9, relative, with the same `K`, `t_anchor`, `Rn_max`, `ncohort` and evaluations.
+
 `rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
 behaviour 6). Its result depends on the library only where `log2(n)` is within rounding of an
 integer, which needs `n` above about 2^48, beyond any population the ported methods sample. The
@@ -3761,13 +3845,14 @@ regression (`catchcurve_ogive_not_estimated`, `catchcurve_age_ogive_not_estimate
 the parity tests check that Rust and R warn for the same cases. The Python and WebAssembly
 bindings return it as the ogive's `warning` (`None` or `null` otherwise), and their parity tests
 check it word for word.
-`ELEFAN_GA_boot` and `bootSummary` warn when the summary cannot estimate the kernel density
-(no more resamples than parameters: `boot_seasonalised`, `boot_bin_size`, `boot_options`,
-`boot_fixed_t_anchor`, `bootsummary_too_few`; a parameter with one value:
+`ELEFAN_GA_boot`, `ELEFAN_SA_boot` and `bootSummary` warn when the summary cannot estimate the
+kernel density (no more resamples than parameters: `boot_seasonalised`, `boot_bin_size`,
+`boot_options`, `boot_fixed_t_anchor`, `sa_boot_seasonalised`, `sa_boot_options`,
+`bootsummary_too_few`; a parameter with one value:
 `bootsummary_constant`; a stop in ks: `bootsummary_binned5`); `BootSummary::warning` holds the
-same text, and the parity tests compare it word for word. `ELEFAN_GA_boot`'s `set.seed(seed +
-x)` warns "NAs introduced by coercion to
-integer range" before it stops (`boot_seed_overflow`), and `checkSampledLfq` warns when the
+same text, and the parity tests compare it word for word. `ELEFAN_GA_boot`'s and `ELEFAN_SA_boot`'s
+`set.seed(seed + x)` warns "NAs introduced by coercion to integer range" before it stops
+(`boot_seed_overflow`, `sa_boot_seed_overflow`), and `checkSampledLfq` warns when the
 counts are not whole numbers (no case covers it); Rust does not warn.
 `catchCurve(boot = )` warns when resamples are skipped (`bootSkipWarning`: their number and
 reasons), when the selection ogive fails for some (`noOgive`), when FM is at most 0
@@ -3820,9 +3905,9 @@ nonsense from:
 | `lfqModify`'s `years` that are not whole numbers, or NA after the first | Never match a year | Not representable (`i32`); the bindings raise `ParrotfishError` or throw `InvalidArgument` |
 | `lfqModify`'s subsets leaving no sample or no length class | Returns data without samples or length classes (`lfqmodify_alba_years_none`, `lfqmodify_alba_lmin_all`, `lfqmodify_alba_max_before_min`), or stops in a later step (`lfqmodify_alba_lmin_all_bin`) | `EmptySelection` |
 | `lfqResample` with one length class | Stops in `hist()` or `sample()` (see "lfqResample") | `ResampleSingleLengthClass`, before any draw |
-| `ELEFAN_GA_boot`'s `nresamp = 0` | Fits nothing and stops in `bootSummary` ("undefined columns selected", `boot_nresamp0`) | `NoResamples` |
-| `ELEFAN_GA_boot`'s `seed = NULL` | Draws `round(runif(1, 0, 1e6))` from a generator seeded by the clock | Not representable: the seed is required, as for `ELEFAN_GA` |
-| `ELEFAN_GA_boot`'s `parallel = TRUE` | A PSOCK cluster; the same fits as `parallel = FALSE` (`boot_example_parallel`) | Not representable; `elefan_ga_boot_resample` fits one resample |
+| `ELEFAN_GA_boot`'s and `ELEFAN_SA_boot`'s `nresamp = 0` | Fits nothing and stops in `bootSummary` ("undefined columns selected", `boot_nresamp0`, `sa_boot_nresamp0`) | `NoResamples` |
+| `ELEFAN_GA_boot`'s and `ELEFAN_SA_boot`'s `seed = NULL` | Draws `round(runif(1, 0, 1e6))` from a generator seeded by the clock | Not representable: the seed is required, as for `ELEFAN_GA` |
+| `ELEFAN_GA_boot`'s and `ELEFAN_SA_boot`'s `parallel = TRUE` | A PSOCK cluster; the same fits as `parallel = FALSE` (`boot_example_parallel`, `sa_boot_example_parallel`) | Not representable; `elefan_ga_boot_resample` and `elefan_sa_boot_resample` fit one resample |
 | `bootSummary`'s `CI` outside `[0, 100]`, or NA | `quantile()` stops ("'probs' outside [0,1]") beyond its fuzz of 100 ulp, after the density; `CI` NA gives NA limits | `InvalidCi`, before anything is computed |
 | `bootSummary` on no resamples | Stops ("undefined columns selected") | `NoResamples` |
 | `lfqModify`'s plus group of one length class over several samples | Adds the samples' counts together, and returns one count with every sampling date (`lfqmodify_alba_one_class_plus`) | `PlusGroupAcrossSamples` |
@@ -3932,8 +4017,8 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqResample` (`sample`) | "NA in probability vector", "too few positive probabilities" (a missing count with `sampSize`; a sample of zeros) | `NonFiniteProbability`, `TooFewPositiveProbabilities` |
 | `lfqResample` | "number of items to replace is not a multiple of replacement length" (bin limits that differ in the last bit) | `ResampleBins` |
 | `lfqResample` (`hist`, `sample`) | "invalid number of 'breaks'", "incorrect number of probabilities" (one length class) | `ResampleSingleLengthClass` |
-| `ELEFAN_GA_boot` (`set.seed`) | "supplied seed is not a valid integer" (`seed + x` above 2^31 - 1) | `SeedOutOfRange` |
-| `ELEFAN_GA_boot` (`bootSummary`) | "undefined columns selected" (`nresamp = 0`) | `NoResamples` |
+| `ELEFAN_GA_boot`, `ELEFAN_SA_boot` (`set.seed`) | "supplied seed is not a valid integer" (`seed + x` above 2^31 - 1) | `SeedOutOfRange` |
+| `ELEFAN_GA_boot`, `ELEFAN_SA_boot` (`bootSummary`) | "undefined columns selected" (`nresamp = 0`) | `NoResamples` |
 | `catchCurve(boot = )` (`bootLfq`) | "The selected year(s) ... are not in the lfq data!" | `YearsNotInData` |
 | `catchCurve(boot = )` (`bootLfq`) | "The lfq data spans several years, please subset for one year (yearSel) at a time or use yearCombine = TRUE!" | `SeveralYears` |
 | `catchCurve(boot = )` (`lfqModify(vectorise_catch = TRUE)`) | "Catch is not of class matrix. To vectorise catch, it has to be a matrix." (`binSize` with one sample, or re-binned into one class) | `VectoriseCatchNotMatrix` |
@@ -3974,7 +4059,8 @@ after `InconsistentBounds`), then the score at each point the search evaluates.
 stops at the step where R stops, with an empty subset rejected at once.
 `lfq_resample` stops at the first sample where R stops, checking its size, then its
 probabilities, then the bins, as R does (one length class first). `elefan_ga_boot` stops at the
-first resample where R stops: its seed, then `lfqResample`, `lfqModify` and `ELEFAN_GA`.
+first resample where R stops: its seed, then `lfqResample`, `lfqModify` and `ELEFAN_GA`;
+`elefan_sa_boot` likewise, with `lfqResample` and `ELEFAN_SA` (`sa_boot_zero_sample`).
 
 ## Notes for Phase 2
 
@@ -4016,8 +4102,8 @@ is followed), and the decisions taken for the ports still to come.
 
   The bootstrap: `ELEFAN_GA_boot` (#30) matches R resample by resample (see
   "ELEFAN_GA_boot"), and so does its summary (#53, see "bootSummary"), but for the kernel
-  density's last bits (`KDE`). `ELEFAN_SA_boot` is to be compared
-  statistically, or resample by resample with GenSA's seed.
+  density's last bits (`KDE`). `ELEFAN_SA_boot` (#97) is compared resample by resample with
+  GenSA's seed, which R always uses (see "ELEFAN_SA_boot").
 
 ## Development
 

@@ -637,8 +637,8 @@ pub enum Error {
     #[error("the seed {0} of a resample is above 2^31 - 1, R's largest integer")]
     SeedOutOfRange(i64),
 
-    /// `ELEFAN_GA_boot` with `nresamp = 0`. R fits nothing and stops in `bootSummary` with
-    /// "undefined columns selected".
+    /// `ELEFAN_GA_boot` or `ELEFAN_SA_boot` with `nresamp = 0`. R fits nothing and stops in
+    /// `bootSummary` with "undefined columns selected".
     #[error("nresamp must be at least 1")]
     NoResamples,
 
