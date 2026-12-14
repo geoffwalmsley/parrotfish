@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod boot;
+mod csvfile;
 pub mod elefan;
 mod error;
 pub mod ga;

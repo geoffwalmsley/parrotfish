@@ -165,6 +165,8 @@ def test_read_measurements_csv_without_frequencies() -> None:
         ("date,len\n2024-01-10,1\n", "CSV line 1: the header has no column named 'length'"),
         ("date,length\n10/01/2024,1\n", "CSV line 2"),
         ("date,length\n2024-01-10,one\n", "CSV line 2"),
+        ("date,length\r\n2024-01-10,1\r\n2024-01-10,one\r\n", "CSV line 3: 'one'"),
+        ("date,length\n2024-01-10,1\n\n2024-01-10\n", "CSV line 4: 1 cells"),
     ],
 )
 def test_read_measurements_csv_errors(text, message) -> None:

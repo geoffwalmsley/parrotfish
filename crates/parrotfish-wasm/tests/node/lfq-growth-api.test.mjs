@@ -121,6 +121,16 @@ test("readMeasurementsCsv", () => {
   assert.equal(plain.frequencies, null);
   throwsKind(() => pf.readMeasurementsCsv("date,len\n2024-01-10,1\n"), "Csv", /^CSV line 1: the header has no column named 'length'/);
   throwsKind(() => pf.readMeasurementsCsv("date,length\n2024-01-10,one\n"), "Csv", /^CSV line 2/);
+  // The file's line with CRLF line ends and after blank lines (#90)
+  for (const [csv, line] of [
+    ["date,length\r\n2024-01-10,1\r\n2024-01-10,one\r\n", 3],
+    ["date,length\n2024-01-10,1\n\n2024-01-10\n", 4],
+  ]) {
+    assert.throws(
+      () => pf.readMeasurementsCsv(csv),
+      (e) => e.kind === "Csv" && e.line === line && e.message.startsWith(`CSV line ${line}:`),
+    );
+  }
   throwsKind(() => pf.readMeasurementsCsv(42), "InvalidArgument", /the CSV text must be a string/);
 });
 
