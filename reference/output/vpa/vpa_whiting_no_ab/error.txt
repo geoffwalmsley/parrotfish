@@ -1,0 +1,1 @@
+VPA requires information about the length-weight relationship. Please provide 'a' and 'b' estimates in res.

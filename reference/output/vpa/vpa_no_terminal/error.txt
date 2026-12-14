@@ -1,0 +1,1 @@
+Please provide either the terminal exploitation rate (terminalE) or the terminal fishing mortality rate (terminalF)!

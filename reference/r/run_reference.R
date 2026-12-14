@@ -209,6 +209,21 @@
 #   result.csv     Linf_est, se_Linf, confidenceInt_Linf (lo, up), ZK, se_ZK and
 #                  confidenceInt_ZK (lo, up) (name,value)
 #
+# vpa (VPA, without landings and boot; plot off):
+#   ages.csv       for age data (param$age): a column age for numeric ages, or label for
+#                  character ones (as given, e.g. 7+)
+#   midlengths.csv instead of ages.csv, for length-frequency data
+#   catch.csv      the catch, as for catchcurve (catch, catch1, ..., or frame1, ...)
+#   param.csv      the parameters as VPA reads them (lines 278-300: from par if the data has
+#                  it, else from the data; a, b and M from the data if par lacks them): M (a
+#                  vector repeats its name), a (before LW_unit), b, Linf, K; a missing one has no
+#                  row
+#   options.csv    the other arguments (name,value; NA when not given; catch_columns as "a b")
+#   messages.txt   what VPA prints (writeLines), when it prints
+#   results.csv    output,i,value: classes.num, catch.cohort (age data), catch_numbers (for age
+#                  data plot_mat's catch row), FM_calc, Z, survivors_L1, survivors_L2,
+#                  annualMeanNr, natLoss, and for length data meanBodyWeight, meanBiomassTon,
+#                  yieldTon (plot_mat holds these rearranged: checked, not written)
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -1836,6 +1851,97 @@ run_powellwetherall <- function(case) {
               format(res$ZK, digits = 8)))
 }
 
+# vpa: VPA(param, ...) for age or length-frequency data. source is an R expression giving the
+# param list; the other columns are VPA's arguments (empty: R's default).
+run_vpa <- function(case) {
+  dir <- case_dir("vpa", case$case)
+  param <- eval_r(case$source)
+  age <- "age" %in% names(param)
+  catch <- param$catch
+  if (is.matrix(catch) || is.data.frame(catch)) {
+    header <- paste0(if (is.data.frame(catch)) "frame" else "catch", seq_len(ncol(catch)))
+    catch <- as.matrix(catch)
+  } else {
+    stopifnot(is.numeric(catch))
+    catch <- matrix(catch, ncol = 1)
+    header <- "catch"
+  }
+  if (age) {
+    stopifnot(!("midLengths" %in% names(param)))
+    if (is.character(param$age)) {
+      stopifnot(!any(grepl(",", param$age)))
+      writeLines(c("label", ifelse(is.na(param$age), "NA", param$age)), file.path(dir, "ages.csv"))
+    } else {
+      writeLines(c("age", num(param$age)), file.path(dir, "ages.csv"))
+    }
+  } else {
+    stopifnot(is.numeric(param$midLengths))
+    writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
+  }
+  writeLines(c(paste(header, collapse = ","),
+               vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
+             file.path(dir, "catch.csv"))
+
+  # the parameters as VPA reads them (lines 278-300)
+  if ("par" %in% names(param)) {
+    M <- param$par$M; Linf <- param$par$Linf; K <- param$par$K; a <- param$par$a; b <- param$par$b
+  } else {
+    M <- param$M; Linf <- param$Linf; K <- param$K; a <- param$a; b <- param$b
+  }
+  if (is.null(a)) a <- param$a
+  if (is.null(b)) b <- param$b
+  if (is.null(M)) M <- param$M
+  # R's $ matches partially: without a, param$a can be param$age (or par$agemax), which VPA
+  # takes as a (not NULL) and, for age data, does not use; such a value is written as NA
+  rows <- function(name, v) if (is.null(v)) character(0) else
+    paste(name, if (is.numeric(v)) num(v) else "NA", sep = ",")
+  writeLines(c("name,value", rows("M", M), rows("a", a), rows("b", b), rows("Linf", Linf),
+               rows("K", K)), file.path(dir, "param.csv"))
+
+  arg <- function(name, default) if (nzchar(case[[name]])) eval_r(case[[name]]) else default
+  args <- list(catch_columns = arg("catch_columns", NA), catch_unit = arg("catch_unit", NA),
+               catch_corFac = arg("catch_corFac", NA), terminalF = arg("terminalF", NA),
+               terminalE = arg("terminalE", NA), analysis_type = arg("analysis_type", "VPA"),
+               algorithm = arg("algorithm", "new"), plus_group = arg("plus_group", TRUE),
+               LW_unit = arg("LW_unit", "kg"))
+  txt <- function(v) if (is.character(v)) v else if (is.logical(v) && !is.na(v)) toupper(v) else num(v)
+  writeLines(c("name,value", vapply(names(args), function(n)
+    paste0(n, ",", paste(vapply(args[[n]], txt, ""), collapse = " ")), "")),
+    file.path(dir, "options.csv"))
+
+  msgs <- character(0)
+  res <- call_r(dir, case$case, function() {
+    tc <- textConnection(NULL, "w")
+    sink(tc)
+    on.exit({ sink(); msgs <<- textConnectionValue(tc); close(tc) })
+    do.call(VPA, c(list(param = param, plot = FALSE), args))
+  })
+  if (length(msgs) > 0) writeLines(msgs, file.path(dir, "messages.txt"))
+  if (is.null(res)) return(invisible())
+
+  outs <- c("classes.num", if (age) "catch.cohort", "catch_numbers", "FM_calc", "Z",
+            "survivors_L1", "survivors_L2", "annualMeanNr", "natLoss",
+            if (!age) c("meanBodyWeight", "meanBiomassTon", "yieldTon"))
+  pm <- res$plot_mat
+  # VPA returns the input and these, plot_mat their rearrangement
+  stopifnot(setequal(setdiff(names(res), names(param)), c(setdiff(outs, if (age) "catch_numbers"), "plot_mat")))
+  if (age) res$catch_numbers <- unname(pm["catch", ])
+  stopifnot(
+            identical(unname(pm["survivors", ]), res$survivors_L2),
+            identical(unname(pm["nat.losses", ]), res$natLoss),
+            identical(unname(pm["FM_calc", ]), res$FM_calc),
+            identical(colnames(pm), as.character(res$classes.num)),
+            age || identical(unname(pm["catch", ]), res$catch_numbers),
+            age || identical(unname(pm["meanBodyWeight", ]), res$meanBodyWeight),
+            age || identical(unname(pm["meanBiomassTon", ]), res$meanBiomassTon))
+  writeLines(c("output,i,value", unlist(lapply(outs, function(o) {
+    v <- as.numeric(res[[o]])
+    if (length(v) == 0) character(0) else paste(o, seq_along(v), num(v), sep = ",")
+  }))), file.path(dir, "results.csv"))
+  cat(sprintf("%-26s %d classes, FM %s\n", case$case, length(res$classes.num),
+              paste(format(res$FM_calc, digits = 4), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1863,7 +1969,8 @@ RUNNERS <- list(
   bootunisummary = run_bootunisummary,
   selectogive = run_selectogive,
   zbevertonholt = run_zbevertonholt,
-  powellwetherall = run_powellwetherall
+  powellwetherall = run_powellwetherall,
+  vpa = run_vpa
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

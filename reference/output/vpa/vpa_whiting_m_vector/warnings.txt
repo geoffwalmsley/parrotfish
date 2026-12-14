@@ -1,0 +1,2 @@
+Age/length classes and the real cohort in the catch matrix do not have the same length. The missing age/length classes will be omitted.
+You did not specify catch_unit. The Method assumes that catch is provided in numbers!

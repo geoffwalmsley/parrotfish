@@ -1,0 +1,1 @@
+'terminalE' has to be a finite number.

@@ -1,0 +1,2 @@
+Upper limit of last length class is larger than Linf, 
+consider creating lower plus group or set the argument plus_group = TRUE.

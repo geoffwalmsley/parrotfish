@@ -1,0 +1,1 @@
+'terminalE' has to be > 0 and < 1.

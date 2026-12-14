@@ -1,0 +1,2 @@
+The number of natural mortality values does not correspond to the number of length classes. 
+Only the first value will be used.

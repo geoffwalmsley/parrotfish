@@ -1,0 +1,1 @@
+Age/length classes and the real cohort in the catch matrix do not have the same length. The missing age/length classes will be omitted.
