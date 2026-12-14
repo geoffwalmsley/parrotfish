@@ -8,25 +8,17 @@ import { describe, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import { App } from "../src/App";
 import { navigate } from "../src/app/routes";
-import { loadedData, useAppStore } from "../src/app/store";
+import { useAppStore } from "../src/app/store";
 import { PRIVACY_LINE } from "../src/components";
 import { THEME_STORAGE_KEY } from "../src/theme/theme";
 import "../src/index.css";
 import { render } from "./browser/render";
+import { synLFQ4 } from "./browser/synLFQ4";
 
 const THEMES = ["light", "dark"] as const;
 
-/** synLFQ4's shape, for the app bar's summary (the data itself is #22's). */
-const SAMPLE_DATA = loadedData({
-  fileName: "synLFQ4.csv",
-  file: {
-    midLengths: new Float64Array(72),
-    dates: Array.from({ length: 25 }, (_, i) => `20${i < 12 ? "06" : "07"}-01-01`),
-    catch: { data: new Float64Array(72 * 25), shape: [72, 25] as [number, number] },
-  },
-});
-SAMPLE_DATA.lfq.dates[0] = "2006-01-01";
-SAMPLE_DATA.lfq.dates[24] = "2008-01-01";
+/** synLFQ4, which the workspace restructures and plots. */
+const SAMPLE_DATA = await synLFQ4();
 
 const PAGES = {
   load: () => navigate("load"),

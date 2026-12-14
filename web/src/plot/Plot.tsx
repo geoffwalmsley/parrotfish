@@ -2,10 +2,16 @@
 // when the theme changes. The plots of #23 and #24 (LfqPlot, the fitness chart) are built on it.
 // It loads Plotly's partial bundle on first use, so the pages without a plot do not.
 
-import { useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useRef } from "react";
 import { useTheme } from "../theme/theme";
-import type { Data, Layout } from "./plotly";
+import type { Data, Layout, PlotlyHTMLElement } from "./plotly";
 import { PLOT_CONFIG, themedLayout } from "./plotTheme";
+
+/** The point under the pointer: its trace and its index (`[row, column]` in a heatmap). */
+export interface HoverPoint {
+  curveNumber: number;
+  pointNumber: number | [number, number];
+}
 
 export interface PlotProps {
   /** The traces. */
@@ -18,11 +24,36 @@ export interface PlotProps {
    */
   label: string;
   className?: string;
+  style?: CSSProperties;
+  /** The pointer moved onto a point. */
+  onHover?: (point: HoverPoint) => void;
+  /** The pointer left the points. */
+  onUnhover?: () => void;
+  /** The plot's element once Plotly has drawn it (for exports), and null when it goes. */
+  onDrawn?: (element: PlotlyHTMLElement | null) => void;
 }
 
-export function Plot({ data, layout, label, className }: PlotProps) {
+type Listening = PlotlyHTMLElement & {
+  on: (event: string, handler: (event: { points?: HoverPoint[] }) => void) => void;
+  removeAllListeners?: (event: string) => void;
+};
+
+export function Plot({
+  data,
+  layout,
+  label,
+  className,
+  style,
+  onHover,
+  onUnhover,
+  onDrawn,
+}: PlotProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
+  // The latest handlers, so that Plotly's listeners, bound once, call them.
+  const handlers = useRef({ onHover, onUnhover, onDrawn });
+  handlers.current = { onHover, onUnhover, onDrawn };
+  const bound = useRef(false);
 
   useEffect(() => {
     const element = ref.current;
@@ -30,8 +61,24 @@ export function Plot({ data, layout, label, className }: PlotProps) {
     let live = true;
     // `theme` is read so that a new theme redraws with its tokens.
     element.dataset.plotTheme = theme;
-    void import("./plotly").then(({ default: Plotly }) => {
-      if (live) void Plotly.react(element, data, themedLayout(layout), PLOT_CONFIG);
+    void import("./plotly").then(async ({ default: Plotly }) => {
+      if (!live) return;
+      const plot = (await Plotly.react(
+        element,
+        data,
+        themedLayout(layout),
+        PLOT_CONFIG,
+      )) as Listening;
+      if (!live) return;
+      if (!bound.current) {
+        bound.current = true;
+        plot.on("plotly_hover", (event) => {
+          const point = event.points?.[0];
+          if (point) handlers.current.onHover?.(point);
+        });
+        plot.on("plotly_unhover", () => handlers.current.onUnhover?.());
+      }
+      handlers.current.onDrawn?.(plot);
     });
     return () => {
       live = false;
@@ -41,9 +88,10 @@ export function Plot({ data, layout, label, className }: PlotProps) {
   useEffect(() => {
     const element = ref.current;
     return () => {
+      handlers.current.onDrawn?.(null);
       if (element) void import("./plotly").then(({ default: Plotly }) => Plotly.purge(element));
     };
   }, []);
 
-  return <div ref={ref} role="img" aria-label={label} className={className} />;
+  return <div ref={ref} role="img" aria-label={label} className={className} style={style} />;
 }
