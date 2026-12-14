@@ -6,15 +6,16 @@
 //! each resample's seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax`, its data (what
 //! `lfqResample` gave), its generations and `ncohort`, and the generator's state after its
 //! `ELEFAN_GA`. `CLOSE`: each resample's `phiL` and `Rn_max`. The summary `ELEFAN_GA_boot`
-//! returns (`boot.csv`) at the tiers of `bootSummary` (`parity/boot_summary.rs`).
+//! returns (`boot.csv`) at the tiers of `bootSummary` (`parity/boot_summary.rs`). The step-wise
+//! run (`ElefanGaBootRun`) must give `elefan_ga_boot`'s result.
 
 use std::fs;
 use std::path::Path;
 
 use parrotfish_core::LfqData;
 use parrotfish_core::elefan::{
-    BootFit, BootSummaryOptions, ElefanGaBootOptions, PartialGrowthParams, elefan_ga_boot,
-    elefan_ga_with_rng,
+    BootFit, BootSummaryOptions, ElefanGaBootOptions, ElefanGaBootRun, PartialGrowthParams,
+    elefan_ga_boot, elefan_ga_with_rng,
 };
 use parrotfish_core::ga::NoMonitor;
 use parrotfish_core::lfq::{ModifyOptions, lfq_modify, lfq_resample, lfq_resample_seeds};
@@ -271,6 +272,13 @@ pub(crate) fn check_elefan_ga_boot(_case: &Case, dir: &Path) -> Result<Checked, 
     let mut problems = Vec::new();
     let mut exact = 0;
     let mut close = CloseCount::default();
+
+    // ElefanGaBootRun, stepped to its end, gives elefan_ga_boot's result
+    let mut run = ElefanGaBootRun::new(&lfq, &options, seed).map_err(|e| e.to_string())?;
+    while run.step().map_err(|e| e.to_string())?.is_some() {}
+    if run.finish().map_err(|e| e.to_string())? != rust {
+        problems.push("ElefanGaBootRun stepped to its end differs from elefan_ga_boot".into());
+    }
 
     // resamples.csv: x, Linf, K, t_anchor, (C, ts,) phiL, agemax, seed, Rn_max
     let path = dir.join("resamples.csv");

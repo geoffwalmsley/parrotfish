@@ -7,6 +7,10 @@
 //! are TropFishR's, and a resample depends only on the data, the settings and `seed + x`: the
 //! resamples can run in any order, or in parallel, and give the same fits.
 //!
+//! [`ElefanGaBootRun`] runs the same fits a step (a generation, or the end of a resample) at a
+//! time, for a caller that stops between steps without a monitor: a Web Worker returns to
+//! JavaScript's event loop between them to read a message (as #59 did for the fits).
+//!
 //! The summary `ELEFAN_GA_boot` returns besides the fits (`bootSummary`: the maximum density
 //! of `ks::kde`, the medians and the confidence intervals) is [`ElefanGaBoot::summary`]
 //! ([`crate::elefan::boot_summary()`]), computed separately so that a caller can summarise the
@@ -14,7 +18,7 @@
 
 use std::ops::ControlFlow;
 
-use crate::elefan::{ElefanGaOptions, GrowthParams, elefan_ga_with_rng};
+use crate::elefan::{ElefanGa, ElefanGaOptions, ElefanGaRun, GrowthParams, elefan_ga_with_rng};
 use crate::error::{Error, Result};
 use crate::ga::{GaGeneration, GaStop, NoMonitor};
 use crate::lfq::{LfqData, ModifyOptions, lfq_modify, lfq_resample};
@@ -236,6 +240,21 @@ pub fn elefan_ga_boot_resample<M>(
 where
     M: crate::ga::GaMonitor + ?Sized,
 {
+    let (seed_x, mut rng, lfqb) = resample_data(lfq, options, seed, x)?;
+    // fitboot <- ELEFAN_GA(lfqb, ..., parallel = FALSE, plot.score = FALSE, seed = NULL)
+    let fitboot = elefan_ga_with_rng(&lfqb, &options.ga, &mut rng, monitor)?;
+    Ok(boot_fit(x, seed_x, &fitboot))
+}
+
+/// `fitOne(x)` up to its `ELEFAN_GA` (lines 177-183): `set.seed(seed + x)`, `lfqResample` and
+/// `bin_size`'s re-binning. Returns `seed + x`, the generator after the resampling, and the
+/// data to fit.
+fn resample_data(
+    lfq: &LfqData,
+    options: &ElefanGaBootOptions,
+    seed: i32,
+    x: usize,
+) -> Result<(i32, RRng, LfqData)> {
     // set.seed(seed + x)
     let seed_x = resample_seed(seed, x)?;
     let mut rng = RRng::set_seed(seed_x)?;
@@ -252,12 +271,13 @@ where
             },
         )?;
     }
+    Ok((seed_x, rng, lfqb))
+}
 
-    // fitboot <- ELEFAN_GA(lfqb, ..., parallel = FALSE, plot.score = FALSE, seed = NULL)
-    let fitboot = elefan_ga_with_rng(&lfqb, &options.ga, &mut rng, monitor)?;
-
-    // c(unlist(fitboot$par), agemax = fitboot$agemax, seed + x, fitboot$Rn_max)
-    Ok(BootFit {
+/// The row of `bootRaw` (line 196): `c(unlist(fitboot$par), agemax = fitboot$agemax, seed + x,
+/// fitboot$Rn_max)`.
+fn boot_fit(x: usize, seed_x: i32, fitboot: &ElefanGa) -> BootFit {
+    BootFit {
         x,
         seed: seed_x,
         par: fitboot.par,
@@ -267,7 +287,127 @@ where
         ncohort: fitboot.ncohort,
         iter: fitboot.ga.iter,
         stop: fitboot.ga.stop,
-    })
+    }
+}
+
+/// [`elefan_ga_boot`] a step at a time, for a caller that stops between steps without a
+/// monitor: a Web Worker returns to JavaScript's event loop between them to read a message
+/// (#59). It owns the data, the fits so far and the resample being fitted, so it can be kept
+/// between calls.
+///
+/// Each [`ElefanGaBootRun::step`] returns what [`elefan_ga_boot`]'s monitor sees next, in the
+/// same order: a generation of the resample being fitted ([`BootProgress::Generation`], from
+/// [`ElefanGaRun::step`]), and after the generation that ends its genetic algorithm, the
+/// resample's fit ([`BootProgress::Resample`]). Stepped to its end, the run is
+/// [`elefan_ga_boot`]'s bit for bit. [`ElefanGaBootRun::finish`] before that returns the fits
+/// so far, as [`elefan_ga_boot`] does when its monitor stops it after the same step and at
+/// every step after.
+#[derive(Debug, Clone)]
+pub struct ElefanGaBootRun {
+    lfq: LfqData,
+    options: ElefanGaBootOptions,
+    seed: i32,
+    fits: Vec<BootFit>,
+    /// The resample being fitted: `x`, `seed + x` and its `ELEFAN_GA`.
+    current: Option<(usize, i32, ElefanGaRun)>,
+}
+
+impl ElefanGaBootRun {
+    /// Sets the run up. Each resample is set up at the step that starts it, where
+    /// [`elefan_ga_boot`] sets it up.
+    ///
+    /// # Errors
+    /// [`Error::NoResamples`] for `nresamp = 0`, as [`elefan_ga_boot`].
+    pub fn new(lfq: &LfqData, options: &ElefanGaBootOptions, seed: i32) -> Result<Self> {
+        if options.nresamp == 0 {
+            return Err(Error::NoResamples);
+        }
+        Ok(Self {
+            lfq: lfq.clone(),
+            options: *options,
+            seed,
+            fits: Vec::with_capacity(options.nresamp),
+            current: None,
+        })
+    }
+
+    /// Runs the next step and returns what [`elefan_ga_boot`]'s monitor sees after it: the
+    /// next generation of the resample being fitted (setting the next resample up first,
+    /// [`elefan_ga_boot_resample`]'s steps, when none is), or the fit of the resample whose
+    /// genetic algorithm stopped at the last step. `None` once every resample is fitted.
+    ///
+    /// # Errors
+    /// [`elefan_ga_boot`]'s, at the step where it has them. The run cannot go on after an
+    /// error.
+    pub fn step(&mut self) -> Result<Option<BootProgress<'_>>> {
+        let nresamp = self.options.nresamp;
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|(_, _, run)| run.stop().is_some())
+        {
+            let (x, seed_x, run) = self.current.take().expect("a resample is being fitted");
+            self.fits.push(boot_fit(x, seed_x, &run.finish()?));
+            let fit = self.fits.last().expect("a fit was added");
+            return Ok(Some(BootProgress::Resample { nresamp, fit }));
+        }
+        if self.current.is_none() {
+            if self.fits.len() == nresamp {
+                return Ok(None);
+            }
+            let x = self.fits.len() + 1;
+            let (seed_x, rng, lfqb) = resample_data(&self.lfq, &self.options, self.seed, x)?;
+            let run = ElefanGaRun::with_rng(&lfqb, &self.options.ga, rng)?;
+            self.current = Some((x, seed_x, run));
+        }
+        let (x, _, run) = self.current.as_mut().expect("a resample is being fitted");
+        run.step()?;
+        let generation = run.generation().expect("a generation was evaluated");
+        Ok(Some(BootProgress::Generation {
+            x: *x,
+            nresamp,
+            generation,
+        }))
+    }
+
+    /// Whether every resample is fitted.
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.fits.len() == self.options.nresamp
+    }
+
+    /// The fits so far, in the order of the resamples.
+    #[must_use]
+    pub fn fits(&self) -> &[BootFit] {
+        &self.fits
+    }
+
+    /// The seed given; resample `x` uses `seed + x`.
+    #[must_use]
+    pub fn seed(&self) -> i32 {
+        self.seed
+    }
+
+    /// The run's result: [`elefan_ga_boot`]'s once [`ElefanGaBootRun::done`]; before that, the
+    /// fits so far, with [`ElefanGaBoot::cancelled`]. The fit of the resample being fitted is
+    /// one of them if its genetic algorithm has stopped by its own rules (it is then R's), and
+    /// is dropped otherwise.
+    ///
+    /// # Errors
+    /// `lfqFitCurves`'s at the estimates of the resample being fitted, if they are taken.
+    pub fn finish(mut self) -> Result<ElefanGaBoot> {
+        if let Some((x, seed_x, run)) = self.current.take()
+            && run.stop().is_some()
+        {
+            self.fits.push(boot_fit(x, seed_x, &run.finish()?));
+        }
+        Ok(ElefanGaBoot {
+            seed: self.seed,
+            seasonalised: self.options.ga.seasonalised,
+            cancelled: self.fits.len() < self.options.nresamp,
+            fits: self.fits,
+        })
+    }
 }
 
 /// `seed + x`, the seed of resample `x` of `ELEFAN_GA_boot` and `ELEFAN_SA_boot`.
@@ -417,6 +557,110 @@ mod tests {
         let boot = elefan_ga_boot(&lfq, &o, 1, &mut stop_at_end).unwrap();
         assert!(!boot.cancelled);
         assert_eq!(boot, full);
+    }
+
+    /// What a monitor sees: a generation (`x`, `iter`, its best fitness) or a resample's fit.
+    #[derive(Debug, PartialEq)]
+    enum Seen {
+        Generation(usize, usize, f64),
+        Resample(BootFit),
+    }
+
+    fn seen(p: &BootProgress<'_>) -> Seen {
+        match p {
+            BootProgress::Generation { x, generation, .. } => {
+                Seen::Generation(*x, generation.iter, generation.summary.max)
+            }
+            BootProgress::Resample { fit, .. } => Seen::Resample(**fit),
+        }
+    }
+
+    #[test]
+    fn the_run_stepped_to_its_end_is_elefan_ga_boot() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        let o = options(3);
+        let mut events = Vec::new();
+        let mut watch = |p: &BootProgress<'_>| {
+            events.push(seen(p));
+            ControlFlow::Continue(())
+        };
+        let full = elefan_ga_boot(&lfq, &o, 10, &mut watch).unwrap();
+
+        let mut run = ElefanGaBootRun::new(&lfq, &o, 10).unwrap();
+        assert_eq!(run.seed(), 10);
+        let mut steps = Vec::new();
+        while let Some(p) = run.step().unwrap() {
+            steps.push(seen(&p));
+        }
+        assert_eq!(steps, events);
+        assert!(run.done());
+        assert_eq!(run.fits(), &full.fits[..]);
+        assert!(run.step().unwrap().is_none());
+        assert_eq!(run.finish().unwrap(), full);
+    }
+
+    #[test]
+    fn finished_early_it_is_elefan_ga_boot_stopped_at_that_step() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        let o = options(3);
+        let mut steps = 0;
+        let mut count = |_: &BootProgress<'_>| {
+            steps += 1;
+            ControlFlow::Continue(())
+        };
+        let full = elefan_ga_boot(&lfq, &o, 4, &mut count).unwrap();
+        for k in 0..=steps {
+            let mut run = ElefanGaBootRun::new(&lfq, &o, 4).unwrap();
+            for _ in 0..k {
+                run.step().unwrap();
+            }
+            let stepped = run.finish().unwrap();
+            // the monitor stops the run at step k and at every step after, as the bindings'
+            // progress callbacks do
+            let mut seen = 0;
+            let mut stop_from_k = |_: &BootProgress<'_>| {
+                seen += 1;
+                if seen >= k {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            };
+            let stopped = if k == 0 {
+                ElefanGaBoot {
+                    fits: Vec::new(),
+                    cancelled: true,
+                    ..full.clone()
+                }
+            } else {
+                elefan_ga_boot(&lfq, &o, 4, &mut stop_from_k).unwrap()
+            };
+            assert_eq!(stepped, stopped, "finished after {k} steps");
+        }
+    }
+
+    #[test]
+    fn the_run_stops_where_elefan_ga_boot_stops() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        assert_eq!(
+            ElefanGaBootRun::new(&lfq, &options(0), 1).unwrap_err(),
+            Error::NoResamples
+        );
+        // the second resample's seed is above 2^31 - 1: the first is fitted, then the error
+        let mut run = ElefanGaBootRun::new(&lfq, &options(2), i32::MAX - 1).unwrap();
+        let error = loop {
+            match run.step() {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("the run ended"),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(error, Error::SeedOutOfRange(2_147_483_648));
+        assert_eq!(run.fits().len(), 1);
+        let mut o = options(1);
+        o.ga.pop_size = 0;
+        let mut run = ElefanGaBootRun::new(&lfq, &o, 1).unwrap();
+        assert!(matches!(run.step(), Err(Error::InvalidGaSetting(_))));
     }
 
     #[test]

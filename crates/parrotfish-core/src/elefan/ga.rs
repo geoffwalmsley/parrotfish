@@ -362,7 +362,8 @@ impl Prepared {
 #[derive(Debug, Clone)]
 pub struct ElefanGaRun {
     prepared: Prepared,
-    seed: i32,
+    /// The seed set, or `None` when the run continues a generator ([`ElefanGaRun::with_rng`]).
+    seed: Option<i32>,
     rng: RRng,
     ga: ga::GaRun,
 }
@@ -375,7 +376,24 @@ impl ElefanGaRun {
     /// As [`elefan_ga`], before its first generation.
     pub fn new(lfq: &LfqData, options: &ElefanGaOptions, seed: i32) -> Result<Self> {
         let prepared = Prepared::new(lfq, options)?;
-        let mut rng = RRng::set_seed(seed)?;
+        let rng = RRng::set_seed(seed)?;
+        Self::start(prepared, Some(seed), rng)
+    }
+
+    /// [`ElefanGaRun::new`] continuing `rng` instead of setting a seed, as
+    /// [`elefan_ga_with_rng`] does (`ELEFAN_GA(seed = NULL)` after the generator has been set):
+    /// each resample of [`crate::elefan::ElefanGaBootRun`]. The fit's [`ElefanGa::seed`] is
+    /// `None`.
+    ///
+    /// # Errors
+    /// As [`elefan_ga_with_rng`], before its first generation.
+    pub(crate) fn with_rng(lfq: &LfqData, options: &ElefanGaOptions, rng: RRng) -> Result<Self> {
+        let prepared = Prepared::new(lfq, options)?;
+        Self::start(prepared, None, rng)
+    }
+
+    /// `ga()`'s first population, drawn from `rng`.
+    fn start(prepared: Prepared, seed: Option<i32>, mut rng: RRng) -> Result<Self> {
         let ga = ga::GaRun::new(
             &prepared.lower,
             &prepared.upper,
@@ -427,7 +445,7 @@ impl ElefanGaRun {
             self.step()?;
         }
         let fit = self.ga.result().expect("a generation was evaluated");
-        self.prepared.finish(fit, Some(self.seed))
+        self.prepared.finish(fit, self.seed)
     }
 }
 
