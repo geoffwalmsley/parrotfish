@@ -6,6 +6,8 @@
 //! and the functions it calls, `line_object`, `ogive_object`, `rebinned_object`), so a
 //! change of the core's result types changes one place.
 
+pub mod boot;
+
 use js_sys::{Array, Function, Object};
 use ndarray::Array2;
 use parrotfish_core::mortality::{

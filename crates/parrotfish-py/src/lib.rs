@@ -4,7 +4,7 @@
 //! Keep this crate thin: it converts between Python objects and parrotfish-core's types, and
 //! does no arithmetic, which belongs in parrotfish-core. The Python package
 //! (`python/parrotfish/`) re-exports these names at its top level and in its submodules (`parrotfish.elefan`,
-//! `parrotfish.growth`, `parrotfish.mortality`), and
+//! `parrotfish.growth`, `parrotfish.mortality`, `parrotfish.boot`), and
 //! `python/parrotfish/_core.pyi` types them. TECHNICAL.md, "Python API", describes the
 //! conversions.
 
@@ -12,6 +12,7 @@ use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+mod boot;
 mod convert;
 mod elefan;
 mod growth;
@@ -46,15 +47,20 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lfq::lfq_modify, m)?)?;
     m.add_function(wrap_pyfunction!(lfq::read_measurements_csv, m)?)?;
     m.add_function(wrap_pyfunction!(lfq::read_measurements_csv_text, m)?)?;
+    m.add_function(wrap_pyfunction!(lfq::resample::lfq_resample, m)?)?;
     m.add_function(wrap_pyfunction!(growth::vbgf, m)?)?;
     m.add_function(wrap_pyfunction!(growth::age_at_length, m)?)?;
     m.add_function(wrap_pyfunction!(mortality::m_empirical, m)?)?;
     m.add_function(wrap_pyfunction!(mortality::catch_curve, m)?)?;
     m.add_function(wrap_pyfunction!(mortality::catch_curve_age, m)?)?;
+    m.add_function(wrap_pyfunction!(mortality::boot::catch_curve_boot, m)?)?;
+    m.add_function(wrap_pyfunction!(boot::boot_uni_summary, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_ga, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_rsa, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_sa, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::boot::fit_ga_boot, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::boot::boot_summary, m)?)?;
     Ok(())
 }

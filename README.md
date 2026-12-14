@@ -22,7 +22,7 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical` and `catchCurve`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical` and `catchCurve`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the fit to come |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | `M_empirical` and `catchCurve` in Rust, Python and JavaScript; the rest not started |
 
@@ -186,6 +186,24 @@ sa = fit_sa(lfq, seasonalised=True,           # synLFQ4, as ELEFAN_SA's example
 print(sa["Rn_max"])   # 0.46827110441128095, as TropFishR
 ```
 
+The bootstrap, as `ELEFAN_GA_boot`'s example (alba, 20 resamples): `fit_ga_boot` fits
+`ELEFAN_GA` to each resample (`lfq_resample`), `boot_summary` summarises the fits (R's
+`bootSummary` without the plot), and `catch_curve_boot` runs `catchCurve` on each resample with
+its fit:
+
+```python
+from parrotfish.elefan import boot_summary, fit_ga_boot
+from parrotfish.mortality import catch_curve_boot
+
+boot = fit_ga_boot(alba, low_par={"Linf": 8, "K": 0.1, "t_anchor": 0},
+                   up_par={"Linf": 15, "K": 5, "t_anchor": 1},
+                   pop_size=30, maxiter=20, run=10, ma=7, nresamp=20, seed=1)
+boot["boot_raw"]   # R's bootRaw: Linf, K, t_anchor, phiL and agemax, a value per resample
+print(boot_summary(boot)["max_den"])   # {'Linf': 10.272612177936754, 'K': 2.356582170971924, ...}
+cc = catch_curve_boot(alba, boot, year_combine=True, calc_ogive=True)
+print(cc["max_den"])   # {'Z': 2.0216087450431814, 'L50': 3.2982681623996726, 'L75': 3.92973052317401}
+```
+
 The same fit from JavaScript (`npm run build:web`; TECHNICAL.md, "WebAssembly API"), with the
 Python API's names in camelCase:
 
@@ -193,6 +211,7 @@ Python API's names in camelCase:
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
   catchCurve, mEmpirical, readMeasurementsCsv, vbgf,
+  bootSummary, catchCurveBoot, elefanGaBoot, lfqResample,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
@@ -240,6 +259,14 @@ const result = await fits.elefanGa(lfq, options, {   // or fits.elefanRsa, fits.
 const run = new ElefanGaRun(lfq, options);
 while (!run.done) console.log(run.step().iter);   // what progress would see
 const same = run.finish();   // elefanGa(lfq, options), bit for bit
+
+// The bootstrap (fits.elefanGaBoot in the worker; ElefanGaBootRun a step at a time):
+const alba = LfqData.fromCsv(albaCsvText);   // reference/output/elefan/elefan_example_optimise/input.csv
+const boot = elefanGaBoot(alba, { lowPar: { Linf: 8, K: 0.1, tAnchor: 0 }, upPar: { Linf: 15, K: 5, tAnchor: 1 },
+  popSize: 30, maxiter: 20, run: 10, ma: 7, nresamp: 20, seed: 1 });
+console.log(bootSummary(boot).maxDen.Linf);   // 10.272612177936754
+const ccBoot = catchCurveBoot(alba, boot, { yearCombine: true, calcOgive: true });   // ccBoot.maxDen.Z, ...
+const resample = lfqResample(alba, { seed: 1 });   // an LfqData; { boot } gives each resample of a run
 ```
 
 ## Licence

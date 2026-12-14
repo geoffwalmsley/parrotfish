@@ -2,26 +2,41 @@
 // must type-check, and each line after `@ts-expect-error` must not. Never run.
 
 import {
+  ElefanGaBootRun,
   ElefanGaRun,
   ElefanRsaRun,
   ElefanSaRun,
   LfqData,
   ageAtLength,
+  bootSummary,
+  bootUniSummary,
   catchCurve,
   catchCurveAge,
+  catchCurveBoot,
   elefanGa,
+  elefanGaBoot,
   elefanRsa,
   elefanSa,
   lfqCreate,
   lfqFitCurves,
   lfqModify,
+  lfqResample,
   lfqRestructure,
   mEmpirical,
   readMeasurementsCsv,
   vbgf,
   version,
+  type BootFit,
+  type BootSummary,
+  type BootUniSummary,
   type CatchCurve,
+  type CatchCurveBoot,
+  type CatchCurveBootOptions,
   type CatchCurveOptions,
+  type CatchCurveSkip,
+  type ElefanGaBootOptions,
+  type GaBoot,
+  type GaBootProgress,
   type CurveFit,
   type EmpiricalMethod,
   type MEstimates,
@@ -56,7 +71,12 @@ import {
   type SaProgress,
   type SaStop,
 } from "../../pkg-node/parrotfish_wasm.js";
-import { ElefanGaWorker, ElefanWorker, type ElefanGaWorkerOptions } from "../../js/elefan-client.js";
+import {
+  ElefanGaWorker,
+  ElefanWorker,
+  type ElefanGaBootWorkerOptions,
+  type ElefanGaWorkerOptions,
+} from "../../js/elefan-client.js";
 import {
   serveElefan,
   serveElefanGa,
@@ -264,13 +284,70 @@ const startSa: StartMessage<"sa"> = {
 function onReply(message: FromWorkerMessage): number | undefined {
   switch (message.type) {
     case "progress":
+      if ("kind" in message.progress) return message.progress.resample;
       return "iter" in message.progress ? message.progress.iter : message.progress.cell;
     case "result":
-      return message.result.RnMax;
+      return "bootRaw" in message.result ? message.result.RnMax[0] : message.result.RnMax;
     case "error":
       return message.error.kind === "InvalidGaSetting" ? 1 : 0;
   }
 }
+
+// The bootstrap: elefanGaBoot, a step at a time, its summary, lfqResample and catchCurveBoot.
+const bootOptions: ElefanGaBootOptions = {
+  ma: 7,
+  nresamp: 10,
+  binSize: null,
+  seed: 1,
+  progress: (p) => (p.kind === "resample" ? p.fit.RnMax > 0 : p.iter < 10),
+};
+const boot: GaBoot = elefanGaBoot(lfq, bootOptions);
+const bootLinf: Float64Array = boot.bootRaw.Linf;
+const bootC: Float64Array | undefined = boot.bootRaw.C;
+const bootRun = new ElefanGaBootRun(lfq, { nresamp: 2 });
+const bootStep: GaBootProgress | undefined = bootRun.step();
+const bootFit: BootFit | undefined = bootStep?.kind === "resample" ? bootStep.fit : undefined;
+const bootFitted: number = bootRun.fitted;
+const bootRunResult: GaBoot = bootRun.finish();
+bootRun.free();
+const summary: BootSummary = bootSummary(boot, { CI: 90, agemax: null });
+const maxDenK: number | undefined = summary.maxDen.K;
+const multiCi: [number, number] | undefined = summary.multiCI.Linf;
+const bandwidth: Matrix | undefined = summary.density?.H;
+bootSummary({ bootRaw: { Linf: [1], K: [1], tAnchor: [0] }, RnMax: [0.5] });
+const uni: BootUniSummary = bootUniSummary([1, 2, null], { CI: 95 });
+const resampled: LfqData | LfqData[] = lfqResample(lfq, { seed: 1, sampSize: null });
+lfqResample(lfq, { boot });
+const ccBootOptions: CatchCurveBootOptions = {
+  calcOgive: true,
+  regInt: [3, 8],
+  natMort: "M",
+  yearSel: [2020],
+  CI: 90,
+};
+const ccBoot: CatchCurveBoot = catchCurveBoot(lfq, boot, ccBootOptions);
+const skipped: (CatchCurveSkip | null)[] = ccBoot.skip;
+const ccL50: Float64Array | null = ccBoot.L50;
+const bootInWorker: ElefanGaBootWorkerOptions = { nresamp: 20, seed: 2 };
+const inWorkerBoot: Promise<GaBoot> = anyFit.elefanGaBoot(lfq, bootInWorker, {
+  onProgress: (p) => console.log(p.kind, p.resample, p.nresamp),
+  stopSignal: stopEarly.signal,
+});
+const startBoot: StartMessage<"gaBoot"> = {
+  type: "start",
+  id: 3,
+  method: "gaBoot",
+  lfq: lfq.toArrays(),
+  options: bootInWorker,
+};
+// @ts-expect-error: R's name, not the option's
+elefanGaBoot(lfq, { bin_size: 2 });
+// @ts-expect-error: a progress function cannot be posted to a worker
+anyFit.elefanGaBoot(lfq, { progress: () => {} });
+// @ts-expect-error: bootSummary's CI keeps R's name
+bootSummary(boot, { ci: 90 });
+// @ts-expect-error: catchCurveBoot's regInt is one pair
+catchCurveBoot(lfq, boot, { regInt: [[2, 7]] });
 
 lfq.free();
 
@@ -411,4 +488,6 @@ export {
   start, onReply,
   notAStop, grid, bestRow, bestColumn, rsaNames, rsaPar, rsaCancelled, saStop, trace, saPar,
   asWorker, inWorkerRsa, inWorkerSa, inWorkerGa, startSa, notASaStop, notAMethod,
+  bootLinf, bootC, bootFit, bootFitted, bootRunResult, maxDenK, multiCi, bandwidth, uni, resampled,
+  skipped, ccL50, inWorkerBoot, startBoot,
 };

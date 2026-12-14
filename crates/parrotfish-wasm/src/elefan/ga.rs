@@ -28,7 +28,7 @@ extern "C" {
 
 /// The options of `elefanGa`: TropFishR's arguments of `ELEFAN_GA`, in camelCase, and
 /// `progress` (R's `monitor`, which can only watch).
-const KEYS: [&str; 15] = [
+pub(super) const KEYS: [&str; 15] = [
     "seasonalised",
     "lowPar",
     "upPar",
@@ -123,7 +123,7 @@ impl GaRun {
             run.step()?;
             Ok(run
                 .generation()
-                .map_or(JsValue::UNDEFINED, |g| generation_object(&g)))
+                .map_or(JsValue::UNDEFINED, |g| generation_object(&g).into()))
         })
     }
 
@@ -171,13 +171,25 @@ fn read_options(value: &JsValue) -> Result<Args, JsValue> {
     let Some(object) = convert::options(value, &KEYS, WHAT)? else {
         return Ok(args);
     };
-    let o = &mut args.options;
-    let restructure = read_restructure_options(&object, WHAT)?;
+    args.seed = read_ga_options(&object, WHAT, &mut args.options)?;
+    args.progress = JsProgress::read(&object, WHAT)?;
+    Ok(args)
+}
+
+/// The options of `ELEFAN_GA` (`KEYS` but `progress`) in `object` into `o`, keeping its values
+/// for those left out; returns the `seed`, if given. Also `elefanGaBoot`'s, which passes them
+/// to `ELEFAN_GA` for each resample.
+pub(super) fn read_ga_options(
+    object: &Object,
+    what: &str,
+    o: &mut ElefanGaOptions,
+) -> Result<Option<i32>, JsValue> {
+    let restructure = read_restructure_options(object, what)?;
     (o.ma, o.addl_sqrt) = (restructure.ma, restructure.addl_sqrt);
-    let fit = read_fit_curves_options(&object, WHAT)?;
+    let fit = read_fit_curves_options(object, what)?;
     (o.agemax, o.flagging_out) = (fit.agemax, fit.flagging_out);
 
-    let get = |key: &str| convert::get(&object, key, WHAT);
+    let get = |key: &str| convert::get(object, key, what);
     let given = |key: &str| get(key).map(|v| (!v.is_undefined()).then_some(v));
     if let Some(v) = given("seasonalised")? {
         o.seasonalised = convert::boolean(&v, "seasonalised")?;
@@ -204,15 +216,15 @@ fn read_options(value: &JsValue) -> Result<Args, JsValue> {
         o.elitism = Some(convert::whole_number(&elitism, "elitism")?);
     }
     let seed = get("seed")?;
-    if !(seed.is_undefined() || seed.is_null()) {
-        args.seed = Some(convert::integer(&seed, "seed")?);
+    if seed.is_undefined() || seed.is_null() {
+        Ok(None)
+    } else {
+        Ok(Some(convert::integer(&seed, "seed")?))
     }
-    args.progress = JsProgress::read(&object, WHAT)?;
-    Ok(args)
 }
 
 /// 32 random bits from `crypto.getRandomValues`, for a seed.
-fn random_bits() -> Result<u32, JsValue> {
+pub(super) fn random_bits() -> Result<u32, JsValue> {
     let unavailable = || {
         invalid_argument(
             "no seed was given, and crypto.getRandomValues is not available to draw one",
@@ -236,23 +248,23 @@ struct GaProgress(JsProgress);
 
 impl GaMonitor for GaProgress {
     fn generation(&mut self, generation: &GaGeneration<'_>) -> ControlFlow<()> {
-        self.0.report(|| generation_object(generation))
+        self.0.report(|| generation_object(generation).into())
     }
 }
 
 /// `{ iter, maxiter, bestFitness, meanFitness, run }` (TypeScript: `GaProgress`).
-fn generation_object(g: &GaGeneration<'_>) -> JsValue {
+pub(super) fn generation_object(g: &GaGeneration<'_>) -> Object {
     let object = Object::new();
     convert::set(&object, "iter", &convert::number(g.iter));
     convert::set(&object, "maxiter", &convert::number(g.maxiter));
     convert::set(&object, "bestFitness", &JsValue::from_f64(g.summary.max));
     convert::set(&object, "meanFitness", &JsValue::from_f64(g.summary.mean));
     convert::set(&object, "run", &convert::number(g.run));
-    object.into()
+    object
 }
 
 /// Why the run stopped, named after the option that stopped it (TypeScript: `GaStop`).
-fn stop_name(stop: GaStop) -> &'static str {
+pub(super) fn stop_name(stop: GaStop) -> &'static str {
     match stop {
         GaStop::Run => "run",
         GaStop::MaxFitness => "maxFitness",

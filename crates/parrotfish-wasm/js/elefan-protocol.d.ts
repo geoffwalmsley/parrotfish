@@ -4,9 +4,12 @@
 // The main thread cancels at once by terminating the worker.
 
 import type {
+  ElefanGaBootOptions,
   ElefanGaOptions,
   ElefanRsaOptions,
   ElefanSaOptions,
+  GaBoot,
+  GaBootProgress,
   GaFit,
   GaProgress,
   LfqArraysInput,
@@ -23,15 +26,18 @@ export type ElefanRsaWorkerOptions = Omit<ElefanRsaOptions, "progress">;
 export type ElefanGaWorkerOptions = Omit<ElefanGaOptions, "progress">;
 /** The options of a fit in a worker: those of `elefanSa`, without `progress` (a function). */
 export type ElefanSaWorkerOptions = Omit<ElefanSaOptions, "progress">;
+/** The options of a fit in a worker: those of `elefanGaBoot`, without `progress` (a function). */
+export type ElefanGaBootWorkerOptions = Omit<ElefanGaBootOptions, "progress">;
 
-/** The fits a worker runs: `elefanRsa`, `elefanGa` and `elefanSa`. */
-export type ElefanMethod = "rsa" | "ga" | "sa";
+/** The fits a worker runs: `elefanRsa`, `elefanGa`, `elefanSa` and `elefanGaBoot`. */
+export type ElefanMethod = "rsa" | "ga" | "sa" | "gaBoot";
 
 /** Each fit's options in a worker, its progress and its result. */
 export interface ElefanFits {
   rsa: { options: ElefanRsaWorkerOptions; progress: RsaProgress; result: RsaFit };
   ga: { options: ElefanGaWorkerOptions; progress: GaProgress; result: GaFit };
   sa: { options: ElefanSaWorkerOptions; progress: SaProgress; result: SaFit };
+  gaBoot: { options: ElefanGaBootWorkerOptions; progress: GaBootProgress; result: GaBoot };
 }
 
 /** Main thread to worker: run `method`'s fit on `LfqData.fromArrays(lfq)` with `options`. */
@@ -39,7 +45,10 @@ export interface StartMessage<M extends ElefanMethod = ElefanMethod> {
   type: "start";
   /** Identifies the fit in the worker's replies. */
   id: number;
-  /** The fit: `"rsa"` (`elefanRsa`), `"ga"` (`elefanGa`, the default) or `"sa"` (`elefanSa`). */
+  /**
+   * The fit: `"rsa"` (`elefanRsa`), `"ga"` (`elefanGa`, the default), `"sa"` (`elefanSa`) or
+   * `"gaBoot"` (`elefanGaBoot`).
+   */
   method?: M;
   lfq: LfqArraysInput;
   options: ElefanFits[M]["options"];
@@ -94,7 +103,7 @@ export interface WorkerScope {
 
 /**
  * Serves fits on `scope`: every "start" message runs its method's fit once `ready` resolves, a
- * step at a time (`ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`), posting "progress" after each
+ * step at a time (`ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`, `ElefanGaBootRun`), posting "progress" after each
  * step, then "result" or "error"; a "stop" message ends the fit with the result so far.
  */
 export function serveElefan(

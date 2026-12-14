@@ -27,11 +27,23 @@
 //! - `elefanSa(lfq, options)` ([`elefan::sa::elefan_sa`]): `ELEFAN_SA`, with a `progress`
 //!   callback that can stop the run, and `performance.now()` as the clock of its time limit.
 //!
-//! - `ElefanRsaRun`, `ElefanGaRun` and `ElefanSaRun` ([`elefan::rsa::RsaRun`],
-//!   [`elefan::ga::GaRun`], [`elefan::sa::SaRun`]): the three fits a step at a time, for a
-//!   worker that reads messages between steps (#59).
+//! - `elefanGaBoot(lfq, options)` and `bootSummary(boot, options)`
+//!   ([`elefan::boot::elefan_ga_boot`], [`elefan::boot::boot_summary`]): `ELEFAN_GA_boot`, the
+//!   bootstrapped `ELEFAN_GA`, with a `progress` callback that can stop the run and keep the
+//!   fits so far, and its summary `bootSummary`.
+//! - `lfqResample(lfq, options)` ([`lfq::resample::lfq_resample`]): `lfqResample`, the data
+//!   resampled as the bootstrap does.
+//! - `catchCurveBoot(lfq, boot, options)` ([`mortality::boot::catch_curve_boot`]):
+//!   `catchCurve(boot = )`, the catch curve of each resample of a bootstrap.
+//! - `bootUniSummary(x, options)` ([`boot::boot_uni_summary`]): `bootUniSummary`, the
+//!   univariate summary of bootstrapped estimates.
 //!
-//! The package also ships a Web Worker that runs the three fits off the main thread, step by
+//! - `ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun` and `ElefanGaBootRun`
+//!   ([`elefan::rsa::RsaRun`], [`elefan::ga::GaRun`], [`elefan::sa::SaRun`],
+//!   [`elefan::boot::GaBootRun`]): the fits a step at a time, for a worker that reads messages
+//!   between steps (#59).
+//!
+//! The package also ships a Web Worker that runs the fits off the main thread, step by
 //! step, so a fit can be cancelled or stopped early with its result so far on any host
 //! (`js/elefan-worker.js`, `js/elefan-client.js`; TECHNICAL.md, "Fitting in a Web Worker").
 //!
@@ -46,6 +58,7 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod boot;
 mod convert;
 pub mod elefan;
 pub mod error;
@@ -812,6 +825,263 @@ export interface CatchCurve {
   rebinned: { midLengths: Float64Array; catch: Float64Array | Matrix } | null;
 }
 
+/** Options of `elefanGaBoot`: the arguments of TropFishR's `ELEFAN_GA_boot`, with its defaults. */
+export interface ElefanGaBootOptions extends Omit<ElefanGaOptions, "progress"> {
+  /** `popSize`: default 60. */
+  popSize?: number;
+  /** `maxiter`: default 50. */
+  maxiter?: number;
+  /** `run`: default 10. */
+  run?: number;
+  /** `pmutation`: default 0.2. */
+  pmutation?: number;
+  /** `nresamp`: the number of resamples. Default 200. */
+  nresamp?: number;
+  /** `bin_size`: re-bin each resample with `lfqModify` before its fit. Default `null` (R's `NA`; `NaN` is too): no re-binning. */
+  binSize?: number | null;
+  /**
+   * `seed`: resample `x` uses `set.seed(seed + x)`; a whole number from -2147483648 to
+   * 2147483647. Default: drawn with `crypto.getRandomValues`, and reported as `baseSeed`.
+   */
+  seed?: number | null;
+  /** Called with each generation of each resample, and each resample's fit; can stop the run (R's `outfile` can only watch). */
+  progress?: GaBootProgressCallback | null;
+}
+
+/** A generation of a resample's genetic algorithm, as `progress` sees it. */
+export interface GaBootGenerationProgress extends GaProgress {
+  kind: "generation";
+  /** The resample, from 1 (R's `x`). */
+  resample: number;
+  /** `nresamp`. */
+  nresamp: number;
+}
+
+/** One resample's fit: a row of `bootRaw`, with its seed, score and run. */
+export interface BootFit {
+  Linf: number;
+  K: number;
+  tAnchor: number;
+  /** `C`; 0 when not seasonalised. */
+  C: number;
+  /** `ts`; 0 when not seasonalised. */
+  ts: number;
+  phiL: number;
+  agemax: number;
+  /** Its seed, `seed + x`. */
+  seed: number;
+  /** Its score, unrounded. */
+  RnMax: number;
+  ncohort: number;
+  /** The generations its genetic algorithm ran. */
+  iter: number;
+  /** Why its genetic algorithm stopped. */
+  stop: Exclude<GaStop, "cancelled">;
+}
+
+/** A resample is done (where R writes "resamp x completed" to its `outfile`), as `progress` sees it. */
+export interface GaBootResampleProgress {
+  kind: "resample";
+  /** The resample, from 1. */
+  resample: number;
+  /** `nresamp`. */
+  nresamp: number;
+  /** Its fit. */
+  fit: BootFit;
+}
+
+/** What `elefanGaBoot`'s `progress` gets, and `ElefanGaBootRun.step()` returns. */
+export type GaBootProgress = GaBootGenerationProgress | GaBootResampleProgress;
+
+/**
+ * Called after each generation and each resample. Returning `false` (exactly) stops the run
+ * there, with the fits so far (`cancelled` is `true`); anything else goes on. An exception
+ * stops the run and is rethrown.
+ */
+export type GaBootProgressCallback = (progress: GaBootProgress) => boolean | void;
+
+/** `bootRaw`: an estimate per resample. A type, not an interface, so that it is a `BootObject`'s. */
+export type GaBootRaw = {
+  Linf: Float64Array;
+  K: Float64Array;
+  tAnchor: Float64Array;
+  /** When seasonalised. */
+  C?: Float64Array;
+  /** When seasonalised. */
+  ts?: Float64Array;
+  phiL: Float64Array;
+  agemax: Float64Array;
+};
+
+/**
+ * What `elefanGaBoot` returns: TropFishR's `ELEFAN_GA_boot` fits (its `bootRaw`, `seed` and
+ * `Rn_max`) without their summary (`bootSummary`), and the run, which R does not return.
+ * The keys of the Python API's `fit_ga_boot`, in camelCase.
+ */
+export interface GaBoot {
+  /** `bootRaw`: the estimates of each resample. */
+  bootRaw: GaBootRaw;
+  /** `seed`: each resample's seed, `seed + x`. */
+  seed: Float64Array;
+  /** `Rn_max`: each fit's score, unrounded (`bootSummary` rounds it to 3 decimals, as R returns it). */
+  RnMax: Float64Array;
+  /** Whether `C` and `ts` were fitted. */
+  seasonalised: boolean;
+  /** The seed given, or the one drawn. */
+  baseSeed: number;
+  /** Whether the run stopped before its last resample. */
+  cancelled: boolean;
+  /** Each fit's `ncohort`. */
+  ncohort: Float64Array;
+  /** The generations each resample's genetic algorithm ran. */
+  iter: Float64Array;
+  /** Why each resample's genetic algorithm stopped. */
+  stop: Exclude<GaStop, "cancelled">[];
+}
+
+/** A boot object, as the bootstrap functions take it: what `elefanGaBoot` returns, or its parts. */
+export interface BootObject {
+  /** The estimates of each resample, a column each; `NaN`, `null` or `undefined` is R's `NA`. */
+  bootRaw?: { readonly [column: string]: Float64Array | readonly (number | null | undefined)[] | undefined };
+  /** Each resample's seed (`catchCurveBoot`, `lfqResample`). */
+  seed?: Float64Array | readonly number[];
+  /** Each resample's score (`bootSummary`). */
+  RnMax?: Float64Array | readonly (number | null | undefined)[];
+}
+
+/** Options of `bootSummary`: its arguments, with `ELEFAN_GA_boot`'s defaults. */
+export interface BootSummaryOptions {
+  /** `CI`: the confidence level of the intervals, in percent. Default 95. */
+  CI?: number;
+  /** `agemax`: the one given to `elefanGaBoot`. Default `null` (R's `NULL`): from `K`. */
+  agemax?: number | null;
+}
+
+/** The multivariate kernel density of the estimates, at each resample. */
+export interface BootDensity {
+  /** The bandwidth matrix, `ks::Hpi(x, nstage = 1)`. */
+  H: Matrix;
+  /** The density at each resample. */
+  estimate: Float64Array;
+  /** The resample of `maxDen`, from 0. */
+  maxIndex: number;
+  /** Whether each resample is in the multivariate confidence region. */
+  inCi: boolean[];
+}
+
+/**
+ * What `bootSummary` returns: TropFishR's summary of an `ELEFAN_GA_boot` run. The estimates
+ * are keyed by `names`: `Linf`, `K`, `tAnchor`, `C` and `ts` when seasonalised, `phiL` and
+ * `agemax`.
+ */
+export interface BootSummary {
+  names: string[];
+  /** `Rn_max`, rounded to 3 decimals, as R returns it. */
+  RnMax: Float64Array;
+  /** `maxDen`: the estimates of the resample of highest density (`tAnchor` and `ts` in [0, 1)); `NaN` when the density could not be estimated. */
+  maxDen: Record<string, number>;
+  /** `median`. */
+  median: Record<string, number>;
+  /** `CI`: the univariate confidence intervals, `[lo, up]`. */
+  CI: Record<string, [number, number]>;
+  /** `multiCI`: the multivariate confidence intervals, `[lo, up]`; `NaN` when the density could not be estimated. */
+  multiCI: Record<string, [number, number]>;
+  /** The density, or `null` when it could not be estimated. */
+  density: BootDensity | null;
+  /** R's warning, word for word, when the density could not be estimated; else `null`. */
+  warning: string | null;
+}
+
+/** Options of `bootUniSummary`. */
+export interface BootUniSummaryOptions {
+  /** `CI`: the confidence level of the interval, in percent. Default 95. */
+  CI?: number;
+}
+
+/** What `bootUniSummary` returns: TropFishR's univariate summary of bootstrapped estimates. */
+export interface BootUniSummary {
+  /** `maxDen`: the mode of the kernel density; `NaN` without a finite value. */
+  maxDen: number;
+  median: number;
+  /** `CI`: `[lo, up]`. */
+  CI: [number, number];
+}
+
+/** Options of `lfqResample`: give exactly one of `seed` and `boot`. */
+export interface LfqResampleOptions {
+  /** `sampSize`: the fish to draw for each sample. Default `null` (R's `NA`; `NaN` is too): as many as it has. */
+  sampSize?: number | null;
+  /** `set.seed(seed)` before the resampling; returns one `LfqData`. */
+  seed?: number | null;
+  /** A boot object's `seed`: returns an `LfqData` per resample, the data sets the bootstrap fitted. */
+  boot?: BootObject | null;
+}
+
+/** Options of `catchCurveBoot`: the arguments of TropFishR's `catchCurve` with `boot`. */
+export interface CatchCurveBootOptions {
+  /** `cumulative`: the cumulative catch curve. Default `false`. */
+  cumulative?: boolean;
+  /** `calc_ogive`: also estimate `L50` and `L75`. Default `false`. */
+  calcOgive?: boolean;
+  /** `reg_int`: the first and last point of every resample's regression, counted from 1. Default `null` (R's `NULL`): chosen per resample. */
+  regInt?: readonly [number, number] | null;
+  /** `agerange`: limit the automatic regression to the points nearest these two ages. */
+  agerange?: readonly [number, number] | null;
+  /** `natMort`: natural mortality, for `FM = Z - M`: the name of a `bootRaw` column (R's), or a value per resample. */
+  natMort?: string | Float64Array | readonly (number | null | undefined)[] | null;
+  /** `robustReg`: drop the last point of the automatic regression when the last three are much flatter. Default `false`. */
+  robustReg?: boolean;
+  /** `yearSel`: the years of the samples to use. Default `null` (R's `NA`): every sample. */
+  yearSel?: number | Float64Array | readonly number[] | null;
+  /** `yearCombine`: sum the catches of several years. Default `false`: data of several years throws, as R stops. */
+  yearCombine?: boolean;
+  /** `binSize`: re-bin each resample first. Default `null` (R's `NA`). */
+  binSize?: number | null;
+  /** `CI`: the confidence level of the intervals, in percent. Default 95. */
+  CI?: number;
+}
+
+/** Why `catchCurveBoot` skipped a resample, R's text. */
+export type CatchCurveSkip =
+  | "catch curve failed"
+  | "no descending limb found"
+  | "regression failed"
+  | "positive slope";
+
+/** What `catchCurveBoot` returns: what TropFishR's `catchCurve(boot = )` adds to the boot object. */
+export interface CatchCurveBoot {
+  /** `bootRaw$Z`: each resample's total mortality; `NaN` where skipped. */
+  Z: Float64Array;
+  /** `bootRaw$FM`, `Z - M`, with `natMort`; else `null`. */
+  FM: Float64Array | null;
+  /** `bootRaw$L50`, with `calcOgive`; else `null`. */
+  L50: Float64Array | null;
+  /** `bootRaw$L75`, with `calcOgive`; else `null`. */
+  L75: Float64Array | null;
+  /** `maxDen` of `Z` (and `FM`, `L50`, `L75`): the mode of the kernel density. */
+  maxDen: Record<string, number>;
+  /** `median`. */
+  median: Record<string, number>;
+  /** `CI`: `[lo, up]`. */
+  CI: Record<string, [number, number]>;
+  /** `misc$intsCC`: each regression's intercept. */
+  intercept: Float64Array;
+  /** `misc$datcc`: each resample's regression points; empty when skipped. */
+  points: { x: Float64Array; y: Float64Array }[];
+  /** `misc$knifeEdge`, with `calcOgive`; else `null`. */
+  knifeEdge: boolean[] | null;
+  /** `misc$regint`: the range of every regression's x, `[lo, up]`; `NaN` without any. */
+  regint: [number, number];
+  /** Each resample's first and last regression point, counted from 1; `null` when skipped before they were chosen. */
+  regInt: ([number, number] | null)[];
+  /** Why each resample was skipped (R warns how many), or `null`. */
+  skip: (CatchCurveSkip | null)[];
+  /** The resamples whose selection ogive could not be estimated (R warns). */
+  noOgive: number;
+  /** Whether the catch has counts that are not whole numbers (R warns). */
+  nonIntegerCatch: boolean;
+}
+
 /**
  * What went wrong, by the name of the Rust error (`parrotfish_core::Error`), or
  * `"InvalidArgument"` for a JavaScript argument of the wrong type or out of range.
@@ -878,7 +1148,19 @@ export type ParrotfishErrorKind =
   | "NoRegressionLine"
   | "AutoRegressionFailed"
   | "OgiveWithCumulative"
-  | "OgiveLengthsDiffer";
+  | "OgiveLengthsDiffer"
+  | "NonFiniteProbability"
+  | "ResampleSingleLengthClass"
+  | "ResampleSize"
+  | "ResampleBins"
+  | "SeedOutOfRange"
+  | "NoResamples"
+  | "InvalidCi"
+  | "YearsNotInData"
+  | "SeveralYears"
+  | "VectoriseCatchNotMatrix"
+  | "NatMortLength"
+  | "RobustRegressionNoPoints";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`

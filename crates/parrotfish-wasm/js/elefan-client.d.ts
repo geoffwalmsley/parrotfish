@@ -1,8 +1,10 @@
-// ElefanWorker: runs ELEFAN's fits (elefanRsa, elefanGa, elefanSa) in a Web Worker
+// ElefanWorker: runs ELEFAN's fits (elefanRsa, elefanGa, elefanSa, elefanGaBoot) in a Web Worker
 // (elefan-worker.js) from the main thread, with progress, cancellation and stopping early
 // (keeping the result so far), on any static host. ElefanGaWorker is an ElefanWorker with `fit` for elefanGa.
 
 import type {
+  GaBoot,
+  GaBootProgress,
   GaFit,
   GaProgress,
   LfqArraysInput,
@@ -13,12 +15,14 @@ import type {
   SaProgress,
 } from "./parrotfish_wasm.js";
 import type {
+  ElefanGaBootWorkerOptions,
   ElefanGaWorkerOptions,
   ElefanRsaWorkerOptions,
   ElefanSaWorkerOptions,
 } from "./elefan-protocol.js";
 
 export type {
+  ElefanGaBootWorkerOptions,
   ElefanGaWorkerOptions,
   ElefanRsaWorkerOptions,
   ElefanSaWorkerOptions,
@@ -53,7 +57,8 @@ export interface FitControl<P = GaProgress> {
    * Stops the fit after the current step: the promise resolves with the result so far
    * (`elefanGa`: `stop` is `"cancelled"`, the result `maxiter` set to that generation would
    * give; `elefanSa`: `stop` is `"cancelled"`, the best fit so far; `elefanRsa`: `cancelled`
-   * is `true`, the cells scored so far). The worker reads the stop between two steps of the
+   * is `true`, the cells scored so far; `elefanGaBoot`: `cancelled` is `true`, the resamples
+   * fitted so far). The worker reads the stop between two steps of the
    * fit: no SharedArrayBuffer or cross-origin isolation needed.
    */
   stopSignal?: AbortSignal;
@@ -102,6 +107,17 @@ export declare class ElefanWorker {
     options?: ElefanSaWorkerOptions,
     control?: FitControl<SaProgress>,
   ): Promise<SaFit>;
+
+  /**
+   * Runs `elefanGaBoot(lfq, options)` in the worker, one fit at a time. `onProgress` gets each
+   * generation of each resample and each resample's fit; `stopSignal` keeps the resamples
+   * fitted so far.
+   */
+  elefanGaBoot(
+    lfq: LfqData | LfqArraysInput,
+    options?: ElefanGaBootWorkerOptions,
+    control?: FitControl<GaBootProgress>,
+  ): Promise<GaBoot>;
 
   /** Terminates the worker; a running fit rejects with an AbortError. */
   terminate(): void;

@@ -18,8 +18,8 @@ pub mod sa;
 pub mod sa_boot;
 
 pub use boot::{
-    BootFit, BootMonitor, BootProgress, ElefanGaBoot, ElefanGaBootOptions, elefan_ga_boot,
-    elefan_ga_boot_resample,
+    BootFit, BootMonitor, BootProgress, ElefanGaBoot, ElefanGaBootOptions, ElefanGaBootRun,
+    elefan_ga_boot, elefan_ga_boot_resample,
 };
 pub use boot_summary::{
     BootDensity, BootSummary, BootSummaryOptions, boot_summary, unwrap_circular,

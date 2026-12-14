@@ -10,6 +10,7 @@ use crate::error::{core_error, invalid_argument};
 
 pub mod create;
 pub mod modify;
+pub mod resample;
 
 /// Length-frequency data: counts per length class and sampling date (R: the `lfq` list, with
 /// `midLengths`, `dates` and `catch`).
