@@ -1,0 +1,16 @@
+name,value
+init_Linf,10
+init_K,1
+init_t_anchor,0.5
+low_Linf,8
+low_K,0.10000000000000001
+low_t_anchor,0
+up_Linf,15
+up_K,5
+up_t_anchor,1
+seasonalised,FALSE
+parallel,FALSE
+maxit,50
+MA,7
+seed,1
+nresamp,10

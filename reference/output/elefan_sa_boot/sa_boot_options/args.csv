@@ -1,0 +1,15 @@
+name,value
+init_par,NULL
+low_K,0.20000000000000001
+up_K,1.2
+up_t_anchor,0.5
+seasonalised,FALSE
+addl.sqrt,TRUE
+flagging.out,FALSE
+parallel,FALSE
+maxit,20
+SA_temp,1
+MA,7
+agemax,5
+seed,-2
+nresamp,3

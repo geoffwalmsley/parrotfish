@@ -1,0 +1,5 @@
+name,value
+parallel,FALSE
+maxit,30
+seed,1111
+nresamp,4
