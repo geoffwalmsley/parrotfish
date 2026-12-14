@@ -186,6 +186,13 @@
 #                  the grid (eval.points) and the density on it (estimate), as what,index,value;
 #                  kde_error.txt instead when it stops (its message)
 #
+# selectogive (select_ogive):
+#   s_list.csv     the parameter list passed (name,value; a vector's values separated by blanks,
+#                  selecType as text); an element missing from the list has no row
+#   Lt.csv         the lengths passed
+#   Lc.csv         the Lc argument, when the case gives one (else R's default NA)
+#   sel.csv        the selection of each length
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -1694,6 +1701,30 @@ run_bootunisummary <- function(case) {
               format(out$maxDen, digits = 8), dens))
 }
 
+# select_ogive: s_list and Lt are R expressions; Lc is one too, or empty for R's default NA.
+run_selectogive <- function(case) {
+  dir <- case_dir("selectogive", case$case)
+  s_list <- eval_r(case$s_list)
+  stopifnot(is.list(s_list), !any(vapply(s_list, is.null, TRUE)))
+  value <- function(v) if (is.character(v)) paste(v, collapse = " ") else paste(num(v), collapse = " ")
+  writeLines(c("name,value", paste(names(s_list), vapply(s_list, value, ""), sep = ",")),
+               file.path(dir, "s_list.csv"))
+  Lt <- eval_r(case$Lt)
+  stopifnot(is.numeric(Lt))
+  writeLines(c("Lt", num(Lt)), file.path(dir, "Lt.csv"))
+  args <- list(s_list, Lt)
+  if (nzchar(case$Lc)) {
+    args$Lc <- eval_r(case$Lc)
+    stopifnot(length(args$Lc) == 1)
+    writeLines(c("Lc", num(as.numeric(args$Lc))), file.path(dir, "Lc.csv"))
+  }
+  sel <- call_r(dir, case$case, function() do.call(select_ogive, args))
+  if (is.null(sel)) return(invisible())
+  stopifnot(is.numeric(sel), is.null(dim(sel)))
+  writeLines(c("sel", num(sel)), file.path(dir, "sel.csv"))
+  cat(sprintf("%-26s %d lengths, %d selections\n", case$case, length(Lt), length(sel)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1718,7 +1749,8 @@ RUNNERS <- list(
   tdist = run_tdist,
   bootsummary = run_bootsummary,
   catchcurve_boot = run_catchcurve_boot,
-  bootunisummary = run_bootunisummary
+  bootunisummary = run_bootunisummary,
+  selectogive = run_selectogive
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

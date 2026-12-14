@@ -64,6 +64,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `bootsummary` | [`cases/bootsummary.csv`](cases/bootsummary.csv) | TropFishR's internal `bootSummary` (ks 1.15.3's `Hpi` and `kde`) on given estimates | `parrotfish_core::elefan::boot_summary` |
 | `catchcurve_boot` | [`cases/catchcurve_boot.csv`](cases/catchcurve_boot.csv) | `catchCurve(param, boot = )` (`catchCurve_boot`, `ccAutoRegInt`) | `parrotfish_core::mortality::catch_curve_boot` |
 | `bootunisummary` | [`cases/bootunisummary.csv`](cases/bootunisummary.csv) | TropFishR's internal `bootUniSummary` (ks 1.15.3's univariate `kde`, KernSmooth 2.23-26's `dpik`) on given vectors | `parrotfish_core::boot::boot_uni_summary`, `kde_1d` |
+| `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -470,6 +471,23 @@ stops), non-finite values among others, simulated samples (normal, bimodal, skew
 one decimal, a small spread far from 0), `alba_boot`'s 200 `Linf` and `K`, and Z and `L50` of
 `catchCurve` on `alba` with `alba_boot`.
 
+### selectogive
+
+Each case calls `select_ogive(s_list, Lt, Lc)`.
+
+| Column | Meaning |
+| --- | --- |
+| `s_list` | An R expression of the parameter list (`selecType`, `Lc`, `L50`, `L75`, `meshSizes`, `select_p1`, `select_p2`) |
+| `Lt` | An R expression of the lengths |
+| `Lc` | An R expression of the `Lc` argument; an empty cell leaves R's default (`NA`) |
+
+Cases cover the four curves of the `@examples` on `seq(5, 50, 0.01)`, the calls of
+`test-selectivity.R` (the trawl ogive's quartiles and a new `Lc`, the knife edge with and without
+`Lc`, an unknown curve), `L50` over `Lc` in the list, a new `Lc` for each curve, lengths within
+`as.character()`'s rounding of `L50`, missing, infinite, zero and negative lengths, `L75` equal
+to and below `L50`, one and three mesh sizes, a zero sigma, NA parameters, one length (C's
+`exp()`), no lengths, and every parameter missing from the list.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -682,6 +700,15 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `summary.csv` | `what,value`: `maxDen`, `median`, `CI_lo`, `CI_up` |
 | `kde.csv` | When `ks::kde()` of the finite values succeeds (they are not all the same): the bandwidth (`h`), the grid (`eval.points`) and the density on it (`estimate`), as `what,index,value` rows |
 | `kde_error.txt` | Instead of `kde.csv`, when `kde` stops: its message |
+
+`output/selectogive/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `s_list.csv` | The parameter list passed (`name,value`; a vector's values separated by blanks, `selecType` as text; an element missing from the list has no row). The Rust test reads it |
+| `Lt.csv` | The lengths passed. The Rust test reads them |
+| `Lc.csv` | The `Lc` argument, when the case gives one. The Rust test reads it |
+| `sel.csv` | The selection of each length |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
