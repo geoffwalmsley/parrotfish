@@ -200,6 +200,15 @@
 #                  separated by blanks, empty for R's default NA)
 #   result.csv     Lmean and Lprime (or tmean and tprime) and Z (name,value)
 #
+# powellwetherall (powell_wetherall, with reg_int; not the interactive identify() choice):
+#   midlengths.csv the mid-lengths
+#   catch.csv      the catch, as for zbevertonholt
+#   param.csv      catch_columns and reg_int (name,value; numbers separated by blanks,
+#                  catch_columns empty for R's default NA)
+#   points.csv     Lprime and Lmean_Lprime, a row per length class (NA where R has none)
+#   result.csv     Linf_est, se_Linf, confidenceInt_Linf (lo, up), ZK, se_ZK and
+#                  confidenceInt_ZK (lo, up) (name,value)
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -1788,6 +1797,45 @@ run_zbevertonholt <- function(case) {
   cat(sprintf("%-26s Z %s\n", case$case, format(out$Z, digits = 8)))
 }
 
+# powell_wetherall: source is an R expression giving the param list (with midLengths);
+# catch_columns and reg_int are R expressions (catch_columns empty: R's default NA). The plot
+# goes to the null device; R stops in it where the points or the line cannot be drawn.
+run_powellwetherall <- function(case) {
+  dir <- case_dir("powellwetherall", case$case)
+  param <- eval_r(case$source)
+  stopifnot("midLengths" %in% names(param))
+  write_classes_catch(dir, param, NULL)
+  catch_columns <- if (nzchar(case$catch_columns)) eval_r(case$catch_columns) else NA
+  reg_int <- eval_r(case$reg_int)
+  writeLines(c("name,value",
+               paste0("catch_columns,", if (length(catch_columns) == 0) "" else
+                 paste(num(catch_columns), collapse = " ")),
+               paste0("reg_int,", paste(num(reg_int), collapse = " "))),
+             file.path(dir, "param.csv"))
+
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  res <- call_r(dir, case$case, function() {
+    capture.output(r <- powell_wetherall(param, catch_columns = catch_columns, reg_int = reg_int))
+    r
+  })
+  if (is.null(res)) return(invisible())
+  stopifnot(length(res$Lprime) == length(param$midLengths),
+            length(res$Lmean_Lprime) == length(param$midLengths))
+  writeLines(c("Lprime,Lmean_Lprime", paste(num(res$Lprime), num(res$Lmean_Lprime), sep = ",")),
+             file.path(dir, "points.csv"))
+  values <- c(Linf_est = res$Linf_est, se_Linf = res$se_Linf,
+              confidenceInt_Linf_lo = res$confidenceInt_Linf[1],
+              confidenceInt_Linf_up = res$confidenceInt_Linf[2],
+              ZK = res$ZK, se_ZK = res$se_ZK,
+              confidenceInt_ZK_lo = res$confidenceInt_ZK[1],
+              confidenceInt_ZK_up = res$confidenceInt_ZK[2])
+  writeLines(c("name,value", paste(names(values), num(values), sep = ",")),
+             file.path(dir, "result.csv"))
+  cat(sprintf("%-26s Linf %s, ZK %s\n", case$case, format(res$Linf_est, digits = 8),
+              format(res$ZK, digits = 8)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1814,7 +1862,8 @@ RUNNERS <- list(
   catchcurve_boot = run_catchcurve_boot,
   bootunisummary = run_bootunisummary,
   selectogive = run_selectogive,
-  zbevertonholt = run_zbevertonholt
+  zbevertonholt = run_zbevertonholt,
+  powellwetherall = run_powellwetherall
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
