@@ -2,8 +2,9 @@
 
 Ports TropFishR's ``lfqCreate`` (:func:`lfq_create`), which bins individual length
 measurements into an :class:`~parrotfish.LfqData`, and ``lfqModify`` (:func:`lfq_modify`),
-which subsets, re-bins and aggregates one. :func:`read_measurements_csv` reads measurements in
-the long CSV layout. All are also at the top level, ``parrotfish.lfq_create``.
+which subsets, re-bins and aggregates one, and ``lfqResample`` (:func:`lfq_resample`), which
+resamples one for the bootstrap. :func:`read_measurements_csv` reads measurements in the long CSV
+layout. All are also at the top level, ``parrotfish.lfq_create``.
 """
 
 from typing import TypedDict
@@ -15,6 +16,7 @@ from parrotfish._core import (
     LfqData,
     lfq_create,
     lfq_modify,
+    lfq_resample,
     read_measurements_csv,
     read_measurements_csv_text,
 )
@@ -24,6 +26,7 @@ __all__ = [
     "Measurements",
     "lfq_create",
     "lfq_modify",
+    "lfq_resample",
     "read_measurements_csv",
     "read_measurements_csv_text",
 ]

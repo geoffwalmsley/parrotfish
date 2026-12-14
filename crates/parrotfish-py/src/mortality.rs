@@ -21,6 +21,8 @@ use crate::convert::{float_array, float_values, float_vec, matrix_array, repr};
 use crate::lfq::LfqData;
 use crate::{core_error, invalid};
 
+pub(crate) mod boot;
+
 // ---- M_empirical ---------------------------------------------------------------------------
 
 /// `method`: one of R's method names, or a sequence of them.

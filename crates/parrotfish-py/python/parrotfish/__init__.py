@@ -9,18 +9,20 @@ output. The data are an :class:`LfqData` (TropFishR's ``lfq`` object), which
 - :mod:`parrotfish.elefan`: ELEFAN, growth parameters from length-frequency data.
 - :mod:`parrotfish.mortality`: natural mortality from empirical formulas, and total mortality
   from catch curves.
+- :mod:`parrotfish.boot`: the univariate summary of bootstrapped estimates.
 
 Invalid input, and the cases where TropFishR stops, raise :class:`ParrotfishError`, a
 ``ValueError``.
 """
 
-from parrotfish import elefan, growth, lfq, mortality
+from parrotfish import boot, elefan, growth, lfq, mortality
 from parrotfish._core import (
     LfqData,
     ParrotfishError,
     __version__,
     lfq_create,
     lfq_modify,
+    lfq_resample,
     read_measurements_csv,
     read_measurements_csv_text,
 )
@@ -31,11 +33,13 @@ __all__ = [
     "Measurements",
     "ParrotfishError",
     "__version__",
+    "boot",
     "elefan",
     "growth",
     "lfq",
     "lfq_create",
     "lfq_modify",
+    "lfq_resample",
     "mortality",
     "read_measurements_csv",
     "read_measurements_csv_text",

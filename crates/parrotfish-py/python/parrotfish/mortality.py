@@ -3,30 +3,34 @@
 Ports TropFishR's ``M_empirical`` (:func:`m_empirical`), natural mortality M from life-history
 parameters with twelve empirical formulas, and ``catchCurve``: total mortality Z from the
 length-converted catch curve (:func:`catch_curve`) and from the catch curve of age composition
-data (:func:`catch_curve_age`), both with the selection ogive.
+data (:func:`catch_curve_age`), both with the selection ogive; and ``catchCurve(boot = )``, the
+catch curve of each resample of a bootstrapped growth analysis (:func:`catch_curve_boot`).
 
 The life-history parameters keep TropFishR's names (``Linf``, ``K_l``, ``GSI``, ...), as do the
 mortality and selection symbols of the results (``M``, ``Z``, ``FM``, ``L50``, ``Sobs``, ...);
 point and column numbers (``reg_int``, ``catch_columns``) count from 1, as in R.
 """
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import catch_curve, catch_curve_age, m_empirical
+from parrotfish._core import catch_curve, catch_curve_age, catch_curve_boot, m_empirical
 
 __all__ = [
     "CatchCurve",
+    "CatchCurveBoot",
     "CatchCurvePar",
     "MEstimates",
     "Rebinned",
     "RegressionLine",
+    "RegressionPoints",
     "SelectionOgive",
     "SizeDependentM",
     "catch_curve",
     "catch_curve_age",
+    "catch_curve_boot",
     "m_empirical",
 ]
 
@@ -161,3 +165,56 @@ class CatchCurve(TypedDict):
     """The selection ogive, with ``calc_ogive``; else ``None``."""
     rebinned: Rebinned | None
     """The re-binned classes and catch, with ``bin_size``; else ``None``."""
+
+
+class RegressionPoints(TypedDict):
+    """The points of one resample's regression (R's ``misc$datcc``)."""
+
+    x: npt.NDArray[np.float64]
+    """The points' x (``t_midL``, or ``ln_Linf_L`` for the cumulative catch curve)."""
+    y: npt.NDArray[np.float64]
+    """The points' y (``lnC_dt``, or ``lnC``)."""
+
+
+class CatchCurveBoot(TypedDict):
+    """What :func:`catch_curve_boot` returns: what TropFishR's ``catchCurve(boot = )`` adds to
+    the boot object."""
+
+    Z: npt.NDArray[np.float64]
+    """Each resample's total mortality (``bootRaw$Z``); NaN where skipped."""
+    FM: npt.NDArray[np.float64] | None
+    """Each resample's ``Z - M`` (``bootRaw$FM``), with ``nat_mort``; else ``None``."""
+    L50: npt.NDArray[np.float64] | None
+    """Each resample's length at first capture (``bootRaw$L50``), with ``calc_ogive``; else
+    ``None``."""
+    L75: npt.NDArray[np.float64] | None
+    """``bootRaw$L75``, as ``L50``."""
+    max_den: dict[str, float]
+    """R's ``maxDen`` of ``Z`` (and ``FM``, ``L50``, ``L75``): the mode of the kernel density."""
+    median: dict[str, float]
+    """R's ``median`` of each."""
+    ci: dict[str, tuple[float, float]]
+    """R's ``CI`` of each, ``(lo, up)``."""
+    intercept: npt.NDArray[np.float64]
+    """Each resample's regression intercept (``misc$intsCC``)."""
+    points: list[RegressionPoints]
+    """Each resample's regression points (``misc$datcc``); empty when skipped."""
+    knife_edge: npt.NDArray[np.bool_] | None
+    """Whether each resample's selection was taken as knife-edge (``misc$knifeEdge``), with
+    ``calc_ogive``; else ``None``."""
+    regint: tuple[float, float]
+    """The range of every regression's x (``misc$regint``); NaN without any."""
+    reg_int: list[tuple[int, int] | None]
+    """Each resample's first and last regression point, counted from 1; ``None`` when skipped
+    before they were chosen."""
+    skip: list[
+        Literal[
+            "catch curve failed", "no descending limb found", "regression failed", "positive slope"
+        ]
+        | None
+    ]
+    """Why each resample was skipped (R's warning counts them), or ``None``."""
+    no_ogive: int
+    """The resamples whose selection ogive could not be estimated (R warns)."""
+    non_integer_catch: bool
+    """Whether the catch has counts that are not whole numbers (R warns)."""

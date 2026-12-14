@@ -13,6 +13,8 @@ use crate::convert::{
 };
 use crate::{core_error, invalid};
 
+pub(crate) mod resample;
+
 /// Length-frequency data: counts per length class and sampling date.
 ///
 /// TropFishR's ``lfq`` object (``lfqCreate``), with its ``midLengths``, ``dates`` and

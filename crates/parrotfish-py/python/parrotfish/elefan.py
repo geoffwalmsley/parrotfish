@@ -3,7 +3,9 @@
 Ports TropFishR's ``lfqRestructure`` (:func:`restructure`), the score of growth curves
 ``lfqFitCurves`` (:func:`fit_curves`), and its three fits: the response surface analysis and
 K-scan ``ELEFAN`` (:func:`fit_rsa`), the genetic algorithm ``ELEFAN_GA`` (:func:`fit_ga`) and
-the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`).
+the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`); and the bootstrapped genetic algorithm
+``ELEFAN_GA_boot`` (:func:`fit_ga_boot`) with its summary ``bootSummary``
+(:func:`boot_summary`).
 
 Growth parameters go in and come out by TropFishR's names: ``Linf``, ``K``, ``t_anchor``,
 ``C``, ``ts`` and ``phiL``, as in R's ``par`` lists.
@@ -14,11 +16,27 @@ from typing import Literal, TypedDict
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import fit_curves, fit_ga, fit_rsa, fit_sa, restructure
+from parrotfish._core import (
+    boot_summary,
+    fit_curves,
+    fit_ga,
+    fit_ga_boot,
+    fit_rsa,
+    fit_sa,
+    restructure,
+)
 
 __all__ = [
+    "BootDensity",
+    "BootFit",
+    "BootGenerationProgress",
+    "BootProgress",
+    "BootRaw",
+    "BootResampleProgress",
+    "BootSummary",
     "CurveFit",
     "Curves",
+    "GaBoot",
     "GaFit",
     "GaProgress",
     "GrowthPar",
@@ -27,8 +45,10 @@ __all__ = [
     "RsaProgress",
     "SaFit",
     "SaProgress",
+    "boot_summary",
     "fit_curves",
     "fit_ga",
+    "fit_ga_boot",
     "fit_rsa",
     "fit_sa",
     "restructure",
@@ -285,3 +305,151 @@ class SaFit(TypedDict):
     """Why the run stopped."""
     score_trace: npt.NDArray[np.float64]
     """The score of every evaluation, in order: the data of R's score graph (``plot.score``)."""
+
+
+class BootGenerationProgress(TypedDict):
+    """What :func:`fit_ga_boot`'s ``progress`` gets once per generation of each resample."""
+
+    kind: Literal["generation"]
+    """Which of the two this is."""
+    resample: int
+    """The resample, from 1 (R's ``x``)."""
+    nresamp: int
+    """The number of resamples."""
+    iter: int
+    """The generation, from 1."""
+    maxiter: int
+    """The most generations each fit runs."""
+    best_fitness: float
+    """The best score (``fESP``) of this generation."""
+    mean_fitness: float
+    """The mean score of this generation."""
+    run: int
+    """How many generations so far had the best score; the fit stops when it reaches ``run``."""
+
+
+class BootFit(TypedDict):
+    """One resample's fit: a row of :func:`fit_ga_boot`'s result."""
+
+    Linf: float
+    """The asymptotic length."""
+    K: float
+    """The growth coefficient, per year."""
+    t_anchor: float
+    """The time of year (0 to 1) at which the cohorts have length 0."""
+    C: float
+    """The amplitude of the seasonal oscillation; 0 when not ``seasonalised``."""
+    ts: float
+    """The onset of the seasonal oscillation; 0 when not ``seasonalised``."""
+    phiL: float
+    """The growth performance index ``log10(K) + 2 log10(Linf)``."""
+    agemax: float
+    """The oldest relative age of :func:`fit_curves` at the estimates."""
+    seed: int
+    """The resample's seed, ``seed + x``."""
+    Rn_max: float
+    """The best score (``fESP``), unrounded."""
+    ncohort: int
+    """The number of cohorts of :func:`fit_curves` at the estimates."""
+    iter: int
+    """The generations run."""
+    stop: Literal["run", "max_fitness", "maxiter"]
+    """Why the genetic algorithm stopped."""
+
+
+class BootResampleProgress(TypedDict):
+    """What :func:`fit_ga_boot`'s ``progress`` gets once per resample, when it is done."""
+
+    kind: Literal["resample"]
+    """Which of the two this is."""
+    resample: int
+    """The resample, from 1 (R's ``x``)."""
+    nresamp: int
+    """The number of resamples."""
+    fit: BootFit
+    """Its fit."""
+
+
+BootProgress = BootGenerationProgress | BootResampleProgress
+"""What :func:`fit_ga_boot`'s ``progress`` gets: a generation, or a resample's fit."""
+
+
+class BootRaw(TypedDict, total=False):
+    """R's ``bootRaw``: the estimates of each resample, a float64 array each."""
+
+    Linf: npt.NDArray[np.float64]
+    """The asymptotic length."""
+    K: npt.NDArray[np.float64]
+    """The growth coefficient, per year."""
+    t_anchor: npt.NDArray[np.float64]
+    """The time of year (0 to 1) at which the cohorts have length 0."""
+    C: npt.NDArray[np.float64]
+    """The amplitude of the seasonal oscillation; only when seasonalised."""
+    ts: npt.NDArray[np.float64]
+    """The onset of the seasonal oscillation; only when seasonalised."""
+    phiL: npt.NDArray[np.float64]
+    """The growth performance index."""
+    agemax: npt.NDArray[np.float64]
+    """The oldest relative age of :func:`fit_curves` at the estimates."""
+
+
+class GaBoot(TypedDict):
+    """What :func:`fit_ga_boot` returns: TropFishR's ``ELEFAN_GA_boot`` result without its
+    summary (:func:`boot_summary`), and the runs."""
+
+    boot_raw: BootRaw
+    """R's ``bootRaw``: the estimates of each resample."""
+    seed: npt.NDArray[np.int64]
+    """R's ``seed``: each resample's seed, ``base_seed + x``."""
+    Rn_max: npt.NDArray[np.float64]
+    """Each fit's score, unrounded (:func:`boot_summary` rounds it, as R returns it)."""
+    seasonalised: bool
+    """Whether ``C`` and ``ts`` were fitted."""
+    base_seed: int
+    """The seed of the run, the one given or the one drawn: resample ``x`` used
+    ``base_seed + x``."""
+    cancelled: bool
+    """Whether ``progress`` stopped the run before its last resample."""
+    ncohort: npt.NDArray[np.int64]
+    """Each fit's number of cohorts."""
+    iter: npt.NDArray[np.int64]
+    """The generations each fit ran."""
+    stop: list[Literal["run", "max_fitness", "maxiter"]]
+    """Why each fit's genetic algorithm stopped."""
+
+
+class BootDensity(TypedDict):
+    """The kernel density of :func:`boot_summary` (R's internal ``fhat``)."""
+
+    H: npt.NDArray[np.float64]
+    """The bandwidth matrix of ``ks::Hpi``, a row and a column per parameter."""
+    estimate: npt.NDArray[np.float64]
+    """The density at each resample."""
+    max_index: int
+    """The resample with the highest density, from 0: ``max_den``."""
+    in_ci: npt.NDArray[np.bool_]
+    """Whether each resample is in the multivariate confidence region."""
+
+
+class BootSummary(TypedDict):
+    """What :func:`boot_summary` returns: TropFishR's ``bootSummary``, besides ``bootRaw`` and
+    ``seed``."""
+
+    names: list[str]
+    """The names of the values: the parameters, then ``phiL`` and ``agemax``."""
+    Rn_max: npt.NDArray[np.float64]
+    """Each resample's score, rounded to 3 decimals (R's ``Rn_max``)."""
+    max_den: dict[str, float]
+    """R's ``maxDen``: the estimates of the resample of highest density; NaN when the density
+    could not be estimated (but a given ``agemax``)."""
+    median: dict[str, float]
+    """R's ``median``."""
+    ci: dict[str, tuple[float, float]]
+    """R's ``CI``: the univariate confidence intervals, ``(lo, up)``."""
+    multi_ci: dict[str, tuple[float, float]]
+    """R's ``multiCI``: the range of the resamples in the multivariate confidence region; NaN
+    when the density could not be estimated."""
+    density: BootDensity | None
+    """The kernel density, or ``None`` when it could not be estimated."""
+    warning: str | None
+    """R's warning when the density could not be estimated, word for word; else ``None``."""

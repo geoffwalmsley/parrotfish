@@ -4,13 +4,17 @@
 import os
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
-from typing import IO, Any, Literal, final
+from typing import IO, Any, Literal, final, overload
 
 import numpy as np
 import numpy.typing as npt
 
+from parrotfish.boot import BootUniSummary
 from parrotfish.elefan import (
+    BootProgress,
+    BootSummary,
     CurveFit,
+    GaBoot,
     GaFit,
     GaProgress,
     Restructured,
@@ -20,21 +24,26 @@ from parrotfish.elefan import (
     SaProgress,
 )
 from parrotfish.lfq import Measurements
-from parrotfish.mortality import CatchCurve, MEstimates, SizeDependentM
+from parrotfish.mortality import CatchCurve, CatchCurveBoot, MEstimates, SizeDependentM
 
 __all__ = [
     "LfqData",
     "ParrotfishError",
     "__version__",
     "age_at_length",
+    "boot_summary",
+    "boot_uni_summary",
     "catch_curve",
     "catch_curve_age",
+    "catch_curve_boot",
     "fit_curves",
     "fit_ga",
+    "fit_ga_boot",
     "fit_rsa",
     "fit_sa",
     "lfq_create",
     "lfq_modify",
+    "lfq_resample",
     "m_empirical",
     "read_measurements_csv",
     "read_measurements_csv_text",
@@ -201,3 +210,51 @@ def fit_sa(
     seed: int = 100377,
     progress: Callable[[SaProgress], object] | None = None,
 ) -> SaFit: ...
+def fit_ga_boot(
+    lfq: LfqData,
+    *,
+    seasonalised: bool = False,
+    low_par: Mapping[str, float | None] | None = None,
+    up_par: Mapping[str, float | None] | None = None,
+    pop_size: int = 60,
+    maxiter: int = 50,
+    run: int = 10,
+    pmutation: float = 0.2,
+    pcrossover: float = 0.8,
+    elitism: int | None = None,
+    ma: int = 5,
+    addl_sqrt: bool = False,
+    agemax: float | None = None,
+    flagging_out: bool = True,
+    nresamp: int = 200,
+    bin_size: float | None = None,
+    seed: int | None = None,
+    progress: Callable[[BootProgress], object] | None = None,
+) -> GaBoot: ...
+def boot_summary(
+    boot: Mapping[str, Any], *, ci: float = 95.0, agemax: float | None = None
+) -> BootSummary: ...
+def boot_uni_summary(x: npt.ArrayLike, ci: float = 95.0) -> BootUniSummary: ...
+@overload
+def lfq_resample(
+    lfq: LfqData, *, samp_size: float | None = None, seed: int, boot: None = None
+) -> LfqData: ...
+@overload
+def lfq_resample(
+    lfq: LfqData, *, samp_size: float | None = None, seed: None = None, boot: Mapping[str, Any]
+) -> list[LfqData]: ...
+def catch_curve_boot(
+    lfq: LfqData,
+    boot: Mapping[str, Any],
+    *,
+    cumulative: bool = False,
+    calc_ogive: bool = False,
+    reg_int: tuple[int, int] | Sequence[int] | None = None,
+    agerange: tuple[float, float] | Sequence[float] | None = None,
+    nat_mort: str | npt.ArrayLike | None = None,
+    robust_reg: bool = False,
+    year_sel: int | Sequence[int] | None = None,
+    year_combine: bool = False,
+    bin_size: float | None = None,
+    ci: float = 95.0,
+) -> CatchCurveBoot: ...

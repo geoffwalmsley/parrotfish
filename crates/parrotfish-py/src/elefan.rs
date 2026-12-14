@@ -22,6 +22,8 @@ use crate::lfq::LfqData;
 use crate::progress::Progress;
 use crate::{core_error, invalid};
 
+pub(crate) mod boot;
+
 /// Restructures length-frequency data: TropFishR's ``lfqRestructure(lfq, MA, addl.sqrt)``.
 ///
 /// Scores each sample's counts against a moving average, following Gayanilo (1997): positive
@@ -307,39 +309,19 @@ pub(crate) fn fit_ga<'py>(
     seed: Option<i64>,
     progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let bounds = |name, value: Option<&Bound<'py, PyAny>>| match value {
-        Some(v) if !v.is_none() => partial_growth_params(name, v, false),
-        _ => Ok(parrotfish_core::elefan::PartialGrowthParams::default()),
-    };
-    let restructure = restructure_options(ma, addl_sqrt)?;
-    let options = ElefanGaOptions {
+    let options = ga_options(
         seasonalised,
-        low_par: bounds("low_par", low_par)?,
-        up_par: bounds("up_par", up_par)?,
-        pop_size: count("pop_size", pop_size)?,
-        maxiter: count("maxiter", maxiter)?,
-        run: count("run", run)?,
-        pmutation,
-        pcrossover,
-        elitism: elitism.map(|e| count("elitism", e)).transpose()?,
-        ma: restructure.ma,
+        low_par,
+        up_par,
+        [pop_size, maxiter, run],
+        [pmutation, pcrossover],
+        elitism,
+        ma,
         addl_sqrt,
         agemax,
         flagging_out,
-    };
-    let seed = match seed {
-        Some(s) => i32::try_from(s).map_err(|_| {
-            invalid(format!(
-                "seed must be an integer from -2147483647 to 2147483647, got {s}"
-            ))
-        })?,
-        // set.seed(NULL) has no reproducible counterpart: draw 32 bits, report the seed
-        None => seed_from_random_bits(
-            py.import("secrets")?
-                .call_method1("randbits", (32,))?
-                .extract::<u32>()?,
-        ),
-    };
+    )?;
+    let seed = seed_arg(py, seed)?;
     let mut progress = Progress::new(progress)?;
     let lfq = &lfq.get().inner;
     let result = py.detach(|| {
@@ -358,6 +340,72 @@ pub(crate) fn fit_ga<'py>(
     });
     let fit = progress.finish(result)?;
     fit_ga_dict(py, fit)
+}
+
+/// `ELEFAN_GA`'s arguments (of [`fit_ga`], and of `fit_ga_boot`) as the core's options:
+/// `counts` are `pop_size`, `maxiter` and `run`, `probabilities` `pmutation` and `pcrossover`.
+#[allow(clippy::too_many_arguments)] // TropFishR's arguments
+fn ga_options(
+    seasonalised: bool,
+    low_par: Option<&Bound<'_, PyAny>>,
+    up_par: Option<&Bound<'_, PyAny>>,
+    counts: [i64; 3],
+    probabilities: [f64; 2],
+    elitism: Option<i64>,
+    ma: i64,
+    addl_sqrt: bool,
+    agemax: Option<f64>,
+    flagging_out: bool,
+) -> PyResult<ElefanGaOptions> {
+    let bounds = |name, value: Option<&Bound<'_, PyAny>>| match value {
+        Some(v) if !v.is_none() => partial_growth_params(name, v, false),
+        _ => Ok(parrotfish_core::elefan::PartialGrowthParams::default()),
+    };
+    let restructure = restructure_options(ma, addl_sqrt)?;
+    let [pop_size, maxiter, run] = counts;
+    let [pmutation, pcrossover] = probabilities;
+    Ok(ElefanGaOptions {
+        seasonalised,
+        low_par: bounds("low_par", low_par)?,
+        up_par: bounds("up_par", up_par)?,
+        pop_size: count("pop_size", pop_size)?,
+        maxiter: count("maxiter", maxiter)?,
+        run: count("run", run)?,
+        pmutation,
+        pcrossover,
+        elitism: elitism.map(|e| count("elitism", e)).transpose()?,
+        ma: restructure.ma,
+        addl_sqrt,
+        agemax,
+        flagging_out,
+    })
+}
+
+/// R's `seed`: the seed given, which must fit R's integer, or with `None` a seed from 32 bits of
+/// `secrets.randbits` (`set.seed(NULL)` has no reproducible counterpart), reported in the result.
+fn seed_arg(py: Python<'_>, seed: Option<i64>) -> PyResult<i32> {
+    match seed {
+        Some(s) => i32::try_from(s).map_err(|_| {
+            invalid(format!(
+                "seed must be an integer from -2147483647 to 2147483647, got {s}"
+            ))
+        }),
+        None => Ok(seed_from_random_bits(
+            py.import("secrets")?
+                .call_method1("randbits", (32,))?
+                .extract::<u32>()?,
+        )),
+    }
+}
+
+/// Why the genetic algorithm stopped, by the option that stopped it.
+fn ga_stop_name(stop: GaStop) -> &'static str {
+    match stop {
+        GaStop::Run => "run",
+        GaStop::MaxFitness => "max_fitness",
+        GaStop::MaxIter => "maxiter",
+        GaStop::Cancelled => "cancelled",
+    }
 }
 
 /// The dictionary [`fit_ga`] returns.
@@ -379,15 +427,7 @@ fn fit_ga_dict(py: Python<'_>, fit: ElefanGa) -> PyResult<Bound<'_, PyDict>> {
     dict.set_item("up_par", growth_dict(py, &fit.upper)?)?;
     let ga = fit.ga;
     dict.set_item("iter", ga.iter)?;
-    dict.set_item(
-        "stop",
-        match ga.stop {
-            GaStop::Run => "run",
-            GaStop::MaxFitness => "max_fitness",
-            GaStop::MaxIter => "maxiter",
-            GaStop::Cancelled => "cancelled",
-        },
-    )?;
+    dict.set_item("stop", ga_stop_name(ga.stop))?;
     let best: Vec<f64> = ga.summary.iter().map(|s| s.max).collect();
     let mean: Vec<f64> = ga.summary.iter().map(|s| s.mean).collect();
     dict.set_item("best_fitness", PyArray1::from_vec(py, best))?;
