@@ -20,18 +20,22 @@ from parrotfish.elefan import (
     SaProgress,
 )
 from parrotfish.lfq import Measurements
+from parrotfish.mortality import CatchCurve, MEstimates, SizeDependentM
 
 __all__ = [
     "LfqData",
     "ParrotfishError",
     "__version__",
     "age_at_length",
+    "catch_curve",
+    "catch_curve_age",
     "fit_curves",
     "fit_ga",
     "fit_rsa",
     "fit_sa",
     "lfq_create",
     "lfq_modify",
+    "m_empirical",
     "read_measurements_csv",
     "read_measurements_csv_text",
     "restructure",
@@ -93,6 +97,45 @@ def vbgf(param: Mapping[str, float | None], t: npt.ArrayLike) -> npt.NDArray[np.
 def age_at_length(
     param: Mapping[str, float | None], L: npt.ArrayLike
 ) -> npt.NDArray[np.float64]: ...
+def m_empirical(
+    method: str | Sequence[str],
+    *,
+    Linf: float | None = None,
+    Winf: float | None = None,
+    K_l: float | None = None,
+    K_w: float | None = None,
+    temp: float | None = None,
+    tmax: float | None = None,
+    tm50: float | None = None,
+    GSI: float | None = None,
+    Wdry: float | None = None,
+    Wwet: float | None = None,
+    Bl: npt.ArrayLike | None = None,
+    schooling: bool = False,
+) -> MEstimates | SizeDependentM: ...
+def catch_curve(
+    data: LfqData | Mapping[str, Any],
+    par: Mapping[str, float | None],
+    *,
+    M: float | None = None,
+    catch_columns: int | Sequence[int] | None = None,
+    cumulative: bool = False,
+    calc_ogive: bool = False,
+    reg_int: tuple[int, int] | Sequence[tuple[int, int]] | npt.ArrayLike | None = None,
+    auto: bool = False,
+    bin_size: float | None = None,
+) -> CatchCurve: ...
+def catch_curve_age(
+    data: Mapping[str, Any],
+    *,
+    M: float | None = None,
+    catch_columns: int | Sequence[int] | None = None,
+    cumulative: bool = False,
+    calc_ogive: bool = False,
+    reg_int: tuple[int, int] | Sequence[tuple[int, int]] | npt.ArrayLike | None = None,
+    auto: bool = False,
+    bin_size: float | None = None,
+) -> CatchCurve: ...
 def restructure(lfq: LfqData, ma: int = 5, addl_sqrt: bool = False) -> Restructured: ...
 def fit_curves(
     lfq: LfqData,

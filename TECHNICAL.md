@@ -43,16 +43,18 @@ results or behaviour.
 
 The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
 `read_measurements_csv`), `lfqModify` (`lfq_modify`), `VBGF` (`parrotfish.growth.vbgf` and
-`age_at_length`), `lfqRestructure` (`parrotfish.elefan.restructure`), `lfqFitCurves`
-(`fit_curves`), `ELEFAN` (`fit_rsa`), `ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), and runs
-their reference cases (37, 73, 26 and 27, 18, 38, 25, 21 and 15) through Python (see "Python
-API"). The WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
-`readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `lfqRestructure`, `lfqFitCurves`,
-`elefanRsa`, `elefanGa`, `elefanSa`), with a Web Worker that runs any of the three fits off the
-main thread, and runs the same reference cases through JavaScript (see "WebAssembly API");
-`ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by outcome, since wasm32's maths
-library is not glibc's (see "Maths library"). The other ported functions are not bound yet
-(`M_empirical` and `catchCurve`: #79; the bootstrap: #80).
+`age_at_length`), `M_empirical` (`parrotfish.mortality.m_empirical`), `catchCurve`
+(`catch_curve` for length data, `catch_curve_age` for age data), `lfqRestructure`
+(`parrotfish.elefan.restructure`), `lfqFitCurves` (`fit_curves`), `ELEFAN` (`fit_rsa`),
+`ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), and runs their reference cases (37, 73, 26
+and 27, 33, 85, 18, 38, 25, 21 and 15) through Python (see "Python API"). The WebAssembly
+package exposes the same in JavaScript (`LfqData`, `lfqCreate`, `readMeasurementsCsv`,
+`lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`, `catchCurveAge`,
+`lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`), with a Web Worker that
+runs any of the three fits off the main thread, and runs the same reference cases through
+JavaScript (see "WebAssembly API"); `ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by
+outcome, since wasm32's maths library is not glibc's (see "Maths library"). The bootstrap
+functions are not bound yet (#80).
 
 ## Repository layout
 
@@ -121,9 +123,10 @@ crates/
     src/convert.rs            numpy and Python objects to and from parrotfish-core's types
     src/lfq.rs                LfqData, lfq_create, lfq_modify, read_measurements_csv
     src/growth.rs             vbgf, age_at_length
+    src/mortality.rs          m_empirical, catch_curve, catch_curve_age
     src/elefan.rs             restructure, fit_curves, fit_rsa, fit_ga, fit_sa
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
-    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, elefan.py, _core.pyi (types), py.typed
+    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, elefan.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, fits, and R parity of each function
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
@@ -132,6 +135,7 @@ crates/
     src/lfq/create.rs         lfqCreate, readMeasurementsCsv
     src/lfq/modify.rs         lfqModify
     src/growth.rs             vbgf, ageAtLength (VBGF)
+    src/mortality.rs          mEmpirical (M_empirical), catchCurve, catchCurveAge (catchCurve)
     src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
       restructure.rs          lfqRestructure
       fit_curves.rs           lfqFitCurves
@@ -1734,6 +1738,9 @@ on all cores, with the same results (see "Performance").
 | `lfqModify(lfq, bin_size = NA, aggregate = NA, plus_group = FALSE, minDate = NA, maxDate = NA, years = NA, Lmin = NA, Lmax = NA)` | `parrotfish.lfq_modify(lfq, *, bin_size=None, aggregate=None, plus_group=None, min_date=None, max_date=None, years=None, lmin=None, lmax=None)` | `lfq::lfq_modify` |
 | `VBGF(param, t = t)` | `parrotfish.growth.vbgf(param, t)` | `growth::length_at_age` |
 | `VBGF(param, L = L)` | `parrotfish.growth.age_at_length(param, L)` | `growth::age_at_length` |
+| `M_empirical(Linf, Winf, K_l, K_w, temp, tmax, tm50, GSI, Wdry, Wwet, Bl, schooling = FALSE, method)` | `parrotfish.mortality.m_empirical(method, *, Linf=None, Winf=None, K_l=None, K_w=None, temp=None, tmax=None, tm50=None, GSI=None, Wdry=None, Wwet=None, Bl=None, schooling=False)` | `mortality::m_empirical` |
+| `catchCurve(param, catch_columns = NA, cumulative = FALSE, calc_ogive = FALSE, reg_int = NULL, reg_num = 1, auto = FALSE, binSize = NA)`, `param` with `midLengths` | `parrotfish.mortality.catch_curve(data, par, *, M=None, catch_columns=None, cumulative=False, calc_ogive=False, reg_int=None, auto=False, bin_size=None)` | `mortality::catch_curve` |
+| the same, `param` with `age` | `parrotfish.mortality.catch_curve_age(data, *, M=None, catch_columns=None, cumulative=False, calc_ogive=False, reg_int=None, auto=False, bin_size=None)` | `mortality::catch_curve_age` |
 | `lfqRestructure(lfq, MA = 5, addl.sqrt = FALSE)` | `parrotfish.elefan.restructure(lfq, ma=5, addl_sqrt=False)` | `elefan::lfq_restructure` |
 | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax = NULL, flagging.out = TRUE)` | `parrotfish.elefan.fit_curves(lfq, par=None, *, agemax=None, flagging_out=True, ma=5, addl_sqrt=False)` | `lfq_restructure`, then `FitCurvesData::new(..).fit(..)` |
 | `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` | `parrotfish.elefan.fit_rsa(lfq, *, linf_fix=None, linf_range=None, k_range=None, C=0.0, ts=0.0, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, method="optimise", cross_date=None, cross_mid_length=None, cross_max=False, progress=None)` | `elefan::elefan_with_progress` |
@@ -1767,6 +1774,50 @@ float64 array. `L` keeps R's capital, as `fit_rsa`'s `C`. `phiL` is ignored, so 
 are not ported and raise, as any other key does. Without `K` they raise R's message ("Please
 provide a K parameter in 'param'.") after the check of the first value, as R's order is (lines
 76 and 81 of `VBGF.R`); without `Linf`, the core's `MissingLinf`, as for R's `Linf = NA`.
+
+`parrotfish.mortality` (#79) binds `M_empirical` and `catchCurve`. `m_empirical(method, ...)`
+takes `method` first (R's only required argument), one of R's names (`"Pauly_Linf"`) or a
+sequence of them; an unknown name raises (R adds an NA row for it). The inputs are keyword-only
+and keep R's names (`Linf`, `K_l`, `GSI`, `Wdry`, `Bl`, ...), as symbols of the literature;
+`None` is R's `NULL` (not given) and NaN R's `NA`; `Bl` is anything numpy reads, a number one
+length. It returns R's matrix as `MEstimates`, `{"names", "M"}` (the row names, `None` for the
+rows of duplicated methods, and a float64 array with NaN for R's `NA`), or with `"Gislason"`
+R's data frame as `SizeDependentM`, `{"Bl", "Ml"}`.
+
+`catch_curve(data, par, ...)` takes R's `param` in two parts. `data` is an `LfqData` (its
+mid-lengths and catch matrix) or a dict of `mid_lengths` and `catch`, which reaches every
+reference case (unsorted or negative mid-lengths among them, which `LfqData` rejects); the catch
+is R's vector (a 1-dimensional array), matrix (2-dimensional) or data frame (a pandas
+DataFrame, which R treats otherwise in one place: see "catchCurve", "Age composition data",
+reproduced behaviour 3). `par` holds R's growth parameters by TropFishR's names (`Linf`, `K`,
+`t0`, `C`, `ts`; `None` leaves one out, so `Linf` and `K` NaN, which the core rejects as R);
+`t_anchor` and `phiL`, which `catchCurve` does not use, are ignored, so an ELEFAN fit's `par` can
+be passed as it is, and any other key raises (`D` too, which R would ignore). `M` is R's
+`param$M`. `catch_curve_age(data, ...)` takes a dict of `age` (numbers, or strings such as
+`"7+"`) and `catch`. The options are R's in snake_case (`binSize` is `bin_size`); `M` keeps R's
+capital. `reg_int` is a pair or a sequence of pairs, a line each (R's `reg_num` is their
+number), and one of `reg_int` and `auto=True` is needed: R's default asks for the points on a
+plot. Point and column numbers (`reg_int`, `catch_columns`, and each line's `reg_int` in the
+result) **count from 1, as in R**: they are the numbers R's plot shows and TropFishR's examples
+use, and R's and the core's messages count from 1, so an R script carries over without a silent
+shift of the regression by one point. (The indices of other results, such as `fit_rsa`'s `best`
+and `fit_curves`' `cohort`, count from 0; they index the result's own arrays.)
+
+Both return a `CatchCurve` dict: `x` and `y`, the points (R's `t_midL` and `lnC_dt`, or
+`ln_Linf_L` and `lnC`; for ages `tplusdt_2` or `classes.num`); `lines`, a `RegressionLine` dict
+per line (`reg_int`, `intercept`, `slope`, `se_slope`, `r_squared`, `df_residual`, `Z`, `se`,
+`confidence_int` and `FM`, `None` without `M`), where R gives `Z`, `se` and `confidenceInt` as
+vectors for one line and lists for several; `ogive`, the `SelectionOgive` (`intercept`, `T1`,
+`T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50`, `t75`, `t95`, `L50`, `L75`, `L95`, `warning`), or
+`None`; and `rebinned` (`mid_lengths` and `catch`, a vector if the catch was one), or `None`. For
+age data `L50`, `L75` and `L95` are `None`: R's result has no such elements (no growth
+parameters), which differs from an NA one. `warning` is R's warning, word for word
+(`SelectionOgive::warning`), when the ogive could not be estimated (its selection parameters are
+then NaN), and `None` otherwise: a field rather than a Python warning, as R's other warnings are
+not raised either (see "Warnings"), and so a caller that runs many fits can collect it. The
+mortality and selection symbols keep R's names. Each result type is converted in one function of
+`src/mortality.rs` (`line_dict`, `ogive_dict`, `rebinned_dict`, `catch_curve_dict`), so a
+change of the core's types changes one place.
 
 `fit_curves` (`CurveFit`) restructures the data with `ma` and `addl_sqrt` (R's `lfqFitCurves`
 takes an `lfq` already restructured), then scores `par`, a dict by TropFishR's names; `par`
@@ -1845,8 +1896,14 @@ measures CPU time (see "ELEFAN_SA", "Time limit, progress and cancellation"). `v
 - **Options given as strings** (`length_unit`, `aggregate`) must be one of R's values;
   `ParrotfishError` otherwise, with R's message for `aggregate`. A `length_unit` R does not
   know, which R takes as cm, raises (see "Input validation").
-- `lfq_create`, `lfq_modify`, `vbgf`, `age_at_length`, `restructure`, `fit_curves`, `fit_rsa`,
-  `fit_ga` and `fit_sa` release the GIL while they compute.
+- **Point and column numbers** (`reg_int`, `catch_columns`) are whole numbers of at least 1,
+  counted as in R; 0, a fraction or NaN raises `ParrotfishError`. `catch_columns` is a number or
+  a sequence; `reg_int` a pair (anything numpy reads as two numbers) or a sequence of pairs.
+- **Ages** (`catch_curve_age`'s `age`): numbers, as numpy reads them, or strings (a list of
+  `str`, or a numpy array of strings), which the core reads as R's text ages.
+- `lfq_create`, `lfq_modify`, `vbgf`, `age_at_length`, `m_empirical`, `catch_curve`,
+  `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga` and `fit_sa` release the
+  GIL while they compute.
 
 ### The seed, progress and Ctrl-C
 
@@ -1894,12 +1951,12 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 ### Layout for later slices
 
 `_core` is flat (`LfqData`, `ParrotfishError`, `lfq_create`, `lfq_modify`,
-`read_measurements_csv`, `read_measurements_csv_text`, `vbgf`, `age_at_length`, `restructure`,
-`fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`); each family of methods is a Python module that
-re-exports its functions and defines the `TypedDict`s of their results, as `parrotfish-core` has
-a module per family: `parrotfish.lfq` (also re-exported at the top level, as the data the
-families share), `parrotfish.growth` and `parrotfish.elefan` now, `parrotfish.mortality` for
-`M_empirical` and `catchCurve` (#79) later. A new binding follows the same pattern: the
+`read_measurements_csv`, `read_measurements_csv_text`, `vbgf`, `age_at_length`, `m_empirical`,
+`catch_curve`, `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`);
+each family of methods is a Python module that re-exports its functions and defines the
+`TypedDict`s of their results, as `parrotfish-core` has a module per family: `parrotfish.lfq`
+(also re-exported at the top level, as the data the families share), `parrotfish.growth`,
+`parrotfish.mortality` and `parrotfish.elefan`. A new binding follows the same pattern: the
 functions in a Rust module of `parrotfish-py/src/` named after the core's, R's arguments in
 `snake_case` with R's defaults (the first, the data, positional; the rest keyword-only),
 `None` for R's `NULL` and `NA`, dicts keyed by TropFishR's names, unknown keys rejected, and an R
@@ -1925,6 +1982,17 @@ neither, as `EmptySelection` or `PlusGroupAcrossSamples`. `test_parity_vbgf.py` 
 `VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE` (bit-identical on x86_64 Linux,
 as in Rust), and R's stops. Together 0.7 s (measured 2026-12-15, aarch64 macOS, debug build).
 `test_lfq_create_modify.py` and `test_growth.py` test their arguments, defaults and errors.
+
+`test_parity_mortality.py` (#79) runs all 33 `M_empirical` cases and all 85 `catchCurve` cases
+(length and age data) at the tiers of the Rust comparison: M_empirical's row names and body
+lengths, each regression line's first and last point and residual degrees of freedom, whether
+there is a selection ogive, whether it has `L50` to `L95`, R's names of its values, and its
+`warning` (R's text where R warns that the ogive could not be estimated, else `None`),
+`EXACT`; the estimates, the re-binned classes and catch, the points, the lines' coefficients,
+`r.squared`, Z, `se`, the confidence interval, `FM` and the selection ogive `CLOSE`; R's stops as
+`ParrotfishError` with the core's message for them. A data frame catch (`whiting`'s) goes in as a
+pandas DataFrame. 0.3 s (measured 2026-12-15, aarch64 macOS, debug build). `test_mortality.py`
+tests the arguments, defaults, result keys and errors of the three functions.
 
 `test_parity_fit_curves.py` runs the 38 `lfqFitCurves` cases (659 parameter sets, each a call
 of `fit_curves`) and `test_parity_fit_ga.py` the 21 `ELEFAN_GA` cases, at the tiers of the Rust
@@ -1981,6 +2049,10 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `readMeasurementsCsv(text)`, giving `{ lengths, dates, frequencies }` | `Measurements::from_csv_str` | the measurements from the long CSV layout |
 | `lfqModify(lfq, { binSize, aggregate, plusGroup, minDate, maxDate, years, lmin, lmax })` | `lfq::lfq_modify` | `lfqModify(lfq, bin_size, aggregate, plus_group, minDate, maxDate, years, Lmin, Lmax)` |
 | `vbgf({ Linf, K, t0, tAnchor, C, ts, D }, t)`, `ageAtLength(param, L)` | `growth::length_at_age`, `growth::age_at_length` | `VBGF(param, t = t)`, `VBGF(param, L = L)` |
+| `mEmpirical(method, { Linf, Winf, K_l, K_w, temp, tmax, tm50, GSI, Wdry, Wwet, Bl, schooling })`, giving `{ names, M }` or `{ Bl, Ml }` | `mortality::m_empirical` | `M_empirical(Linf, ..., schooling, method)`: the matrix `M`, or Gislason's data frame |
+| `catchCurve(lfq \| { midLengths, catch }, { Linf, K, t0, C, ts }, { M, catchColumns, cumulative, calcOgive, regInt, auto, binSize })` | `mortality::catch_curve` | `catchCurve(param, catch_columns, cumulative, calc_ogive, reg_int, reg_num, auto, binSize)` |
+| `catchCurveAge({ age, catch }, options)` | `mortality::catch_curve_age` | `catchCurve` with `param$age` |
+| `{ x, y, lines: [{ regInt, intercept, slope, seSlope, rSquared, dfResidual, Z, se, confidenceInt, FM }], ogive, rebinned }` | `CatchCurve` | the points (`t_midL`, `lnC_dt`, ...), `reg_int`, `linear_mod`, `Z`, `se`, `confidenceInt`, `FM`; the ogive (`intercept`, `Sobs`, `ln_1_S_1`, `Sest`, `t50`, ..., `L95`); the re-binned `midLengths` and `catch` |
 | `lfqRestructure(lfq, { ma, addlSqrt })` | `elefan::lfq_restructure` | `lfqRestructure(lfq, MA, addl.sqrt)` |
 | `{ rcounts, peaksMat, asp, ma, addlSqrt }` | `Restructured` | `rcounts`, `peaks_mat`, `ASP`, `MA`, `addl.sqrt` |
 | `lfqFitCurves(lfq, par, { ma, addlSqrt, agemax, flaggingOut })` | `elefan::lfq_restructure`, then `elefan::lfq_fit_curves` | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax, flagging.out)` |
@@ -2023,7 +2095,11 @@ Conventions, which later functions keep:
   JavaScript's camelCase for its `snake_case`: the growth parameters and the scores keep
   TropFishR's names, as in R's `par` lists and the literature (`Linf`, `K`, `tAnchor`, `C`,
   `ts`, `phiL`, `ESP`, `fASP`, `fESP`, `RnMax`: `t_anchor` and `Rn_max` in camelCase), and
-  everything else is camelCase (`bestFitness`, `lowPar`, `relAge`). `lfqRestructure`'s `asp`
+  everything else is camelCase (`bestFitness`, `lowPar`, `relAge`). `mEmpirical`'s inputs and
+  the selection ogive's symbols keep R's names exactly, underscores included (`K_l`, `K_w`,
+  `GSI`, `ln_1_S_1`), as in Python: their camelCase (`KL`, `ln1S1`) would lose the subscripts
+  the literature writes. Point and column numbers (`regInt`, `catchColumns`) count from 1, as
+  in R and in Python (see "Python API"). `lfqRestructure`'s `asp`
   (#16) stays as it is, as Python's `asp` does. Parameter objects (`par`, `lowPar`, `upPar`)
   are keyed by those names; any other key is an error, so a misspelt parameter (`linf`) cannot
   silently take its default, where R ignores it; `par` may carry `phiL`, which `lfqFitCurves`
@@ -2075,9 +2151,11 @@ Conventions, which later functions keep:
   `InconsistentBounds`, `InfiniteBound` and `NonFiniteStart`; `lfqCreate`, `lfqModify`, `vbgf`
   and `ageAtLength` (#78) add the kinds of `parrotfish_core::lfq` and `growth`
   (`MeasurementsMismatch` to `PlusGroupAcrossSamples`, `MissingFirstAge` to
-  `MissingLengthNonMonotonic`). An error of kind `"Csv"` also has `line`, the file's line it is
-  on (1-based; 0 when unknown), which is otherwise only in the message's `CSV line N:` (#22: the
-  web app shows the file's lines around it). An object that is not an `LfqData` where one is expected fails
+  `MissingLengthNonMonotonic`); `mEmpirical`, `catchCurve` and `catchCurveAge` (#79) those of
+  `mortality` (`MissingMortalityInput`, and `RegressionNoCases` to `OgiveLengthsDiffer`). An
+  error of kind `"Csv"` also has `line`, the file's line it is on (1-based; 0 when unknown),
+  which is otherwise only in the message's `CSV line N:` (#22: the web app shows the file's lines
+  around it). An object that is not an `LfqData` where one is expected fails
   in wasm-bindgen's glue, with a plain `Error`. A structured clone of an `Error` keeps `name`
   and `message` but not `kind`, so the worker posts `{ name, kind, message }` instead.
 
@@ -2096,8 +2174,26 @@ is; `Winf`, `b` and `L0` are not ported and throw, as any other key does; withou
 R's message (`InvalidArgument`) after the check of the first value, R's order; without `Linf`,
 `MissingLinf`.
 
+`mEmpirical(method, inputs)`, `catchCurve(data, par, options)` and `catchCurveAge(data,
+options)` (#79) take what Python's `m_empirical`, `catch_curve` and `catch_curve_age` take, and
+return the same shapes in camelCase (`MEstimates` or `SizeDependentM`, `CatchCurve`). `method`
+is a name or an array of names (`EmpiricalMethod`); each input left out or `null` is R's
+`NULL`, `NaN` R's `NA`. `catchCurve`'s `data` is an `LfqData`, read through its `toArrays()` so
+that it stays the caller's (wasm-bindgen's conversion of a `JsValue` to an `LfqData` would take
+it over and leave the caller's object freed), or `{ midLengths, catch }`; `catchCurveAge`'s is
+`{ age, catch }`, the ages numbers or strings (`"7+"`). The catch is a `Float64Array` or an array
+of numbers (R's vector), a `Matrix` (R's matrix) or `{ columns }`, an array of columns (R's data
+frame). `par` is `CatchCurvePar` (`tAnchor` and `phiL` ignored, any other key an error).
+`options` is `CatchCurveOptions`: `regInt` is `[first, last]` or an array of them, and one of
+`regInt` and `auto: true` is needed; `catchColumns` a number or an array; `M`, `binSize`
+`null` or left out for none; the flags `false` when left out. Each line's `confidenceInt` is
+`[low, high]`, `FM` a number or `null`; `ogive` and `rebinned` are `null` when not computed; the
+ogive's `L50`, `L75` and `L95` are `null` for age data and its `warning` is R's text or `null`,
+as in Python; and the re-binned catch is a `Float64Array` for a vector and a `Matrix` otherwise. As in Python, each
+result type is converted in one function (`src/mortality.rs`).
+
 The binding is laid out as the core: `src/lfq.rs` and `src/lfq/` (`create.rs`, `modify.rs`) for
-the data, `src/growth.rs` for the VBGF, and a module per TropFishR function under `src/elefan/`,
+the data, `src/growth.rs` for the VBGF, `src/mortality.rs` for `M_empirical` and `catchCurve`, and a module per TropFishR function under `src/elefan/`,
 `params.rs` for the growth parameters and their bounds, and `progress.rs` for the progress
 callback the three fits share (`JsProgress`: calls the function, keeps what it throws, and
 stops on `false`). `elefanRsa` and `elefanSa` (#61) reuse `params.rs` and the restructuring
@@ -2225,6 +2321,8 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `lfq.test.mjs` | All 37 `lfqCreate` cases (each also from plain arrays) and all 73 `lfqModify` cases at the tiers of `tests/parity.rs`: the mid-lengths, dates and catch `EXACT`, bit for bit; R's stops as their kinds; the four cases where R returns no samples or length classes as `EmptySelection` or `PlusGroupAcrossSamples` |
 | `vbgf.test.mjs` | All 26 `VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE`, R's stops as their kinds; each also from a plain array with `null` for `NaN` |
 | `lfq-growth-api.test.mjs` | The conversions, defaults (`undefined` and `null`), options and error kinds of `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and `ageAtLength` |
+| `mortality.test.mjs` | All 33 `M_empirical` and 85 `catchCurve` cases at the tiers of `tests/parity.rs`: the row names, body lengths, each line's first and last point and degrees of freedom, whether there is an ogive, whether it has `L50` to `L95`, R's names of its values and its `warning` `EXACT`; the estimates, re-binned classes and catch, points, lines and ogive `CLOSE`; R's stops as their kinds; `whiting`'s data frame as `{ columns }`. 0.15 s |
+| `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning` |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`) and every error kind |
 | `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the three fits, a drawn seed, errors, one fit at a time, cancelling, stopping early, an unknown method, a worker that fails to load |
 
@@ -2245,7 +2343,10 @@ call no maths library function. All 26 `VBGF` and 27 `VBGF(L = )` cases match R 
 20178 of the 21221 lengths and 1175 of the 1270 ages bit-identical, the rest within 2.3e-14
 of R's, relatively (1.5e-8 of a length of 1.8e7, a fourth power before the anchor in
 `vbgf_d_quarter`), where wasm32's `exp`, `sin` and `pow` round otherwise than glibc's (measured
-2026-12-15, Node.js 24). `ELEFAN_SA`
+2026-12-15, Node.js 24). All 33 `M_empirical` cases match R, every estimate bit-identical (464);
+all 85 `catchCurve` cases match R at `CLOSE`, with 4485 of the 4977 values bit-identical and the
+rest within 2.8e-14 absolutely: the points, through `log`, `exp` and the VBGF's inverse, and the
+fits and ogives built on them (measured 2026-12-15, Node.js 24). `ELEFAN_SA`
 parts from R's path on wasm32 in 11 of its 12 runs, and 5 of them end at other estimates, so
 they are accepted by outcome (see "Maths library" and "Tolerance tiers"; measured 2026-12-09,
 Node.js 24).
@@ -2262,6 +2363,9 @@ with the figures above). `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf`
 `ageAtLength` (#78) add 82 KB (33 KB gzipped), among them the long CSV reader and the
 `as.character` of `lfqCreate`'s and `lfqModify`'s grouping: 499,396 bytes, 213,060 gzipped, up
 from 417,862 and 180,049 on `main` (measured 2026-12-15 with wasm-pack 0.12.1 on both).
+`mEmpirical`, `catchCurve` and `catchCurveAge` (#79) add 107 KB (44 KB gzipped), among them
+R's `lm`, `qt` and `pbeta` and `catchCurve`'s re-binning: 607,007 bytes, 256,774 gzipped, up from
+499,249 and 213,029 on `main` (measured 2026-12-15 with wasm-pack 0.12.1 on both).
 
 ## Web app
 
@@ -2450,7 +2554,7 @@ tooltips' formats and the legend; folding the load page's into `LfqPlot` is #91.
 Size of the build (`npm run build`, measured 2026-12-15 on #23's branch after #22, with the
 package from the local wasm-pack, without `wasm-opt`): the page's script 314 KB (100 KB gzipped:
 React, the app, the package's glue, the three example files), its CSS 27 KB (6 KB), the `.wasm`
-file 499 KB (216 KB). Plotly's partial bundle is a chunk of its own, 1,142 KB (395 KB gzipped)
+file 499 KB (216 KB), 607 KB (261 KB) with the mortality bindings of #79. Plotly's partial bundle is a chunk of its own, 1,142 KB (395 KB gzipped)
 and 71 KB of CSS, loaded with the first plot (the load page's check, or the workspace's plot);
 the worker, 13 KB, is not in the build until #24 runs a fit. #21 ran it once by hand under the
 policy (a page that ran `elefan_ga_defaults_alba` in the worker, served by `vite preview`, in
@@ -3578,7 +3682,9 @@ does for most data sets (lengths above `Linf`, and `log(1/Sobs - 1)` of `Sobs` a
 selection ogive could not be estimated: ..." when fewer than two classes are left for the ogive's
 regression (`catchcurve_ogive_not_estimated`, `catchcurve_age_ogive_not_estimated`, and before
 `lm()` stops in `catchcurve_ogive_no_cases`); `SelectionOgive::warning` gives the same text, and
-the parity tests check that Rust and R warn for the same cases.
+the parity tests check that Rust and R warn for the same cases. The Python and WebAssembly
+bindings return it as the ogive's `warning` (`None` or `null` otherwise), and their parity tests
+check it word for word.
 `ELEFAN_GA_boot` and `bootSummary` warn when the summary cannot estimate the kernel density
 (no more resamples than parameters: `boot_seasonalised`, `boot_bin_size`, `boot_options`,
 `boot_fixed_t_anchor`, `bootsummary_too_few`; a parameter with one value:
@@ -3607,7 +3713,7 @@ nonsense from:
 | `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`); Python raises `ParrotfishError` (negative) or `TypeError`; JavaScript throws `InvalidArgument` |
 | `K` or `Linf` left out of `VBGF`'s `param` | Stops ("Please provide a K parameter", "You have to provide either Linf or Winf.") | Not representable: `VbgfParams::new` takes both; the bindings (#78) stop as R, with R's message for `K` and `MissingLinf` for `Linf` |
 | An unknown name in `VBGF`'s `param` (a typo such as `linf`), or `Winf`, `b`, `L0` | Ignored; `Winf`, `b` and `L0` select the VBGF for weight or the form with `L0` | Not representable (`VbgfParams`); the bindings raise `ParrotfishError` or throw `InvalidArgument`, and ignore `phiL` |
-| An unknown name in `M_empirical`'s `method` (a typo such as `"Then_max"`) | Adds an NA row, silently | Not representable: `EmpiricalMethod` lists the 12 methods, and `from_r_name` returns `None` for any other name |
+| An unknown name in `M_empirical`'s `method` (a typo such as `"Then_max"`) | Adds an NA row, silently | Not representable: `EmpiricalMethod` lists the 12 methods, and `from_r_name` returns `None` for any other name; the bindings (#79) raise `ParrotfishError` or throw `InvalidArgument`, listing the methods |
 | `M_empirical`'s inputs other than `Bl` as vectors | Recycled, or an error when the matrix is filled ("number of items to replace ...") | Not representable: one `f64` each |
 | `M_empirical`'s `schooling` as NA | Stops (`if (NA)`) | Not representable: `bool` |
 | Rcpp's `sample()` of an empty vector, `size > 0` | Indexes past the end (undefined) | `RRng::rcpp_sample_index`: `InvalidPopulationSize` |
@@ -3648,10 +3754,11 @@ nonsense from:
 | `VBGF(L = )` with `C > 1` and a missing length, or a missing `D` | `which.min` finds no length and drops it, so the ages no longer line up with the lengths | `MissingLengthNonMonotonic`, `MissingVbgfParameter` |
 | `VBGF(L = )`'s lookup table of more than 10^7 ages (`MAX_LOOKUP_AGES`, about 10^4 years) | Computed up to 2^31 - 1, as memory allows | `InvalidLookupTable`, `LookupTableError::TooMany` |
 | `VBGF(L = )`'s lookup table of a single age with `C <= 1` (`t0 - 1` within rounding of `tmax + 10`) | Returns a result of the wrong length | `InvalidLookupTable`, `LookupTableError::TooFew` |
-| `catchCurve`'s `catch_columns` or `reg_int` not whole, below 1 or NA | Stops ("catch_columns has to contain column numbers ...", "reg_int has to contain ...") | Not representable (`usize`); 0-based, so R's column or point 1 is Rust's 0 |
-| `reg_int` and `auto = TRUE` together | `reg_int` is checked (and can stop R), then `auto` replaces it | Not representable: `RegressionPoints` is one or the other |
+| `catchCurve`'s `catch_columns` or `reg_int` not whole, below 1 or NA | Stops ("catch_columns has to contain column numbers ...", "reg_int has to contain ...") | Not representable (`usize`); 0-based, so R's column or point 1 is Rust's 0. The bindings (#79) count from 1, as R, and raise `ParrotfishError` or throw `InvalidArgument` for these before the core runs (R stops after re-binning) |
+| `reg_int` and `auto = TRUE` together | `reg_int` is checked (and can stop R), then `auto` replaces it | Not representable: `RegressionPoints` is one or the other; the bindings raise or throw `InvalidArgument` |
 | `reg_num` other than the number of lines in `reg_int` | Fewer: the extra lines are ignored (but count for the ogive's `grep()`); more: "subscript out of bounds", or a single `reg_int` vector used for every line | Not representable: one line per pair; an empty list is `NoRegressionLine` |
-| `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable |
+| `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable; the bindings raise or throw `InvalidArgument` ("choose the points of the regression line") |
+| An unknown name in `catchCurve`'s growth parameters (a typo such as `linf`, or `D`) | Ignored: `catchCurve` passes only `Linf`, `K`, `t0`, `C` and `ts` to `VBGF` | Not representable (`CatchCurveGrowth`); the bindings raise or throw `InvalidArgument`, and ignore `t_anchor` (`tAnchor`) and `phiL`, as R ignores them |
 | `catchCurve` with no mid-lengths | Stops in `strsplit` | `EmptyData` |
 | `catchCurve` with no ages | Stops in `strsplit` or later | `EmptyData` |
 | An empty age label (`""`) | `strsplit()` gives `character(0)`, which `rbind()` drops, so the ages no longer line up with the catch (R recycles one against the other) | `EmptyAgeLabel` (no case) |

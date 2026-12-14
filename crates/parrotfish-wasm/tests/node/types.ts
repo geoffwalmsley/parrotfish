@@ -7,6 +7,8 @@ import {
   ElefanSaRun,
   LfqData,
   ageAtLength,
+  catchCurve,
+  catchCurveAge,
   elefanGa,
   elefanRsa,
   elefanSa,
@@ -14,10 +16,18 @@ import {
   lfqFitCurves,
   lfqModify,
   lfqRestructure,
+  mEmpirical,
   readMeasurementsCsv,
   vbgf,
   version,
+  type CatchCurve,
+  type CatchCurveOptions,
   type CurveFit,
+  type EmpiricalMethod,
+  type MEstimates,
+  type RegressionLine,
+  type SelectionOgive,
+  type SizeDependentM,
   type ElefanGaOptions,
   type ElefanRsaOptions,
   type ElefanSaOptions,
@@ -363,7 +373,38 @@ vbgf({ Linf: 80 }, [1]);
 // @ts-expect-error: the ages are numbers
 vbgf(vbgfPar, ["1"]);
 
+// mEmpirical, catchCurve and catchCurveAge
+const method: EmpiricalMethod = "Pauly_Linf";
+const mEstimates: MEstimates | SizeDependentM = mEmpirical([method, "Hoenig"], { Linf: 80, K_l: 0.5, temp: 25, tmax: 30 });
+const mValues: Float64Array | undefined = "M" in mEstimates ? mEstimates.M : undefined;
+mEmpirical("Gislason", { Linf: 80, K_l: 0.5, Bl: [10, 20], schooling: false });
+mEmpirical("Then_tmax", { tmax: null });
+// @ts-expect-error: not a method
+mEmpirical("Pauly", { Linf: 80 });
+// @ts-expect-error: K_l keeps R's name
+mEmpirical("Then_growth", { Linf: 80, Kl: 0.5 });
+const ccOptions: CatchCurveOptions = { M: 0.3, catchColumns: [1, 2], regInt: [[2, 7], [9, 15]], calcOgive: true, binSize: null };
+const cc: CatchCurve = catchCurve({ midLengths: [10.5, 11.5], catch: { data: [1, 2], shape: [2, 1] } }, { Linf: 40, K: 0.5 }, ccOptions);
+catchCurve(lfq, { Linf: 40, K: 0.5, tAnchor: 0.2, phiL: 2.9 }, { catchColumns: 1, auto: true });
+catchCurve({ midLengths: [10.5], catch: { columns: [[1], [2]] } }, { Linf: 40, K: 0.5 }, { regInt: [1, 2] });
+const line: RegressionLine = cc.lines[0];
+const z: number = line.Z;
+const fm: number | null = line.FM;
+const ci: [number, number] = line.confidenceInt;
+const ogive: SelectionOgive | null = cc.ogive;
+const l50: number | null | undefined = ogive?.L50;
+const ogiveWarning: string | null | undefined = ogive?.warning;
+const rebinnedCatch: Float64Array | Matrix | undefined = cc.rebinned?.catch;
+catchCurveAge({ age: ["0", "1", "7+"], catch: [10, 5, 2] }, { cumulative: true, auto: true });
+// @ts-expect-error: catchCurve's par needs K
+catchCurve({ midLengths: [10.5], catch: [1] }, { Linf: 40 }, { auto: true });
+// @ts-expect-error: reg_int is camelCase
+catchCurve({ midLengths: [10.5], catch: [1] }, { Linf: 40, K: 0.5 }, { reg_int: [1, 2] });
+// @ts-expect-error: age data has no midLengths
+catchCurveAge({ midLengths: [10.5], catch: [1] }, { auto: true });
+
 export {
+  method, mValues, z, fm, ci, l50, ogiveWarning, rebinnedCatch,
   measuredDates, measuredFrequencies, modified, lt, ages,
   v, mids, dates, counts, n, years, scores, rows, cols, asp, sqrt, kindOf, kinds, csvLine, notAKind,
   curveTimes, lengths, cohorts, score, hits, phiL, stop, best, solution, searched, fitted, busy,

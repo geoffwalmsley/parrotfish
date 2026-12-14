@@ -22,9 +22,9 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical` and `catchCurve`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the fit to come |
-| Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
+| Later | More of TropFishR: mortality, selectivity, yield per recruit | `M_empirical` and `catchCurve` in Rust, Python and JavaScript; the rest not started |
 
 ## Setup
 
@@ -59,7 +59,7 @@ The WebAssembly API's tests, from `crates/parrotfish-wasm` (npm installs only Ty
 ```sh
 npm ci                # TypeScript, as package-lock.json pins it
 npm run build:node    # a debug build for Node.js into pkg-node/ (again after Rust changes)
-npm test              # Node tests, R parity of lfqCreate, lfqModify, VBGF, lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA and ELEFAN_SA included
+npm test              # Node tests, R parity of lfqCreate, lfqModify, VBGF, lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA, ELEFAN_SA, M_empirical and catchCurve included
 npm run test:full     # the same, with the slow ELEFAN_GA and ELEFAN_SA cases
 npm run typecheck     # tsc checks the TypeScript types
 ```
@@ -121,6 +121,29 @@ print(vbgf({"Linf": 80, "K": 0.6, "t0": -0.1}, [1, 2, 3]))   # [38.65189324 57.3
 print(age_at_length({"Linf": 80, "K": 0.6, "t0": -0.1}, [40, 60]))   # [1.0552453 2.2104906]
 ```
 
+Natural mortality from empirical formulas (`M_empirical`) and total mortality from a
+length-converted catch curve (`catchCurve`) are in `parrotfish.mortality`. Regression points and
+catch columns count from 1, as in R:
+
+```python
+import numpy as np
+from parrotfish.mortality import catch_curve, catch_curve_age, m_empirical
+
+print(m_empirical(["Then_tmax", "Pauly_Linf"], Linf=80, K_l=0.5, temp=25, tmax=30))
+# {'names': ['Pauly (1980) - Length Equation', 'Then (2015) - tmax'], 'M': array([0.819, 0.217])}
+
+# synLFQ3, as catchCurve's example; data is an LfqData or {"mid_lengths": ..., "catch": ...}
+syn = "reference/output/catchcurve/catchcurve_synLFQ3_example/"
+data = {"mid_lengths": np.loadtxt(syn + "midlengths.csv", skiprows=1),
+        "catch": np.loadtxt(syn + "catch.csv", skiprows=1)}
+cc = catch_curve(data, {"Linf": 50, "K": 0.3, "t0": 0}, reg_int=(9, 21), calc_ogive=True)
+print(cc["lines"][0]["Z"], cc["ogive"]["L50"])   # 0.9847515290181467 14.609524921188221, as TropFishR
+# reg_int=[(a, b), (c, d)] fits several lines, auto=True chooses the points; M=0.4 gives each line's FM
+# catch_curve_age({"age": ages, "catch": catch}, reg_int=(3, 8)) takes catch at age; its ogive has
+# t50 to t95 and L50 to L95 None. cc["ogive"]["warning"] is R's warning when the ogive cannot be
+# estimated (its parameters are then NaN), else None
+```
+
 Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
 
 ```python
@@ -169,7 +192,7 @@ Python API's names in camelCase:
 ```js
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
-  readMeasurementsCsv, vbgf,
+  catchCurve, mEmpirical, readMeasurementsCsv, vbgf,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
@@ -190,6 +213,11 @@ const measurements = readMeasurementsCsv(longCsvText);   // { lengths, dates, fr
 const created = lfqCreate(measurements, { binSize: 0.5, lengthUnit: "mm", aggregateDates: true });
 const quarterly = lfqModify(created, { binSize: 2, aggregate: "quarter" });
 console.log(vbgf({ Linf: 80, K: 0.6, t0: -0.1 }, [1, 2, 3]));   // Float64Array [38.65..., 57.30..., 67.54...]
+
+// Mortality (M_empirical, catchCurve): regInt and catchColumns count from 1, as in R
+mEmpirical(["Then_tmax", "Pauly_Linf"], { Linf: 80, K_l: 0.5, temp: 25, tmax: 30 });   // { names, M }
+const cc = catchCurve({ midLengths, catch: synLfq3Catch }, { Linf: 50, K: 0.3, t0: 0 }, { regInt: [9, 21], calcOgive: true });
+console.log(cc.lines[0].Z, cc.ogive.L50);   // 0.9847515290181467 14.609524921188221
 
 // ELEFAN and ELEFAN_SA take the same data, with their own options:
 const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5, 0.7], ma: 11 });

@@ -7,12 +7,14 @@ output. The data are an :class:`LfqData` (TropFishR's ``lfq`` object), which
 
 - :mod:`parrotfish.growth`: the von Bertalanffy growth function.
 - :mod:`parrotfish.elefan`: ELEFAN, growth parameters from length-frequency data.
+- :mod:`parrotfish.mortality`: natural mortality from empirical formulas, and total mortality
+  from catch curves.
 
 Invalid input, and the cases where TropFishR stops, raise :class:`ParrotfishError`, a
 ``ValueError``.
 """
 
-from parrotfish import elefan, growth, lfq
+from parrotfish import elefan, growth, lfq, mortality
 from parrotfish._core import (
     LfqData,
     ParrotfishError,
@@ -34,6 +36,7 @@ __all__ = [
     "lfq",
     "lfq_create",
     "lfq_modify",
+    "mortality",
     "read_measurements_csv",
     "read_measurements_csv_text",
 ]
