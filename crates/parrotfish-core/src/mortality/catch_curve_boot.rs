@@ -11,11 +11,14 @@
 //! points [`cc_auto_reg_int`] chooses (or `reg_int`), with the selection ogive if asked for.
 //! Every draw is R's, so each resample's Z, `L50` and `L75` are TropFishR's.
 //!
-//! The summary `bootAddPars` adds (`bootUniSummary`) is ported without its `maxDen`, the mode
-//! of `ks::kde()`: the medians and the confidence intervals of Z, FM, `L50` and `L75`.
+//! The summary `bootAddPars` adds is `bootUniSummary` ([`crate::boot::boot_uni_summary`]): the
+//! mode of the kernel density (`maxDen`), the median and the confidence interval of Z, FM,
+//! `L50` and `L75`.
 
 use ndarray::Axis;
 
+pub use crate::boot::BootUniSummary;
+use crate::boot::boot_uni_summary;
 use crate::error::{Error, Result};
 use crate::lfq::{Aggregate, LfqData, ModifyOptions, lfq_modify, lfq_resample};
 use crate::mortality::catch_curve::{
@@ -23,7 +26,6 @@ use crate::mortality::catch_curve::{
 };
 use crate::rrandom::RRng;
 use crate::rstats::lm_line;
-use crate::rstats::quantile::{median, quantile7};
 use crate::{rformat, rnum};
 
 /// One resample of a bootstrapped growth analysis: a row of an `lfqBoot` object's `bootRaw`,
@@ -171,17 +173,6 @@ pub struct CatchCurveResample {
     pub skip: Option<SkipReason>,
 }
 
-/// `bootUniSummary` without `maxDen`: the median and confidence interval of one estimate over
-/// the resamples, from its finite values.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BootUniSummary {
-    /// `median`: `median()` of the finite values; NaN if there are none.
-    pub median: f64,
-    /// `CI`: `quantile()` (type 7) of the finite values at `(100 - CI)/200` and `1 - (100 -
-    /// CI)/200`.
-    pub ci: [f64; 2],
-}
-
 /// What `catchCurve(param, boot = boot)` adds to the `lfqBoot` object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatchCurveBoot {
@@ -208,7 +199,7 @@ pub struct CatchCurveBoot {
 
 /// TropFishR's `catchCurve(param, boot = boot, cumulative, calc_ogive, reg_int, agerange,
 /// natMort, robustReg, yearSel, yearCombine, binSize, CI)`: `catchCurve_boot`
-/// (`R/catchCurve_boot.R`, lines 60-183), without the plot and `maxDen`.
+/// (`R/catchCurve_boot.R`, lines 60-183), without the plot.
 ///
 /// For each resample `x` (lines 81-152):
 /// 1. `lfqx <- bootLfq(param, boot, x, yearSel, yearCombine, binSize)`: `set.seed(seed)`,
@@ -517,26 +508,6 @@ fn boot_lfq(
     Ok((lfqb.mid_lengths().to_vec(), catch))
 }
 
-/// `bootUniSummary(x, CI)` (`R/lfqBoot_internal.R`, lines 264-284) without `maxDen`: the
-/// median and the `quantile()` at `(100 - CI)/2/100` and `1 - (100 - CI)/2/100` of the finite
-/// values.
-fn boot_uni_summary(x: &[f64], ci: f64) -> BootUniSummary {
-    // xx <- x[is.finite(x)]; citmp <- (100-CI)/2/100
-    let xx: Vec<f64> = x.iter().copied().filter(|v| v.is_finite()).collect();
-    let citmp = (100.0 - ci) / 2.0 / 100.0;
-    if xx.is_empty() {
-        return BootUniSummary {
-            median: f64::NAN,
-            ci: [f64::NAN; 2],
-        };
-    }
-    let q = quantile7(&xx, &[citmp, 1.0 - citmp]);
-    BootUniSummary {
-        median: median(&xx),
-        ci: [q[0], q[1]],
-    }
-}
-
 /// The index of the largest finite value, the first of ties: R's `which.max()`, which skips
 /// missing values.
 fn which_max(v: &[f64]) -> Option<usize> {
@@ -744,15 +715,6 @@ mod tests {
             r_points(cc_auto_reg_int(&x[..4], &low, None, false).unwrap()),
             Some((2, 4))
         );
-    }
-
-    #[test]
-    fn boot_uni_summary_drops_non_finite_values() {
-        let s = boot_uni_summary(&[3.0, f64::NAN, 1.0, f64::INFINITY, 2.0], 95.0);
-        assert_eq!(s.median, 2.0);
-        assert_eq!(s.ci, quantile7(&[1.0, 2.0, 3.0], &[0.025, 0.975])[..]);
-        let s = boot_uni_summary(&[f64::NAN], 95.0);
-        assert!(s.median.is_nan() && s.ci[0].is_nan() && s.ci[1].is_nan());
     }
 
     #[test]

@@ -28,13 +28,17 @@
 //! - `catchCurve` with `boot` (`parity/catchcurve_boot.rs`): each resample's regression points,
 //!   skip reason, knife-edge selection and number of points, and the number of failed ogives
 //!   `EXACT`; each resample's Z, FM, `L50`, `L75`, intercept and points, the medians, the
-//!   confidence intervals and `regint` `CLOSE`. `maxDen` (univariate `ks::kde()`) is not ported.
+//!   confidence intervals and `regint` `CLOSE`; `maxDen` (univariate `ks::kde()`) `EXACT`, bit
+//!   for bit.
 //! - R's `pt`, `qt` and `pbeta` (`tdist`, which `catchCurve` rests on): `CLOSE`; the summary
 //!   gives the largest difference in units in the last place.
 //! - `bootSummary` (`parity/boot_summary.rs`), for the `bootsummary` cases and the summaries of
 //!   the `ELEFAN_GA_boot` cases: the rounded `Rn_max`, `maxDen` and `multiCI` (but `phiL`) and
 //!   the unwrapped times `EXACT`; `median`, `CI` and `phiL` `CLOSE`; the bandwidth matrix and
 //!   the densities `KDE` (`|rust - r| <= 1e-9 |r|`).
+//! - `bootUniSummary` (`parity/boot_uni_summary.rs`), on given vectors: `maxDen` and R's
+//!   message where `ks::kde()` stops `EXACT`, bit for bit; `median`, `CI`, `kde`'s bandwidth and
+//!   grid `CLOSE`; the density on the grid `KDE`, relative to the largest density.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -70,6 +74,8 @@ use parrotfish_core::{
 mod boot;
 #[path = "parity/boot_summary.rs"]
 mod boot_summary;
+#[path = "parity/boot_uni_summary.rs"]
+mod boot_uni_summary;
 #[path = "parity/catchcurve_boot.rs"]
 mod catchcurve_boot;
 #[path = "parity/elefan.rs"]
@@ -135,7 +141,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 21] = [
+const FAMILIES: [Family; 22] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -240,6 +246,11 @@ const FAMILIES: [Family; 21] = [
         name: "catchcurve_boot",
         r_function: "catchCurve(boot = )",
         check: catchcurve_boot::check_catchcurve_boot,
+    },
+    Family {
+        name: "bootunisummary",
+        r_function: "bootUniSummary (ks::kde, KernSmooth::dpik)",
+        check: boot_uni_summary::check_bootunisummary,
     },
 ];
 

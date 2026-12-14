@@ -162,8 +162,16 @@
 #                  the points of the regression (ccAutoRegInt's result, read by a trace on its
 #                  exit, or reg_int; NA when the resample did not get there)
 #   datcc.csv      misc$datcc: per resample, the points of its regression (x,i,px,py)
-#   summary.csv    what,name,value: median and CI (lo, up) of Z, FM, L50 and L75 (maxDen too,
-#                  not compared yet), misc$regint (lo, up), and noOgive
+#   summary.csv    what,name,value: maxDen, median and CI (lo, up) of Z, FM, L50 and L75,
+#                  misc$regint (lo, up), and noOgive
+# bootunisummary (TropFishR's internal bootUniSummary on a given vector; its kernel density
+#                 ks::kde(xx), ks 1.15.3, with KernSmooth 2.23-26's dpik bandwidth):
+#   input.csv      x, the vector (non-finite values kept)
+#   args.csv       CI, when given (name,value)
+#   summary.csv    what,value: maxDen, median, CI_lo, CI_up
+#   kde.csv        when ks::kde(xx) of the finite values xx succeeds: the bandwidth (h,1,value),
+#                  the grid (eval.points) and the density on it (estimate), as what,index,value;
+#                  kde_error.txt instead when it stops (its message)
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -1526,6 +1534,40 @@ run_catchcurve_boot <- function(case) {
               sum(!is.na(ccb$skip)), format(res$median[["Z"]], digits = 6)))
 }
 
+# bootunisummary: TropFishR:::bootUniSummary(x, CI) of the vector the R expression x gives.
+run_bootunisummary <- function(case) {
+  dir <- case_dir("bootunisummary", case$case)
+  x <- as.numeric(eval_r(case$x))
+  writeLines(c("x", num(x)), file.path(dir, "input.csv"))
+  args <- list()
+  if (nzchar(case$CI)) args$CI <- as.numeric(case$CI)
+  writeLines(c("name,value", if (length(args) > 0) paste(names(args), num(unlist(args)), sep = ",")),
+             file.path(dir, "args.csv"))
+  out <- call_r(dir, case$case, function() do.call(TropFishR:::bootUniSummary, c(list(x = x), args)))
+  if (is.null(out)) return(invisible())
+  writeLines(c("what,value", paste0("maxDen,", num(out$maxDen)), paste0("median,", num(out$median)),
+               paste0("CI_lo,", num(out$CI[1])), paste0("CI_up,", num(out$CI[2]))),
+             file.path(dir, "summary.csv"))
+  # the density bootUniSummary takes the mode of (ks::kde again: it draws no random numbers)
+  xx <- x[is.finite(x)]
+  dens <- "no density"
+  if (length(unique(xx)) > 1) {
+    k <- tryCatch(ks::kde(xx), error = function(e) e)
+    if (inherits(k, "error")) {
+      writeLines(conditionMessage(k), file.path(dir, "kde_error.txt"))
+      dens <- paste("kde stops:", conditionMessage(k))
+    } else {
+      writeLines(c("what,index,value", paste0("h,1,", num(k$h)),
+                   paste("eval.points", seq_along(k$eval.points), num(k$eval.points), sep = ","),
+                   paste("estimate", seq_along(k$estimate), num(k$estimate), sep = ",")),
+                 file.path(dir, "kde.csv"))
+      dens <- sprintf("h %s", format(k$h, digits = 6))
+    }
+  }
+  cat(sprintf("%-26s %d values, %d finite, maxDen %s, %s\n", case$case, length(x), length(xx),
+              format(out$maxDen, digits = 8), dens))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1548,7 +1590,8 @@ RUNNERS <- list(
   elefan_ga_boot = run_elefan_ga_boot,
   tdist = run_tdist,
   bootsummary = run_bootsummary,
-  catchcurve_boot = run_catchcurve_boot
+  catchcurve_boot = run_catchcurve_boot,
+  bootunisummary = run_bootunisummary
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

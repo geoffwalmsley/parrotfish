@@ -24,11 +24,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod boot;
 pub mod elefan;
 mod error;
 pub mod ga;
 pub mod gensa;
 pub mod growth;
+mod kernsmooth;
 mod ks;
 pub mod lfq;
 pub mod long;

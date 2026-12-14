@@ -3,14 +3,15 @@
 //!
 //! `EXACT`: each resample's regression points (`ccAutoRegInt`'s result, or `reg_int`), the
 //! reason it was skipped, whether its selection was knife-edge and the number of its points
-//! (`misc$datcc`); the number of resamples whose ogive failed (R's warning); R's errors.
+//! (`misc$datcc`); the number of resamples whose ogive failed (R's warning); `maxDen` of Z,
+//! FM, `L50` and `L75` (a point of `ks::kde()`'s grid), bit for bit; R's errors.
 //! `CLOSE`: each resample's Z, FM, `L50`, `L75`, intercept (`misc$intsCC`) and points, the
-//! medians and confidence intervals, and `misc$regint`. `maxDen`, the mode of `ks::kde()`, is
-//! not ported, so not compared.
+//! medians and confidence intervals, and `misc$regint`.
 
 use std::path::Path;
 
 use parrotfish_core::LfqData;
+use parrotfish_core::boot::boot_uni_summary;
 use parrotfish_core::mortality::{
     BootResample, BootUniSummary, CatchCurveBootOptions, catch_curve_boot,
 };
@@ -111,6 +112,7 @@ pub(crate) fn check_catchcurve_boot(_case: &Case, dir: &Path) -> Result<Checked,
     let input = std::fs::read_to_string(dir.join("input.csv")).map_err(|e| e.to_string())?;
     let lfq = LfqData::from_csv_str(&input).map_err(|e| format!("input.csv: {e}"))?;
     let (boot, options) = read_inputs(dir)?;
+    let ci = options.ci;
     let result = catch_curve_boot(&lfq, &boot, &options);
 
     let (r_error, warnings) = r_conditions(dir);
@@ -124,6 +126,9 @@ pub(crate) fn check_catchcurve_boot(_case: &Case, dir: &Path) -> Result<Checked,
 
     let mut problems = Vec::new();
     let mut count = CloseCount::default();
+    // R's Z, FM, L50 and L75 of each resample, and whether Rust's are the same bits
+    let mut r_columns: [Vec<f64>; 4] = Default::default();
+    let mut same_bits = [true; 4];
     let num = |s: &str, problems: &mut Vec<String>| {
         parse_r_number(s).unwrap_or_else(|e| {
             problems.push(e);
@@ -170,9 +175,13 @@ pub(crate) fn check_catchcurve_boot(_case: &Case, dir: &Path) -> Result<Checked,
             ("L75", r.l75.unwrap_or(f64::NAN), l75),
             ("intercept", r.intercept, intercept),
         ];
-        for (what, a, b) in values {
+        for (j, (what, a, b)) in values.into_iter().enumerate() {
             let b = num(b, &mut problems);
             count.check(&format!("resample {} {what}", x + 1), a, b, &mut problems);
+            if j < 4 {
+                r_columns[j].push(b);
+                same_bits[j] &= a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+            }
         }
     }
 
@@ -210,14 +219,13 @@ pub(crate) fn check_catchcurve_boot(_case: &Case, dir: &Path) -> Result<Checked,
         ("L75", rust.l75.as_ref()),
     ];
     let mut compared = 0;
+    let mut of_r_values: Vec<String> = Vec::new();
     for row in read_rows(&dir.join("summary.csv"))? {
         let [what, name, value] = &row[..] else {
             return Err(format!("summary.csv: {row:?}"));
         };
         let r_value = num(value, &mut problems);
         let rust_value = match (what.as_str(), name.as_str()) {
-            // ks::kde's mode: not ported (#53's follow-up)
-            ("maxDen", _) => continue,
             ("regint", "lo") => rust.regint[0],
             ("regint", "up") => rust.regint[1],
             ("noOgive", _) => {
@@ -227,12 +235,33 @@ pub(crate) fn check_catchcurve_boot(_case: &Case, dir: &Path) -> Result<Checked,
                 continue;
             }
             (what, name) => {
-                let Some((_, Some(s))) = summaries.iter().find(|(n, _)| *n == name) else {
+                let Some((j, (_, Some(s)))) =
+                    summaries.iter().enumerate().find(|(_, (n, _))| *n == name)
+                else {
                     problems.push(format!("summary.csv: R has {what} of {name}, Rust not"));
                     continue;
                 };
                 compared += 1;
                 match what {
+                    // ks::kde's mode, a grid point: EXACT. It moves with the last bits of
+                    // the values (linbin's truncation of the largest one changes dpik's
+                    // bandwidth and the grid), so where Rust's resamples are not R's to the
+                    // bit (the maths library: TECHNICAL.md), compare bootUniSummary of R's
+                    "maxDen" => {
+                        let m = if same_bits[j] {
+                            s.max_den
+                        } else {
+                            of_r_values.push(name.to_owned());
+                            boot_uni_summary(&r_columns[j], ci).max_den
+                        };
+                        if m.to_bits() == r_value.to_bits() || (m.is_nan() && r_value.is_nan()) {
+                            count.identical += 1;
+                            count.values += 1;
+                        } else {
+                            problems.push(format!("maxDen {name}: {m:e} vs R {r_value:e}"));
+                        }
+                        continue;
+                    }
                     "median" => s.median,
                     "CI_lo" => s.ci[0],
                     "CI_up" => s.ci[1],
@@ -248,16 +277,24 @@ pub(crate) fn check_catchcurve_boot(_case: &Case, dir: &Path) -> Result<Checked,
         );
     }
     let rust_summaries = summaries.iter().filter(|(_, s)| s.is_some()).count();
-    if compared != 3 * rust_summaries {
+    if compared != 4 * rust_summaries {
         problems.push(format!(
             "{rust_summaries} summaries in Rust, {compared} values in R"
         ));
     }
 
     let skipped = rust.resamples.iter().filter(|r| r.skip.is_some()).count();
+    let of_r = if of_r_values.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (maxDen of R's {}: Rust's differ in the last bits)",
+            of_r_values.join(", ")
+        )
+    };
     count.finish(
         &format!(
-            "{} resamples, {skipped} skipped, median Z {:.6}:",
+            "{} resamples, {skipped} skipped, median Z {:.6}{of_r}:",
             rust.resamples.len(),
             rust.z.median
         ),

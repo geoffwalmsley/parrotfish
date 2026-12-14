@@ -203,7 +203,7 @@ pub struct ElefanProgress {
 /// to 10, evenly spaced on a log scale.
 pub fn default_k_range() -> Vec<f64> {
     // log() of a scalar is C's log; exp() of the vector is R's (rnum::exp)
-    seq_length_out(0.1_f64.ln(), 10_f64.ln(), 100)
+    rnum::seq_length_out(0.1_f64.ln(), 10_f64.ln(), 100)
         .into_iter()
         .map(rnum::exp)
         .collect()
@@ -748,16 +748,6 @@ fn seq_by(from: f64, to: f64, by: f64) -> std::result::Result<Vec<f64>, CohortSe
         .collect())
 }
 
-/// R's `seq(from, to, length.out = n)` for finite `from != to` and `n > 2` (`seq.default`):
-/// `c(from, from + seq_len(n - 2) * ((to - from)/(n - 1)), to)`.
-fn seq_length_out(from: f64, to: f64, n: u32) -> Vec<f64> {
-    let by = (to - from) / f64::from(n - 1);
-    let mut x = vec![from];
-    x.extend((1..n - 1).map(|i| from + f64::from(i) * by));
-    x.push(to);
-    x
-}
-
 #[cfg(test)]
 #[allow(clippy::float_cmp)] // exact values are meant
 mod tests {
@@ -803,7 +793,7 @@ mod tests {
 
     #[test]
     fn seq_length_out_keeps_the_ends() {
-        let x = seq_length_out(10.0, 20.0, 10);
+        let x = rnum::seq_length_out(10.0, 20.0, 10);
         assert_eq!(x.len(), 10);
         assert_eq!(x[1], 10.0 + 10.0 / 9.0);
         assert_eq!(x[9], 20.0);
