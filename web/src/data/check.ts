@@ -113,15 +113,3 @@ export function checkData(lfq: LfqArrays): DataCheck {
     smallest,
   };
 }
-
-const grouping = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 6 });
-
-/** A count as DESIGN.md writes it: grouped with a comma (`84,819`). */
-export function formatCount(value: number): string {
-  return Number.isNaN(value) ? "NA" : grouping.format(value).replace("-", "−");
-}
-
-/** A number as the file has it: the shortest text that reads back as the same double. */
-export function formatAsRead(value: number): string {
-  return Number.isNaN(value) ? "NA" : String(value).replace("-", "−");
-}

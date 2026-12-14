@@ -1,13 +1,12 @@
 // The load page's logic in Node.js (#22): the checks of the data, the store's data slice (the
-// samples left out), the help and the excerpt of a file that can't be read, and the geometry of
-// the counts plot (plot.lfq.R's bars).
+// samples left out), and the help and the excerpt of a file that can't be read. The counts plot
+// is LfqPlot's (#91), tested in lfq.test.ts.
 
 import type { LfqArrays } from "parrotfish-wasm";
 import { expect, test } from "vitest";
 import { loadedData, useAppStore, withoutSamples } from "../src/app/store.ts";
-import { checkData, formatAsRead, formatCount, sampleTotals } from "../src/data/check.ts";
+import { checkData, sampleTotals } from "../src/data/check.ts";
 import { excerpt, helpFor } from "../src/data/fileError.ts";
-import { classLimits, countsFigure, monthTicks, tickYear } from "../src/plot/countsFigure.ts";
 
 /** Arrays from rows of counts, one row per length class. */
 function lfq(mids: number[], dates: string[], rows: number[][]): LfqArrays {
@@ -71,14 +70,6 @@ test("uneven steps and repeated dates are found; steps are compared as printed",
   expect(check.repeatedDates).toEqual(["2024-01-01"]);
   expect(check.datesInOrder).toBe(false);
   expect(checkData(lfq([5], ["2024-01-01"], [[0]])).minStep).toBeNull();
-});
-
-test("numbers are grouped with a comma and print a true minus; missing is NA", () => {
-  expect(formatCount(84819)).toBe("84,819");
-  expect(formatCount(1234.5)).toBe("1,234.5");
-  expect(formatCount(Number.NaN)).toBe("NA");
-  expect(formatAsRead(20.5)).toBe("20.5");
-  expect(formatAsRead(-0.25)).toBe("−0.25");
 });
 
 test("leaving samples out selects their columns; putting one back restores it", () => {
@@ -162,49 +153,4 @@ test("the excerpt is the line before and after, or lines 1 to 4, with the cell m
   expect(excerpt({ line: 0, text, message: "CSV line 0: x" })).toEqual([]);
   expect(excerpt({ line: null, text, message: "" })).toEqual([]);
   expect(excerpt({ line: 99, text, message: "" })).toEqual([]);
-});
-
-test("the classes' limits are plot.lfq.R's bin.lower and bin.upper", () => {
-  // bin.lower <- classes - c(bin.width[1], bin.width)/2; bin.upper <- classes + c(bin.width, last)/2
-  expect(classLimits([1, 2, 4])).toEqual({ lower: [0.5, 1.5, 3], upper: [1.5, 3, 5] });
-  expect(classLimits([7])).toEqual({ lower: [6.5], upper: [7.5] });
-});
-
-test("the bars go left of each date, the longest half the shortest gap (hist.sc = 0.5)", () => {
-  const data = lfq(
-    [10.5, 11.5],
-    ["2024-01-01", "2024-03-01"],
-    [
-      [2, 8],
-      [4, 0],
-    ],
-  );
-  const years = [2024, 2024.25];
-  const { data: traces, layout } = countsFigure(data, years, "mm", (name) => name);
-  const bars = traces[0] as { x: number[]; base: number[]; y: number[]; width: number[] };
-  // sc = min(diff) * 0.5 / max(abs(catch)) = 0.25 * 0.5 / 8; zero counts draw nothing.
-  expect(bars.x).toEqual([-2 * (0.125 / 8), -4 * (0.125 / 8), -8 * (0.125 / 8)]);
-  expect(Math.min(...bars.x)).toBe(-0.125);
-  expect(bars.base).toEqual([2024, 2024, 2024.25]);
-  expect(bars.y).toEqual([10.5, 11.5, 10.5]);
-  expect(bars.width).toEqual([1, 1, 1]);
-  expect(layout.yaxis?.range).toEqual([10, 12]);
-  expect(layout.xaxis?.range).toEqual([2024 - 0.125, 2024.25 + 0.125]);
-  expect((layout.yaxis?.title as { text: string } | undefined)?.text).toBe("Length (mm)");
-  expect(layout.shapes).toHaveLength(2);
-});
-
-test("months are ticked as Jan, with the year under January and the first tick", () => {
-  expect(tickYear("2024-01-01")).toBe(2024);
-  expect(tickYear("2023-07-01")).toBe(2023 + 181 / 365);
-  const { tickvals, ticktext } = monthTicks(tickYear("2005-12-10"), tickYear("2008-01-20"));
-  expect(ticktext.slice(0, 5)).toEqual(["Jan<br>2006", "Apr", "Jul", "Oct", "Jan<br>2007"]);
-  expect(ticktext[ticktext.length - 1]).toBe("Jan<br>2008");
-  expect(tickvals[0]).toBe(2006);
-  expect(monthTicks(tickYear("2024-01-10"), tickYear("2024-05-10")).ticktext).toEqual([
-    "Feb<br>2024",
-    "Mar",
-    "Apr",
-    "May",
-  ]);
 });

@@ -111,6 +111,13 @@ test("a chosen file is read by the package and checked, with its SHA-256", async
   const points = document.querySelectorAll(".plot-container .bars .point").length;
   const nonZero = lfq.toArrays().catch.data.filter((v) => v > 0).length;
   expect(points).toBe(nonZero);
+  // LfqPlot's check variant (#91): no toolbar, the check's one-line legend, no caption.
+  const buttons = [...document.querySelectorAll("button")].map((b) => b.textContent?.trim());
+  for (const tool of ["Scores", "Counts", "Bars", "Heatmap", "PNG", "SVG", "Table"]) {
+    expect(buttons).not.toContain(tool);
+  }
+  expect(text()).not.toContain("Shading");
+  expect(text()).toContain("Count, by length class, to the left of each sample's date");
 });
 
 test("a file dropped on the page is read", async () => {
