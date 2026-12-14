@@ -715,7 +715,10 @@ pub enum Error {
     },
 
     /// `Z_BevertonHolt` with a catch matrix and no `catch_columns`. R: "Please provide numbers
-    /// indicating which column of the catch matrix should be analysed!"
+    /// indicating which column of the catch matrix should be analysed!" `powell_wetherall`
+    /// with a catch matrix of several columns, or a data frame of more columns than rows, and
+    /// no `catch_columns`: R keeps it whole, which gives more means than mid-lengths, and stops
+    /// in the plot with "'x' and 'y' lengths differ".
     #[error(
         "Please provide numbers indicating which column of the catch matrix should be analysed!"
     )]
@@ -726,6 +729,17 @@ pub enum Error {
     /// length 0".
     #[error("no length or age class is nearest to Lprime_tprime {0}")]
     NoPrimeClass(f64),
+
+    /// `powell_wetherall`'s regression line has an intercept or a slope that is not finite
+    /// (one point: the slope R reads by position is the intercept's NaN standard error). R's
+    /// `abline()` stops with "'a' and 'b' must be finite".
+    #[error("the regression line (intercept {intercept}, slope {slope}) is not finite")]
+    LineNotFinite {
+        /// `summary(lm)$coefficients[1]`.
+        intercept: f64,
+        /// `summary(lm)$coefficients[2]`.
+        slope: f64,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

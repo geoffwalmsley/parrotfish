@@ -43,6 +43,8 @@
 //!   curves' selection `CLOSE`.
 //! - `Z_BevertonHolt` (`parity/beverton_holt.rs`): `Lmean` or `tmean`, `Lprime` or `tprime`,
 //!   and `Z` `CLOSE`.
+//! - `powell_wetherall` (`parity/powell_wetherall.rs`): `Lprime`, `Lmean_Lprime`, `Linf`,
+//!   `Z/K`, their standard errors and confidence intervals `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -93,6 +95,8 @@ mod elefan_ga;
 mod elefansa;
 #[path = "parity/gensa.rs"]
 mod gensa;
+#[path = "parity/powell_wetherall.rs"]
+mod powell_wetherall;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
 #[path = "parity/sa_boot.rs"]
@@ -152,7 +156,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 25] = [
+const FAMILIES: [Family; 26] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -277,6 +281,11 @@ const FAMILIES: [Family; 25] = [
         name: "zbevertonholt",
         r_function: "Z_BevertonHolt",
         check: beverton_holt::check_zbevertonholt,
+    },
+    Family {
+        name: "powellwetherall",
+        r_function: "powell_wetherall",
+        check: powell_wetherall::check_powellwetherall,
     },
 ];
 
@@ -534,9 +543,13 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::UnknownSelectionCurve(name) => r_message.contains(&format!(
             "{name} not recognised, possible curve types are"
         )),
-        Error::CatchColumnsRequired => r_message.contains(
-            "Please provide numbers indicating which column of the catch matrix should be analysed!",
-        ),
+        // Z_BevertonHolt's message; powell_wetherall stops in its plot
+        Error::CatchColumnsRequired => {
+            r_message.contains(
+                "Please provide numbers indicating which column of the catch matrix should be analysed!",
+            ) || r_message.contains("'x' and 'y' lengths differ")
+        }
+        Error::LineNotFinite { .. } => r_message.contains("'a' and 'b' must be finite"),
         Error::NoPrimeClass(_) => r_message.contains("argument of length 0"),
         _ => false,
     }
