@@ -237,8 +237,7 @@ where
     M: crate::ga::GaMonitor + ?Sized,
 {
     // set.seed(seed + x)
-    let seed_x = i64::from(seed) + i64::try_from(x).unwrap_or(i64::MAX);
-    let seed_x = i32::try_from(seed_x).map_err(|_| Error::SeedOutOfRange(seed_x))?;
+    let seed_x = resample_seed(seed, x)?;
     let mut rng = RRng::set_seed(seed_x)?;
 
     // lfqb <- lfqResample(lfq)
@@ -269,6 +268,15 @@ where
         iter: fitboot.ga.iter,
         stop: fitboot.ga.stop,
     })
+}
+
+/// `seed + x`, the seed of resample `x` of `ELEFAN_GA_boot` and `ELEFAN_SA_boot`.
+///
+/// # Errors
+/// [`Error::SeedOutOfRange`] when it is above 2^31 - 1 (R's `set.seed` stops).
+pub(crate) fn resample_seed(seed: i32, x: usize) -> Result<i32> {
+    let seed_x = i64::from(seed) + i64::try_from(x).unwrap_or(i64::MAX);
+    i32::try_from(seed_x).map_err(|_| Error::SeedOutOfRange(seed_x))
 }
 
 #[cfg(test)]

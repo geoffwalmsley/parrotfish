@@ -5,7 +5,8 @@
 //! optimisers `ELEFAN_GA` ([`ga`], on [`crate::ga`]'s genetic algorithm) and `ELEFAN_SA`
 //! ([`sa`], on [`crate::gensa`]'s simulated annealing), the response surface analysis and
 //! K-scan `ELEFAN` ([`rsa`], with [`crate::roptim`]'s `optimize`), and the bootstrapped
-//! `ELEFAN_GA_boot` ([`boot`], on [`crate::lfq::lfq_resample`]).
+//! `ELEFAN_GA_boot` ([`boot`], on [`crate::lfq::lfq_resample`]) and `ELEFAN_SA_boot`
+//! ([`sa_boot`]).
 
 pub mod boot;
 pub mod boot_summary;
@@ -14,6 +15,7 @@ pub mod ga;
 pub mod restructure;
 pub mod rsa;
 pub mod sa;
+pub mod sa_boot;
 
 pub use boot::{
     BootFit, BootMonitor, BootProgress, ElefanGaBoot, ElefanGaBootOptions, elefan_ga_boot,
@@ -36,4 +38,8 @@ pub use rsa::{
 pub use sa::{
     ElefanSa, ElefanSaOptions, ElefanSaRun, SaHooks, SaParams, SaProgress, SaStop, elefan_sa,
     elefan_sa_with,
+};
+pub use sa_boot::{
+    ElefanSaBoot, ElefanSaBootOptions, SaBootFit, SaBootMonitor, SaBootProgress, elefan_sa_boot,
+    elefan_sa_boot_resample, elefan_sa_boot_with,
 };

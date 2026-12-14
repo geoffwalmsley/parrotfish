@@ -89,6 +89,8 @@ mod elefansa;
 mod gensa;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
+#[path = "parity/sa_boot.rs"]
+mod sa_boot;
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
@@ -142,7 +144,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 22] = [
+const FAMILIES: [Family; 23] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -232,6 +234,11 @@ const FAMILIES: [Family; 22] = [
         name: "elefan_ga_boot",
         r_function: "ELEFAN_GA_boot",
         check: boot::check_elefan_ga_boot,
+    },
+    Family {
+        name: "elefan_sa_boot",
+        r_function: "ELEFAN_SA_boot",
+        check: sa_boot::check_elefan_sa_boot,
     },
     Family {
         name: "tdist",
