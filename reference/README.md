@@ -65,6 +65,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `catchcurve_boot` | [`cases/catchcurve_boot.csv`](cases/catchcurve_boot.csv) | `catchCurve(param, boot = )` (`catchCurve_boot`, `ccAutoRegInt`) | `parrotfish_core::mortality::catch_curve_boot` |
 | `bootunisummary` | [`cases/bootunisummary.csv`](cases/bootunisummary.csv) | TropFishR's internal `bootUniSummary` (ks 1.15.3's univariate `kde`, KernSmooth 2.23-26's `dpik`) on given vectors | `parrotfish_core::boot::boot_uni_summary`, `kde_1d` |
 | `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
+| `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -488,6 +489,23 @@ Cases cover the four curves of the `@examples` on `seq(5, 50, 0.01)`, the calls 
 to and below `L50`, one and three mesh sizes, a zero sigma, NA parameters, one length (C's
 `exp()`), no lengths, and every parameter missing from the list.
 
+### zbevertonholt
+
+Each case calls `Z_BevertonHolt(param, catch_columns, Lprime_tprime)`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of `param`: a data set (`synLFQ2`) or a list |
+| `catch_columns` | An R expression; an empty cell leaves R's default (`NA`) |
+| `Lprime_tprime` | An R expression |
+
+Cases cover the two `@examples` (`synLFQ2`, `synCAA1`), `test-mortality.R`'s stop without
+`catch_columns`, one and several columns (with missing catches), a catch vector, an integer
+catch (`synLFQ5`), `Lprime_tprime` at a tie, off the classes, below and above them, missing
+mid-lengths and catches, `1e+05`, unsorted classes, a single class, NA growth parameters, age
+labels with a plus group (`whiting`), the choice of `age` over `midAge` and of the length
+branch over ages, and each way R stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -709,6 +727,15 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `Lt.csv` | The lengths passed. The Rust test reads them |
 | `Lc.csv` | The `Lc` argument, when the case gives one. The Rust test reads it |
 | `sel.csv` | The selection of each length |
+
+`output/zbevertonholt/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `midlengths.csv` or `ages.csv` | The classes, as in `catchcurve` (`ages.csv`: `age`, numeric, or `label`, text; R's `age`, else `midAge`). The Rust test reads them |
+| `catch.csv` | The catch, as in `catchcurve`. The Rust test reads it |
+| `param.csv` | `Linf` and `K` (length data), `Lprime_tprime` and `catch_columns` (`name,value`; the columns separated by blanks, `NA` for R's default, empty for `numeric(0)`). The Rust test reads it |
+| `result.csv` | `Lmean`, `Lprime` and `Z` (or `tmean`, `tprime` and `Z`) as `name,value` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
