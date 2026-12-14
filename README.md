@@ -23,7 +23,7 @@ code and lists every difference from R.
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
 | 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
-| 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the screens (load, plot, fit) to come |
+| 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the plot and the fit to come |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
 ## Setup

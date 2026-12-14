@@ -160,13 +160,15 @@ web/                          the web app (see "Web app"): Vite, React, TypeScri
   public/theme-init.js        applies the chosen theme before the first paint
   src/main.tsx, App.tsx       starts the app and the WebAssembly package; the page the hash names
   src/app/                    routes.ts (the hash routes), store.ts (zustand: the data in use)
+  src/data/                   the load page's reading, checks, error help and example data
   src/wasm/                   parrotfish.ts (the package, loaded once), elefanWorker.ts (the worker)
-  src/plot/                   plotly.ts (the partial bundle), plotTheme.ts (the theme), Plot.tsx
+  src/plot/                   plotly.ts (the partial bundle), plotTheme.ts (the theme), Plot.tsx,
+                              countsFigure.ts and CountsPlot.tsx (the load page's counts)
   src/theme/theme.ts          light and dark, the toggle, localStorage
   src/styles/tokens.css       DESIGN.md's colour tokens, light and dark
   src/index.css               Tailwind, its theme from the tokens, the type scale, base styles
-  src/components/             AppBar, Button, Badge, icons (DESIGN.md, Components)
-  src/pages/                  LoadPage, WorkspacePage (the frames; the screens come with #22-#24)
+  src/components/             AppBar, Button, Badge, DropZone, DataCheck, DataTable, FileError, icons
+  src/pages/                  LoadPage (#22), WorkspacePage (the frame; its screens come with #23, #24)
   src/csp.ts                  the Content-Security-Policy
   tests/                      Vitest: unit tests (Node.js) and *.browser.test.tsx (Chrome)
   vite.config.ts              the build, the alias to the package, the tests' two projects
@@ -2067,7 +2069,9 @@ Conventions, which later functions keep:
   `InconsistentBounds`, `InfiniteBound` and `NonFiniteStart`; `lfqCreate`, `lfqModify`, `vbgf`
   and `ageAtLength` (#78) add the kinds of `parrotfish_core::lfq` and `growth`
   (`MeasurementsMismatch` to `PlusGroupAcrossSamples`, `MissingFirstAge` to
-  `MissingLengthNonMonotonic`). An object that is not an `LfqData` where one is expected fails
+  `MissingLengthNonMonotonic`). An error of kind `"Csv"` also has `line`, the file's line it is
+  on (1-based; 0 when unknown), which is otherwise only in the message's `CSV line N:` (#22: the
+  web app shows the file's lines around it). An object that is not an `LfqData` where one is expected fails
   in wasm-bindgen's glue, with a plain `Error`. A structured clone of an `Error` keeps `name`
   and `message` but not `kind`, so the worker posts `{ name, kind, message }` instead.
 
@@ -2258,20 +2262,21 @@ from 417,862 and 180,049 on `main` (measured 2026-12-15 with wasm-pack 0.12.1 on
 `web/` is the web app (#21; its design is `DESIGN.md`'s): Vite 8, React 19, TypeScript 7 and
 Tailwind 4, on the WebAssembly package of `crates/parrotfish-wasm`. It runs in the browser
 only: no server, and no request to another site. Every assessment number comes from the
-package; TypeScript formats it and does display arithmetic only (the app bar's counts, later
-axis ranges and bar lengths). #21 built the frame the screens of #22 (Load), #23 (the plot)
-and #24 (the fit) fill in.
+package; TypeScript formats it and does display arithmetic only (the app bar's counts, a
+sample's total, axis ranges and bar lengths). #21 built the frame the screens of #22 (Load),
+#23 (the plot) and #24 (the fit) fill in; #22 built the load page.
 
 | Part | Where | What |
 | --- | --- | --- |
 | The package | `src/wasm/parrotfish.ts` | `loadParrotfish()`: `init()` once, then the module; `main.tsx` starts it at load, so the first file reads at once |
 | The worker | `src/wasm/elefanWorker.ts` | `elefanWorker()`: one `ElefanWorker` per page, made at the first fit, on the package's `elefan-worker.js` (see "Fitting in a Web Worker") |
-| Pages | `src/app/routes.ts`, `App.tsx` | Load (`#/`) and the workspace (`#/analysis`), in the URL's hash, so Back and Forward work on any static host (#25) without a server rewriting paths; anything else is Load |
-| State | `src/app/store.ts` | A zustand store, in memory only: the data in use (`LfqData.toArrays()`, the file name, the unit). The screens add their state to it |
+| Pages | `src/app/routes.ts`, `App.tsx` | Load (`#/`) and the workspace (`#/analysis`), in the URL's hash, so Back and Forward work on any static host (#25) without a server rewriting paths; anything else is Load. The workspace without data (a bookmark, a reload) shows Load, and `history.replaceState` makes the URL `#/` |
+| State | `src/app/store.ts` | A zustand store, in memory only: the data in use (see "The data in the store"). The screens add their state to it |
+| Data | `src/data/` | The load page's reading (`read.ts`: the package's `LfqData.fromCsv`, and the SHA-256 of the bytes with Web Crypto), its checks (`check.ts`), the help and excerpt of an error (`fileError.ts`) and the example data sets (`examples.ts`) |
 | Theme | `src/theme/theme.ts`, `public/theme-init.js` | The system's theme until the toggle picks one, which sets `data-theme` on `<html>` and is kept in `localStorage` (`parrotfish-theme`), the only thing the app stores; `theme-init.js` applies it before the first paint |
 | Tokens | `src/styles/tokens.css`, `src/index.css` | `DESIGN.md`'s colour tokens as custom properties: light under `:root` and `[data-theme="light"]`, dark under `[data-theme="dark"]` and, unless light is chosen, `prefers-color-scheme: dark`. Tailwind's theme names the same variables (`--color-page: var(--color-page)`, in its `theme` layer, which the unlayered tokens override), so its colour utilities (`bg-surface`, `text-text-muted`, `border-border-strong`) are the tokens and nothing else: its default palette is removed. The type scale (`--text-2xl` to `--text-xs`, with line height and weight), the system font stacks, the radii and the overlay shadow are Tailwind theme values; numbers use tabular figures everywhere |
-| Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes; it loads the bundle on first use |
-| Components | `src/components/` | `AppBar`, `Button`, `Badge` and the icons (`DESIGN.md`, Components) |
+| Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes; it loads the bundle on first use. `countsFigure.ts` and `CountsPlot.tsx`: the load page's counts, `plot.lfq(Fname = "catch")` |
+| Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`) and the icons (`DESIGN.md`, Components) |
 | Policy | `src/csp.ts`, `vite.config.ts` | The Content-Security-Policy the build puts first in `index.html`'s `<head>`: `default-src`, `connect-src`, `worker-src`, `font-src` `'self'`; `script-src 'self' 'wasm-unsafe-eval'` (the module is compiled from this origin); `style-src 'self' 'unsafe-inline'` (Plotly's styles); `img-src 'self' data: blob:` (the exports); `object-src`, `base-uri` and `form-action` `'none'`. Not in the dev server, whose React refresh is an inline script |
 
 How it is put together:
@@ -2298,25 +2303,97 @@ How it is put together:
 The workspace is the frame of `docs/design/restructure.html`: the app bar (48px), then the
 settings rail (304px), the plot (the rest, at least 640px) and the estimates (320px), each
 column empty but for its landmark and the "Estimates" heading; below 1024px they stack in that
-order and the app bar wraps onto more lines, with the same content. The load page has its
-title and lead. Without data the workspace shows its empty frame; #22 decides what it does then.
+order and the app bar wraps onto more lines, with the same content.
 
-Size of the build (`npm run build`, measured 2026-12-15, with the package from wasm-pack 0.12.1
-locally): the page's script 238 KB (75 KB gzipped: React, the app, the package's glue), its CSS
-15 KB (4 KB), the `.wasm` file 418 KB (182 KB). Plotly's partial bundle is a chunk of its own,
-1,142 KB (395 KB gzipped) and 71 KB of CSS, loaded with the first plot; the worker, 13 KB. Until
-#23 and #24 draw a plot and run a fit, the build has neither chunk: nothing imports them yet.
-They were built and run once by hand (a page that drew the three traces and ran
-`elefan_ga_defaults_alba` in the worker, served by `vite preview` with the policy, in Chrome):
-the estimates were R's, the plot was drawn in both themes, and there were no console errors,
-policy violations or requests to another origin.
+### The load page
+
+`src/pages/LoadPage.tsx` (#22) is `docs/design/load.html`, in three states:
+
+- **Nothing loaded:** the drop zone with "Choose a file" (a hidden `<input type="file">`), the
+  format and "More about the format", the three examples, the privacy note and the footer
+  (parrotfish's version from the package, the TropFishR commit from
+  `reference/TROPFISHR_COMMIT`, links to the repository and this file).
+- **A file read, to check:** the summary line and the checks (`DataCheck`), the counts plot and
+  the file as a table (`DataTable`), "Lengths in", "Choose another file" and "Continue to
+  analysis", which opens `#/analysis`.
+- **A file that can't be read:** `FileError`, with "Choose another file" and "Show the format".
+
+A file dropped anywhere on the page, or chosen, is read as bytes: their SHA-256
+(`crypto.subtle.digest`; `null` where Web Crypto is missing, on a page not served over HTTPS
+or from `localhost`), then UTF-8 text (`TextDecoder`: a byte order mark is dropped, bytes that
+are not UTF-8 become U+FFFD), then `LfqData.fromCsv`, whose `toArrays()` goes into the store.
+What the package rejects is the error state, with its message verbatim. The examples go the
+same way from their CSV text.
+
+**The checks** (`checkData`) are display arithmetic on the arrays: each sample's total with
+missing counts left out (R's `colSums(na.rm = TRUE)`), the total, the steps between
+mid-lengths (compared as printed, to 12 significant digits, so 0.1 steps are even), whether
+each date is later than the one before and which repeat, the number of missing counts, the
+samples with only zero or missing counts (which stop `lfqRestructure`, as `restructure.rs`
+tests them), and the smallest sample that is not empty. Uneven steps, dates out of order or
+repeated, and missing counts are marked as worth a look; none stops the analysis. An empty
+sample is a warning with "Leave out <date>" (`DESIGN.md`, decision 6), and "Continue to
+analysis" is disabled while one is in use.
+
+**The error's help and excerpt** (`fileError.ts`): `helpFor` matches the common messages (a
+date not `YYYY-MM-DD`, a cell that is not a number, with a shorter text for `n/a` and the like,
+a mid-length that is not a number, a ragged row, a header without dates, `EmptyData`,
+`InvalidMidLength`, `InvalidCount`) and has nothing to add to the rest. `excerpt` takes the
+error's `line` (the binding's property, not parsed from the message) and shows the line before
+and after it, or lines 1 to 4 near the top; the cell marked is the first on that line, after
+the mid-length (or the mid-length itself), whose text is the value the message quotes. Errors
+without a line (`InvalidMidLength`, `InvalidCount`, `EmptyData`) have no excerpt. The line is
+the core's: with CRLF line endings, or blank lines, the csv crate's count is not the file's
+line (#90).
+
+**The counts plot** (`countsFigure.ts`) is `plot.lfq.R`'s for `Fname = "catch"`, without the
+`image()` shading: per sample and length class a bar from the sample's date to the left, of
+length `catch * sc` with `sc <- min(diff(dates)) * hist.sc / max(abs(catch))` and `hist.sc =
+0.5`, so the longest bar is half the shortest gap between samples; the classes' limits are R's
+`bin.lower` and `bin.upper`. The dates' positions are the package's `yearDecimals()` (R's
+`date2yeardec`), so the time axis is in decimal years; the gaps are between the sorted, distinct
+dates, and a single sample gets 1/12 of a year. Unlike R, a missing count draws no bar instead
+of stopping the plot (R's `max(abs(catch))` without `na.rm` is `NA`), and a zero count draws
+nothing. The x axis is ticked at the first of the months (every 1, 3, 6 or 12 as the span
+grows), `Jan` with the year under it and under the first tick (`date.axis = "traditional"`);
+the tick positions use `tickYear`, a TypeScript `date2yeardec` for the axis only. A thin line
+marks each sample's date. The legend is HTML under the plot.
+
+### The data in the store
+
+`useAppStore`'s `data` (`LoadedData`, `src/app/store.ts`) is what the load page leaves for the
+workspace (#23, #24) and the exports:
+
+| Field | What |
+| --- | --- |
+| `fileName` | The file's name as chosen, or the example's (`"alba"`) |
+| `example` | Whether it is one of TropFishR's example data sets |
+| `sha256` | The SHA-256 of the file's bytes, 64 lowercase hex digits; `null` without Web Crypto. Examples: of their CSV text, UTF-8 |
+| `unit` | The length unit, a label never used in arithmetic: `"cm"` (the default), `"mm"` or what the user typed |
+| `file` | The file as read: `LfqData.fromCsv(text).toArrays()` (`LfqArrays`) |
+| `leftOut` | The samples left out with "Leave out <date>", as 0-based columns of `file`, increasing; by column, since dates may repeat |
+| `lfq` | The data in use: `file` without the columns in `leftOut` (`withoutSamples`, a selection with no arithmetic). What the analysis reads and posts to the worker; `file` itself while nothing is left out |
+
+`loadedData({ fileName, file, ... })` makes one with nothing left out; `setLeftOut(sample,
+out)` and `setUnit(unit)` change it; `summarise` gives the app bar's line from `lfq`.
+
+Size of the build (`npm run build`, measured 2026-12-15 on #22's branch, with the package from
+wasm-pack 0.12.1 locally): the page's script 283 KB (91 KB gzipped: React, the app, the
+package's glue, the three example files), its CSS 22 KB (5 KB), the `.wasm` file 500 KB (217
+KB). Plotly's partial bundle is a chunk of its own, 1,142 KB (395 KB gzipped) and 71 KB of CSS,
+loaded with the first plot (the load page's check); the worker, 13 KB, is not in the build
+until #24 runs a fit. #21 ran it once by hand under the policy (a page that ran
+`elefan_ga_defaults_alba` in the worker, served by `vite preview`, in Chrome): the estimates
+were R's, with no console errors, policy violations or requests to another origin. The built
+load page was screenshotted the same way for #22, in each state and theme, with no console
+error and no request to another origin.
 
 ### Tests
 
 `npm test` runs Vitest's two projects (`vite.config.ts`): **unit**, in Node.js
 (`tests/*.test.ts`), and **browser**, in Chrome through Playwright (`tests/*.browser.test.tsx`),
 headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`channel:
-"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 91 tests, in about
+"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 110 tests, in about
 3 seconds.
 
 | File | Tests |
@@ -2324,7 +2401,9 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `tokens.test.ts` | `tokens.css` has `DESIGN.md`'s 34 tokens, light and dark, the same dark values under `prefers-color-scheme`, and the boards' values (`build_boards.py`'s `TOKENS`); each of `DESIGN.md`'s 29 contrast pairs reaches its minimum in both themes with the CSS's values, and the ratio `DESIGN.md` prints is the one they give, to 2 decimals. This is the contrast check `build_boards.py` makes, moved into the app's tests (#21) so CI runs it; the script still makes its own |
 | `csp.test.ts` | `connect-src` is `'self'`; no directive names another origin; scripts are not inline or `eval`ed; `index.html` and `theme-init.js` name no other site |
 | `app.test.ts`, `plotTheme.test.ts` | The routes, the app bar's summary (dates in any order), the theme's storage key in both files; the Plotly theme's colours are the tokens, and a plot's axes merge over the theme's |
-| `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data and the workspace with data, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
+| `load.test.ts` | The checks (totals without missing counts, steps compared as printed, dates out of order and repeated, missing counts, empty samples, the smallest sample) and the number formats; leaving samples out and putting them back in the store; the help for each common message and none for the rest; the excerpt's lines and marked cell (lines 1 to 4, the line before and after, CRLF, a quoted cell, the mid-length, no cell for a ragged row, no excerpt without a line); `plot.lfq.R`'s `bin.lower` and `bin.upper`, the bars' lengths (the longest half the shortest gap), bases and the axes; the month ticks |
+| `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count; a file dropped is read; each example has the size and years the page prints, and opens; a bad date and an `n/a` count show the package's message verbatim, the help, the lines and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
+| `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data (which shows Load) and the workspace with data, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
 | `wasm.browser.test.ts` | The package on the main thread: `LfqData.fromCsv` and `lfqRestructure` of synLFQ4 with `MA = 11`, every score and `ASP` bit-identical to R's (`restructure/synLFQ4_ma11`). The worker: `elefanGa` on alba with TropFishR's defaults and seed 1 gives R's `Linf`, `K` and `t_anchor` bit for bit, R's `phiL` within `CLOSE`, R's 57 generations, and a progress message for each (`elefan_ga/elefan_ga_defaults_alba`); a fit stopped with `stopSignal` at its third generation keeps its result (`stop` `"cancelled"`). No resource was requested from another origin |
 | `plot.browser.test.tsx` | The partial bundle draws a heatmap, bars and a line, in the light theme's colours and, after the toggle, the dark theme's |
 

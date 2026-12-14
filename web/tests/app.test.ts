@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { hrefOf, routeOf } from "../src/app/routes.ts";
-import { type LoadedData, summarise } from "../src/app/store.ts";
+import { loadedData, summarise } from "../src/app/store.ts";
 import { THEME_STORAGE_KEY } from "../src/theme/theme.ts";
 
 test("the hash names the page; anything else is the load page", () => {
@@ -17,15 +17,14 @@ test("the hash names the page; anything else is the load page", () => {
 });
 
 test("the summary counts classes and samples, and spans the dates in any order", () => {
-  const data: LoadedData = {
+  const data = loadedData({
     fileName: "x.csv",
-    unit: "cm",
-    lfq: {
+    file: {
       midLengths: new Float64Array([1.5, 2.5, 3.5]),
       dates: ["2024-03-01", "2023-12-31", "2024-01-15"],
       catch: { data: new Float64Array(9), shape: [3, 3] },
     },
-  };
+  });
   expect(summarise(data)).toEqual({
     fileName: "x.csv",
     nLengths: 3,

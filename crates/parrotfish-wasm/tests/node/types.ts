@@ -94,6 +94,9 @@ function kindOf(e: unknown): ParrotfishErrorKind | undefined {
   return undefined;
 }
 const kinds: ParrotfishErrorKind[] = ["InvalidArgument", "Csv", "InvalidMovingAverage"];
+function csvLine(e: ParrotfishError): number | undefined {
+  return e.line;
+}
 
 // lfqFitCurves: parameters as given, or as elefanGa estimates them; options with defaults.
 const par: ScoredPar = { Linf: 20, K: 1, tAnchor: 0.5 };
@@ -362,7 +365,7 @@ vbgf(vbgfPar, ["1"]);
 
 export {
   measuredDates, measuredFrequencies, modified, lt, ages,
-  v, mids, dates, counts, n, years, scores, rows, cols, asp, sqrt, kindOf, kinds, notAKind,
+  v, mids, dates, counts, n, years, scores, rows, cols, asp, sqrt, kindOf, kinds, csvLine, notAKind,
   curveTimes, lengths, cohorts, score, hits, phiL, stop, best, solution, searched, fitted, busy,
   start, onReply,
   notAStop, grid, bestRow, bestColumn, rsaNames, rsaPar, rsaCancelled, saStop, trace, saPar,

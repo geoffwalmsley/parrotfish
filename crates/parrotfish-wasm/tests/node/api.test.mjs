@@ -79,6 +79,21 @@ test("errors of the core carry its kind and message", () => {
   throwsKind(() => pf.LfqData.fromCsv("length,15/01/2024\n10.5,1\n"), "Csv", /not a date/);
   throwsKind(() => pf.LfqData.fromCsv("length,2024-01-15\n10.5,x\n"), "Csv");
   throwsKind(() => pf.LfqData.fromCsv("length,2024-01-15\n"), "EmptyData");
+  // A CSV error has its line as a property; other errors have none.
+  for (const [csv, line] of [
+    ["length,15/01/2024\n10.5,1\n", 1],
+    ["length,2024-01-15\n10.5,1\n11.5,x\n", 3],
+    ["length,2024-01-15,2024-02-15\n10.5,1,2\n11.5,1\n", 3],
+  ]) {
+    assert.throws(
+      () => pf.LfqData.fromCsv(csv),
+      (e) => e.kind === "Csv" && e.line === line && e.message.startsWith(`CSV line ${line}:`),
+    );
+  }
+  assert.throws(
+    () => pf.LfqData.fromCsv("length,2024-01-15\n"),
+    (e) => e.kind === "EmptyData" && !("line" in e),
+  );
   throwsKind(
     () => pf.LfqData.fromCsv("length,2024-01-15\n10.5,1\n10.5,2\n"),
     "InvalidMidLength",

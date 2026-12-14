@@ -659,5 +659,10 @@ export type ParrotfishErrorKind =
 export interface ParrotfishError extends Error {
   name: "ParrotfishError";
   kind: ParrotfishErrorKind;
+  /**
+   * For kind `"Csv"` only: the line of the file the error is on (1-based; 0 when unknown), as in
+   * the message's `CSV line N:`.
+   */
+  line?: number;
 }
 "#;

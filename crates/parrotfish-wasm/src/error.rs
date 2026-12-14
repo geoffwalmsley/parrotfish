@@ -1,5 +1,6 @@
 //! Errors as JavaScript `Error`s: `name` `"ParrotfishError"`, `message` the Rust message, and
-//! `kind` what went wrong, for code to branch on (TypeScript: `ParrotfishError`).
+//! `kind` what went wrong, for code to branch on (TypeScript: `ParrotfishError`). A CSV error
+//! also has `line`, the file's line it is on, so a caller can show the file there.
 
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -32,9 +33,18 @@ pub fn js_error(kind: &str, message: &str) -> JsValue {
     error.unchecked_into()
 }
 
-/// A `ParrotfishError` from a core error.
+/// A `ParrotfishError` from a core error. A [`parrotfish_core::Error::Csv`] also gets `line`,
+/// its line of the file (1-based; 0 when unknown), which is otherwise only in the message.
 pub fn core_error(error: &parrotfish_core::Error) -> JsValue {
-    js_error(&kind_of(error), &error.to_string())
+    let js = js_error(&kind_of(error), &error.to_string());
+    if let parrotfish_core::Error::Csv { line, .. } = error {
+        // A u64 line number as a JavaScript number: exact up to 2^53, far beyond any file.
+        #[allow(clippy::cast_precision_loss)]
+        let line = *line as f64;
+        // Setting a property of a new, ordinary Error object cannot fail.
+        let _ = js_sys::Reflect::set(&js, &"line".into(), &line.into());
+    }
+    js
 }
 
 /// A `ParrotfishError` of kind `"InvalidArgument"`.
