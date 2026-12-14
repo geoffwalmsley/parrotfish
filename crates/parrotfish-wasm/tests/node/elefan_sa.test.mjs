@@ -1,19 +1,13 @@
 // elefanSa through the JavaScript API, against TropFishR's ELEFAN_SA outputs in
 // reference/output/elefansa/ (TECHNICAL.md, "Tolerance tiers"; as
 // crates/parrotfish-core/tests/parity/elefansa.rs). R's GenSA always uses the seed 100377,
-// elefanSa's default, so each run replays R's until the maths library makes a visit differ.
-// WebAssembly's maths library (Rust's port of musl's) is not glibc's, and differs from it often
-// enough that a run leaves R's path within tens of evaluations, and may end at another optimum
-// (TECHNICAL.md, "Maths library"). So each case must hold one of two tiers:
-//
-// - PATH, as Rust off x86_64 Linux: every score evaluated (scoreTrace) identical up to the
-//   first that differs, if any; the estimates, phiL and Rn_max within
-//   |js - r| <= 1e-6 |r| + 1e-12; the number of evaluations, ncohort and agemax identical.
-// - OUTCOME, where the run parts from R's and ends elsewhere: the scores of the start and the
-//   first Markov chain CLOSE to R's (so the options reached GenSA as R's did; pow() makes
-//   them differ in the last bit), Rn_max at least R's less
-//   0.01 (#10's margin), and the estimates' score Rn_max. ELEFAN_SA is accepted by outcome
-//   (#10, option C): elefan_sa_statistics.test.mjs checks #10's rules on WebAssembly.
+// elefanSa's default, so each run replays R's. Since #68 the C library's exp, log, sin, pow and
+// log10 are glibc's, ported to Rust (TECHNICAL.md, "Maths library"), so WebAssembly rounds them
+// as R's platform does and every case must hold PATH, as Rust off x86_64 Linux: every score
+// evaluated (scoreTrace) identical up to the first that differs, if any; the estimates, phiL and
+// Rn_max within |js - r| <= 1e-6 |r| + 1e-12; the number of evaluations, ncohort and agemax
+// identical. (Measured 2026-12-15: every value of every case is identical, and no run parts
+// from R's path.)
 //
 // And R's stops as ParrotfishErrors.
 //
@@ -29,7 +23,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  close,
   pf,
   rError,
   readCases,
@@ -49,7 +42,7 @@ const FULL = process.env.PARROTFISH_FULL_PARITY === "1";
 const SLOW = new Set(["sa_synlfq5_starts", "sa_synlfq4_starts"]);
 const PATH_REL = 1e-6;
 const PATH_ABS = 1e-12;
-const total = { cases: 0, identical: 0, values: 0, parted: 0, outcome: [] };
+const total = { cases: 0, identical: 0, values: 0, parted: 0 };
 
 // R's names of the growth parameters, and JavaScript's (t_anchor in camelCase)
 const PAR = { Linf: "Linf", K: "K", t_anchor: "tAnchor", C: "C", ts: "ts" };
@@ -170,23 +163,7 @@ for (const c of cases) {
       ? undefined
       : readRows(join(dir, "trace.csv")).map((r) => rNumber(r.fESP));
     const { problems, identical, values, parted } = compare(rust, run, trace);
-    let tier = "PATH";
-    if (problems.length > 0) {
-      // OUTCOME: the scores of the start and the first Markov chain (2n evaluations) are R's,
-      // to the last bits of pow() ...
-      tier = "OUTCOME";
-      total.outcome.push(c.case);
-      const n = options.seasonalised ? 5 : 3;
-      for (let i = 0; trace !== undefined && i <= 2 * n; i++) {
-        assert.ok(close(rust.scoreTrace[i], trace[i]), `evaluation ${i + 1}: ${rust.scoreTrace[i]}`);
-      }
-      // ... and the run ends no worse than R's, less #10's margin, at a fit that scores RnMax
-      assert.ok(rust.RnMax >= rNumber(run.Rn_max) - 0.01, `Rn_max ${rust.RnMax}, R ${run.Rn_max}`);
-      const { phiL: _, ...par } = rust.par;
-      const { ma, addlSqrt, agemax, flaggingOut } = options;
-      const scored = pf.lfqFitCurves(lfq, par, { ma, addlSqrt, agemax, flaggingOut });
-      assert.equal(scored.fESP, rust.RnMax);
-    }
+    assert.deepEqual(problems, [], "PATH");
 
     // progress saw each temperature step, with the best fit so far
     const iters = steps.map((s) => s.iter);
@@ -204,7 +181,7 @@ for (const c of cases) {
     total.values += values;
     if (parted !== undefined) total.parted += 1;
     t.diagnostic(
-      `${tier}: Rn_max ${rust.RnMax.toFixed(4)} (R ${rNumber(run.Rn_max).toFixed(4)}), ` +
+      `PATH: Rn_max ${rust.RnMax.toFixed(4)} (R ${rNumber(run.Rn_max).toFixed(4)}), ` +
         `${rust.scoreTrace.length} evaluations (R ${run.evaluations}): ` +
         `${identical}/${values} values identical` +
         (parted === undefined ? "" : `; parts from R's path at evaluation ${parted}`),
@@ -220,8 +197,7 @@ test("the slow cases are elefansa cases", () => {
 
 test("elefansa summary", (t) => {
   t.diagnostic(
-    `ELEFAN_SA through JavaScript: ${total.cases - total.outcome.length} of ${total.cases} runs ` +
-      `match R at PATH, the others by OUTCOME (${total.outcome.join(", ") || "none"}); ` +
+    `ELEFAN_SA through JavaScript: ${total.cases} runs match R at PATH; ` +
       `${total.identical}/${total.values} values bit-identical; ${total.parted} part from R's path`,
   );
 });

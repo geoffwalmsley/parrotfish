@@ -5,8 +5,8 @@ Reads the cases (reference/cases/vbgf.csv, ageatlength.csv) and R's inputs and o
 TECHNICAL.md, "Tolerance tiers", as crates/parrotfish-core/tests/parity.rs does in Rust:
 
 - CLOSE: the lengths and the ages, |python - r| <= 1e-12 |r| + 1e-12, or both the same
-  non-finite value (NaN, inf). On x86_64 Linux (as CI) they are bit-identical; elsewhere a few
-  differ in the last bits, where the maths library does (TECHNICAL.md, "Maths library").
+  non-finite value (NaN, inf). They are bit-identical on every platform measured, since exp,
+  sin and pow are glibc's everywhere (TECHNICAL.md, "Maths library").
 - EXACT: whether R stops, and why.
 """
 
