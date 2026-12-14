@@ -1,0 +1,4 @@
+
+ foo not recognised, possible curve types are 
+ "knife_edge", "trawl_ogive", "lognormal" 
+  and "normal_fixed"

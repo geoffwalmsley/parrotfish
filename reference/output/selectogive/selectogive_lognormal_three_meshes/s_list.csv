@@ -1,0 +1,5 @@
+name,value
+selecType,lognormal
+meshSizes,80 60 100
+select_p1,2.7976999999999999
+select_p2,0.11749999999999999
