@@ -21,7 +21,7 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | Not started |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
@@ -58,7 +58,7 @@ The WebAssembly API's tests, from `crates/parrotfish-wasm` (npm installs only Ty
 ```sh
 npm ci                # TypeScript, as package-lock.json pins it
 npm run build:node    # a debug build for Node.js into pkg-node/ (again after Rust changes)
-npm test              # Node tests, R parity of lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA and ELEFAN_SA included
+npm test              # Node tests, R parity of lfqCreate, lfqModify, VBGF, lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA and ELEFAN_SA included
 npm run test:full     # the same, with the slow ELEFAN_GA and ELEFAN_SA cases
 npm run typecheck     # tsc checks the TypeScript types
 ```
@@ -88,6 +88,24 @@ lfq = parrotfish.LfqData.from_csv("reference/input/mock.csv")
 # or parrotfish.LfqData.from_pandas(df) for a wide DataFrame
 r = restructure(lfq, ma=3)
 print(r["asp"])   # 1.9626696832579185, as TropFishR
+```
+
+Individual length measurements (one row per fish, in the long CSV layout `date,length` with
+an optional `frequency`) become length-frequency data with `lfq_create`, TropFishR's
+`lfqCreate`, and `lfq_modify` (`lfqModify`) re-bins, subsets and aggregates it. The VBGF is in
+`parrotfish.growth`:
+
+```python
+from parrotfish.growth import age_at_length, vbgf
+
+m = parrotfish.read_measurements_csv("reference/output/lfqcreate/lfqcreate_example/measurements.csv")
+# or parrotfish.lfq_create(df["length"], df["date"]) from a DataFrame's columns
+lfq = parrotfish.lfq_create(**m, bin_size=0.5, length_unit="mm", aggregate_dates=True, plus_group=15.75)
+print(lfq)   # LfqData(32 length classes from 0.25 to 15.75, 11 samples from 2015-10-15 to 2016-08-15)
+quarterly = parrotfish.lfq_modify(lfq, bin_size=2, aggregate="quarter")   # 6 classes, 4 samples
+
+print(vbgf({"Linf": 80, "K": 0.6, "t0": -0.1}, [1, 2, 3]))   # [38.65189324 57.30767788 67.54618957], as TropFishR
+print(age_at_length({"Linf": 80, "K": 0.6, "t0": -0.1}, [40, 60]))   # [1.0552453 2.2104906]
 ```
 
 Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
@@ -136,7 +154,10 @@ The same fit from JavaScript (`npm run build:web`; TECHNICAL.md, "WebAssembly AP
 Python API's names in camelCase:
 
 ```js
-import init, { ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqFitCurves } from "parrotfish-wasm";
+import init, {
+  ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
+  readMeasurementsCsv, vbgf,
+} from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
 await init();
@@ -150,6 +171,12 @@ const options = {
 const fit = elefanGa(lfq, options);
 console.log(fit.Linf, fit.K, fit.RnMax);   // 75.54128182725051 0.589119498845828 0.4166137740137012
 console.log(lfqFitCurves(lfq, fit.par, { ma: 11 }).fESP);   // 0.4166137740137012, with the curves to plot
+
+// Length-frequency data from individual measurements (lfqCreate), re-binned (lfqModify):
+const measurements = readMeasurementsCsv(longCsvText);   // { lengths, dates, frequencies }
+const created = lfqCreate(measurements, { binSize: 0.5, lengthUnit: "mm", aggregateDates: true });
+const quarterly = lfqModify(created, { binSize: 2, aggregate: "quarter" });
+console.log(vbgf({ Linf: 80, K: 0.6, t0: -0.1 }, [1, 2, 3]));   // Float64Array [38.65..., 57.30..., 67.54...]
 
 // ELEFAN and ELEFAN_SA take the same data, with their own options:
 const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5, 0.7], ma: 11 });

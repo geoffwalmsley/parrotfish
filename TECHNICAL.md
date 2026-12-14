@@ -39,15 +39,18 @@ results or behaviour.
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, the medians and `CI` (not `maxDen`, univariate `ks::kde()`, #75; not the plot) | 21/21 reference cases (6249 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6216/6249 on aarch64 macOS (the rest within 2.7e-15) |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
-The Python package exposes `LfqData`, `lfqRestructure` (`parrotfish.elefan.restructure`),
-`lfqFitCurves` (`fit_curves`), `ELEFAN` (`fit_rsa`), `ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA`
-(`fit_sa`), and runs their reference cases (18, 38, 25, 21 and 15) through Python (see "Python
-API"). The WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqRestructure`,
-`lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`), with a Web Worker that runs any of the
-three fits off the main thread, and runs the same reference cases through JavaScript (see
-"WebAssembly API"); `ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by outcome,
-since wasm32's maths library is not glibc's (see "Maths library"). The other ported functions
-are not bound yet.
+The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
+`read_measurements_csv`), `lfqModify` (`lfq_modify`), `VBGF` (`parrotfish.growth.vbgf` and
+`age_at_length`), `lfqRestructure` (`parrotfish.elefan.restructure`), `lfqFitCurves`
+(`fit_curves`), `ELEFAN` (`fit_rsa`), `ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), and runs
+their reference cases (37, 73, 26 and 27, 18, 38, 25, 21 and 15) through Python (see "Python
+API"). The WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
+`readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `lfqRestructure`, `lfqFitCurves`,
+`elefanRsa`, `elefanGa`, `elefanSa`), with a Web Worker that runs any of the three fits off the
+main thread, and runs the same reference cases through JavaScript (see "WebAssembly API");
+`ELEFAN_SA`'s through JavaScript are accepted at `PATH` or by outcome, since wasm32's maths
+library is not glibc's (see "Maths library"). The other ported functions are not bound yet
+(`M_empirical` and `catchCurve`: #79; the bootstrap: #80).
 
 ## Repository layout
 
@@ -110,15 +113,19 @@ crates/
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
     src/lib.rs                the module _core and ParrotfishError
     src/convert.rs            numpy and Python objects to and from parrotfish-core's types
-    src/lfq.rs                LfqData
+    src/lfq.rs                LfqData, lfq_create, lfq_modify, read_measurements_csv
+    src/growth.rs             vbgf, age_at_length
     src/elefan.rs             restructure, fit_curves, fit_rsa, fit_ga, fit_sa
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
-    python/parrotfish/        the package: __init__.py, elefan.py, _core.pyi (types), py.typed
+    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, elefan.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, fits, and R parity of each function
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
     src/lib.rs                the TypeScript types of the API, version()
     src/lfq.rs                the LfqData class
+    src/lfq/create.rs         lfqCreate, readMeasurementsCsv
+    src/lfq/modify.rs         lfqModify
+    src/growth.rs             vbgf, ageAtLength (VBGF)
     src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
       restructure.rs          lfqRestructure
       fit_curves.rs           lfqFitCurves
@@ -1691,6 +1698,11 @@ on all cores, with the same results (see "Performance").
 | the wide CSV (no R counterpart) | `LfqData.from_csv(path or file)`, `LfqData.from_csv_text(text)` | `LfqData::from_csv_reader` |
 | a wide `data.frame` (no R counterpart) | `LfqData.from_pandas(frame)`: mid-lengths as the index, dates as the columns | `LfqData::new` |
 | `lfq$midLengths`, `lfq$dates`, `lfq$catch` | `.mid_lengths`, `.dates`, `.catch` (new numpy arrays) | `mid_lengths()`, `dates()`, `catch()` |
+| `lfqCreate(data, Lname, Dname, Fname = NA, bin_size = 1, Lmin = 0, length_unit = "cm", plus_group = FALSE, aggregate_dates = FALSE)` | `parrotfish.lfq_create(lengths, dates, frequencies=None, *, bin_size=1.0, lmin=0.0, length_unit="cm", plus_group=None, aggregate_dates=False)`, the columns `data[Lname]`, `data[Dname]`, `data[Fname]` | `lfq::lfq_create` |
+| the long CSV of measurements (no R counterpart) | `parrotfish.read_measurements_csv(path or file)`, `read_measurements_csv_text(text)`: a dict of `lengths`, `dates`, `frequencies`, so `lfq_create(**read_measurements_csv(path))` | `Measurements::from_csv_reader` |
+| `lfqModify(lfq, bin_size = NA, aggregate = NA, plus_group = FALSE, minDate = NA, maxDate = NA, years = NA, Lmin = NA, Lmax = NA)` | `parrotfish.lfq_modify(lfq, *, bin_size=None, aggregate=None, plus_group=None, min_date=None, max_date=None, years=None, lmin=None, lmax=None)` | `lfq::lfq_modify` |
+| `VBGF(param, t = t)` | `parrotfish.growth.vbgf(param, t)` | `growth::length_at_age` |
+| `VBGF(param, L = L)` | `parrotfish.growth.age_at_length(param, L)` | `growth::age_at_length` |
 | `lfqRestructure(lfq, MA = 5, addl.sqrt = FALSE)` | `parrotfish.elefan.restructure(lfq, ma=5, addl_sqrt=False)` | `elefan::lfq_restructure` |
 | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax = NULL, flagging.out = TRUE)` | `parrotfish.elefan.fit_curves(lfq, par=None, *, agemax=None, flagging_out=True, ma=5, addl_sqrt=False)` | `lfq_restructure`, then `FitCurvesData::new(..).fit(..)` |
 | `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` | `parrotfish.elefan.fit_rsa(lfq, *, linf_fix=None, linf_range=None, k_range=None, C=0.0, ts=0.0, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, method="optimise", cross_date=None, cross_mid_length=None, cross_max=False, progress=None)` | `elefan::elefan_with_progress` |
@@ -1704,6 +1716,26 @@ dictionary, as the project brief asks, typed for type checkers by a `TypedDict` 
 (int64), `asp`, `ma` and `addl_sqrt`). The growth parameters and the scores keep TropFishR's
 names, as in R's `par` lists and the literature: `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`,
 `ESP`, `fASP`, `fESP`, `Rn_max`; everything else is `snake_case`.
+
+`lfq_create` and `lfq_modify` (#78) return an `LfqData`; they live in `parrotfish.lfq`, with
+the `Measurements` dict `read_measurements_csv` returns, and are re-exported at the top level,
+next to `LfqData`. `lfq_create` takes R's columns themselves rather than a data frame and
+their names: `lengths`, `dates` (`NaT` or `None` where missing) and optionally `frequencies`,
+each anything numpy reads, so a pandas DataFrame's columns as they are. `plus_group` is the
+mid-length of R's `plus_group = c(TRUE, pg)`; `None` and `False` are R's `FALSE`, and `True`
+(R's interactive plus group) raises. `lfq_modify`'s options are keyword-only and default to
+R's `NA` (`None`, and NaN for the numbers): no change. `aggregate` is `"year"`, `"quarter"` or
+`"month"`; `min_date` and `max_date` dates as `LfqData` reads them; `years` an integer or a
+sequence of integers. Neither changes its input.
+
+`parrotfish.growth.vbgf(param, t)` and `age_at_length(param, L)` take R's `param` as a dict by
+TropFishR's names (`Linf`, `K`, `t0`, `t_anchor`, `C`, `ts`, `D`; `None` leaves one out) and the
+ages or lengths as anything numpy reads (a number is one value; NaN is missing), and return a
+float64 array. `L` keeps R's capital, as `fit_rsa`'s `C`. `phiL` is ignored, so an ELEFAN fit's
+`par` can be passed as it is; `Winf`, `b` and `L0`, the VBGF for weight and the form with `L0`,
+are not ported and raise, as any other key does. Without `K` they raise R's message ("Please
+provide a K parameter in 'param'.") after the check of the first value, as R's order is (lines
+76 and 81 of `VBGF.R`); without `Linf`, the core's `MissingLinf`, as for R's `Linf = NA`.
 
 `fit_curves` (`CurveFit`) restructures the data with `ma` and `addl_sqrt` (R's `lfqFitCurves`
 takes an `lfq` already restructured), then scores `par`, a dict by TropFishR's names; `par`
@@ -1775,8 +1807,15 @@ measures CPU time (see "ELEFAN_SA", "Time limit, progress and cancellation"). `v
   raises `ParrotfishError`, naming the argument and its range.
 - **Grids** (`linf_range`, `k_range`) are any sequence of numbers, read as `numpy.asarray(x,
   dtype="float64")`.
-- `restructure`, `fit_curves`, `fit_rsa`, `fit_ga` and `fit_sa` release the GIL while they
-  compute.
+- **Missing dates** (`lfq_create`'s `dates`) go through the same `numpy.asarray`, where `NaT`
+  and `None` are missing (R's `NA`); `read_measurements_csv` returns them as `NaT`. numpy reads a
+  list of only `None` with the deprecated generic unit and warns; the binding silences that one
+  warning, and every date is then missing.
+- **Options given as strings** (`length_unit`, `aggregate`) must be one of R's values;
+  `ParrotfishError` otherwise, with R's message for `aggregate`. A `length_unit` R does not
+  know, which R takes as cm, raises (see "Input validation").
+- `lfq_create`, `lfq_modify`, `vbgf`, `age_at_length`, `restructure`, `fit_curves`, `fit_rsa`,
+  `fit_ga` and `fit_sa` release the GIL while they compute.
 
 ### The seed, progress and Ctrl-C
 
@@ -1823,11 +1862,19 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 
 ### Layout for later slices
 
-`_core` is flat (`LfqData`, `ParrotfishError`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`,
-`fit_sa`); each family of methods is a
-Python module that re-exports its functions, as `parrotfish-core` has a module per family:
-`parrotfish.elefan` now, `parrotfish.mortality` for `M_empirical` later. `_core.pyi` types `_core` and
-must change with it; CI checks it against the built module (mypy's `stubtest`).
+`_core` is flat (`LfqData`, `ParrotfishError`, `lfq_create`, `lfq_modify`,
+`read_measurements_csv`, `read_measurements_csv_text`, `vbgf`, `age_at_length`, `restructure`,
+`fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`); each family of methods is a Python module that
+re-exports its functions and defines the `TypedDict`s of their results, as `parrotfish-core` has
+a module per family: `parrotfish.lfq` (also re-exported at the top level, as the data the
+families share), `parrotfish.growth` and `parrotfish.elefan` now, `parrotfish.mortality` for
+`M_empirical` and `catchCurve` (#79) later. A new binding follows the same pattern: the
+functions in a Rust module of `parrotfish-py/src/` named after the core's, R's arguments in
+`snake_case` with R's defaults (the first, the data, positional; the rest keyword-only),
+`None` for R's `NULL` and `NA`, dicts keyed by TropFishR's names, unknown keys rejected, and an R
+parity test per family (`tests/test_parity_<family>.py`) at the Rust test's tiers. `_core.pyi`
+types `_core` and must change with it; CI checks it against the built module (mypy's
+`stubtest`).
 
 ### Tests
 
@@ -1837,6 +1884,16 @@ must change with it; CI checks it against the built module (mypy's `stubtest`).
 `reference/output/restructure/`): `peaks_mat` and the scores' signs `EXACT`, `rcounts` and `ASP`
 `CLOSE`, and R's stops as `ParrotfishError` with the matching message. The same 18 inputs read
 through numpy arrays and `from_pandas` give the data `from_csv` reads.
+
+`test_parity_lfq.py` (#78) runs all 37 `lfqCreate` cases, reading each case's measurements with
+`read_measurements_csv` and again as Python lists, and all 73 `lfqModify` cases, at the tiers of
+the Rust comparison: the mid-lengths, dates and catch `EXACT`; R's stops as `ParrotfishError`
+with the message the core gives for them (as `same_error` in `tests/parity.rs` pairs them); the
+four cases where R returns data without samples or length classes, or a catch that fits
+neither, as `EmptySelection` or `PlusGroupAcrossSamples`. `test_parity_vbgf.py` runs all 26
+`VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE` (bit-identical on x86_64 Linux,
+as in Rust), and R's stops. Together 0.7 s (measured 2026-12-15, aarch64 macOS, debug build).
+`test_lfq_create_modify.py` and `test_growth.py` test their arguments, defaults and errors.
 
 `test_parity_fit_curves.py` runs the 38 `lfqFitCurves` cases (659 parameter sets, each a call
 of `fit_curves`) and `test_parity_fit_ga.py` the 21 `ELEFAN_GA` cases, at the tiers of the Rust
@@ -1889,6 +1946,10 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `lfq.midLengths`, `lfq.dates`, `lfq.catch`, `lfq.nLengths`, `lfq.nSamples` | `LfqData`'s accessors | `lfq$midLengths`, `lfq$dates`, `lfq$catch` |
 | `lfq.yearDecimals()` | `LfqData::year_decimals` | `date2yeardec(lfq$dates)` |
 | `lfq.toArrays()` | | |
+| `lfqCreate({ lengths, dates, frequencies }, { binSize, lmin, lengthUnit, plusGroup, aggregateDates })` | `lfq::lfq_create` | `lfqCreate(data, Lname, Dname, Fname, bin_size, Lmin = Lmin, length_unit, plus_group, aggregate_dates)` |
+| `readMeasurementsCsv(text)`, giving `{ lengths, dates, frequencies }` | `Measurements::from_csv_str` | the measurements from the long CSV layout |
+| `lfqModify(lfq, { binSize, aggregate, plusGroup, minDate, maxDate, years, lmin, lmax })` | `lfq::lfq_modify` | `lfqModify(lfq, bin_size, aggregate, plus_group, minDate, maxDate, years, Lmin, Lmax)` |
+| `vbgf({ Linf, K, t0, tAnchor, C, ts, D }, t)`, `ageAtLength(param, L)` | `growth::length_at_age`, `growth::age_at_length` | `VBGF(param, t = t)`, `VBGF(param, L = L)` |
 | `lfqRestructure(lfq, { ma, addlSqrt })` | `elefan::lfq_restructure` | `lfqRestructure(lfq, MA, addl.sqrt)` |
 | `{ rcounts, peaksMat, asp, ma, addlSqrt }` | `Restructured` | `rcounts`, `peaks_mat`, `ASP`, `MA`, `addl.sqrt` |
 | `lfqFitCurves(lfq, par, { ma, addlSqrt, agemax, flaggingOut })` | `elefan::lfq_restructure`, then `elefan::lfq_fit_curves` | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax, flagging.out)` |
@@ -1915,14 +1976,18 @@ Conventions, which later functions keep:
   which day one falls on depends on the time zone, so they are not taken.
 - **Options** are an object, with TropFishR's defaults for those left out. An unknown key (`MA`,
   `addl_sqrt`, `popsize`) is an error rather than ignored, so a misspelt option cannot silently
-  fall back to its default. `null` is R's `NULL` where R takes one (`agemax`, `elitism`,
+  fall back to its default. `null` is R's `NULL` or `NA` where R takes one (`lfqModify`'s every
+  option; `agemax`, `elitism`,
   `lowPar`, `upPar`, `seed`, `linfFix`, `linfRange`, `kRange`, `crossDate`,
   `crossMidLength`, `maxit`, `nbStopImprovement`), and means the default. Where R's default is
   not `NULL`, a left-out option (`undefined`) takes R's default, and `null` is R's `NULL`:
   `elefanSa`'s `initPar` (R's list when left out; with `null` each parameter starts at
   `init_par_ALL`'s value, `Linf` the largest mid-length) and `saTime` (60 seconds when left out,
   no limit with `null`). An option that cannot be `NULL` in R (`pmutation`, `C`, `ts`,
-  `method`, `crossMax`, `seasonalised`, `saTemp`) throws on `null`.
+  `method`, `crossMax`, `seasonalised`, `saTemp`; `lfqCreate`'s `binSize`, `lmin`,
+  `lengthUnit` and `aggregateDates`) throws on `null`. A plus group (`plusGroup`) is a
+  mid-length, or `false`, `null` or left out for none (R's `FALSE`); `true`, R's interactive
+  plus group, throws.
 - **Names and shapes are the Python API's** (`fit_curves`, `fit_ga`; see "Python API"), with
   JavaScript's camelCase for its `snake_case`: the growth parameters and the scores keep
   TropFishR's names, as in R's `par` lists and the literature (`Linf`, `K`, `tAnchor`, `C`,
@@ -1976,11 +2041,30 @@ Conventions, which later functions keep:
   can throw, and grows with it: the fitting functions add `MissingLinf`, `InvalidCohortCount`,
   `LengthBinsUnsorted`, `InvalidSeed`, `InvalidGaSetting`, `NoFitness`,
   `TooFewPositiveProbabilities`, `InvalidCrossGrid`, `EmptyElefanGrid`, `NoElefanScore`,
-  `InconsistentBounds`, `InfiniteBound` and `NonFiniteStart`. An object that is not an `LfqData` where one is expected fails
+  `InconsistentBounds`, `InfiniteBound` and `NonFiniteStart`; `lfqCreate`, `lfqModify`, `vbgf`
+  and `ageAtLength` (#78) add the kinds of `parrotfish_core::lfq` and `growth`
+  (`MeasurementsMismatch` to `PlusGroupAcrossSamples`, `MissingFirstAge` to
+  `MissingLengthNonMonotonic`). An object that is not an `LfqData` where one is expected fails
   in wasm-bindgen's glue, with a plain `Error`. A structured clone of an `Error` keeps `name`
   and `message` but not `kind`, so the worker posts `{ name, kind, message }` instead.
 
-The binding is laid out as the core: a module per TropFishR function under `src/elefan/`,
+`lfqCreate` (#78) takes R's columns, `{ lengths, dates, frequencies }` (`frequencies` left out
+or `null` for none; `NaN`, `null` or `undefined` for a missing length or frequency, `null` or
+`undefined` for a missing date), and `readMeasurementsCsv(text)` reads them from the long CSV
+layout into the same shape, `NaN` and `null` where missing, so its result can be posted to a
+worker and passed to `lfqCreate` as it is. `lfqCreate` and `lfqModify` return a new `LfqData`
+(free it as any other); `lfqModify` leaves its input alone. `lfqModify`'s `aggregate` is
+`"year"`, `"quarter"` or `"month"`, its dates `YYYY-MM-DD`, and `years` a year or an array of
+years. `vbgf(param, t)` and `ageAtLength(param, L)` take `param` keyed by TropFishR's names,
+`{ Linf, K, t0, tAnchor, C, ts, D }` (`VbgfPar`; `null` leaves one out), and the values as a
+`Float64Array` or an array of numbers (`NaN`, `null` or `undefined` where missing), and return a
+`Float64Array`. As in Python: `phiL` is ignored, so an ELEFAN fit's `par` can be passed as it
+is; `Winf`, `b` and `L0` are not ported and throw, as any other key does; without `K` they throw
+R's message (`InvalidArgument`) after the check of the first value, R's order; without `Linf`,
+`MissingLinf`.
+
+The binding is laid out as the core: `src/lfq.rs` and `src/lfq/` (`create.rs`, `modify.rs`) for
+the data, `src/growth.rs` for the VBGF, and a module per TropFishR function under `src/elefan/`,
 `params.rs` for the growth parameters and their bounds, and `progress.rs` for the progress
 callback the three fits share (`JsProgress`: calls the function, keeps what it throws, and
 stops on `false`). `elefanRsa` and `elefanSa` (#61) reuse `params.rs` and the restructuring
@@ -2104,6 +2188,9 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `elefan_rsa.test.mjs` | All 25 `ELEFAN` cases at the tiers of `tests/parity/elefan.rs`: `scoreMat`'s names and the estimates' `Linf`, `K`, `C`, `ts`, `ncohort` and `agemax` `EXACT`; `scoreMat`, `tAnchor`, `phiL`, `RnMax`, and each cell's `ESP` and `tAnchor` (against R's last evaluation of the cell) `CLOSE`; R's stops as their kinds; `progress` sees every cell with the result's values. 0.9 s |
 | `elefan_sa.test.mjs` | The 15 `ELEFAN_SA` cases, each at `PATH` or by outcome (`OUTCOME`, see "Tolerance tiers"), and R's stops as their kinds. `sa_synlfq5_starts` and `sa_synlfq4_starts` run only with `PARROTFISH_FULL_PARITY=1`; the other 13 run in 1.8 s |
 | `elefan_sa_statistics.test.mjs` | Opt-in (`PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node`; 62 s): #10's rules 2 and 3 for `elefanSa` on wasm32 (see "ELEFAN_SA", "Acceptance") |
+| `lfq.test.mjs` | All 37 `lfqCreate` cases (each also from plain arrays) and all 73 `lfqModify` cases at the tiers of `tests/parity.rs`: the mid-lengths, dates and catch `EXACT`, bit for bit; R's stops as their kinds; the four cases where R returns no samples or length classes as `EmptySelection` or `PlusGroupAcrossSamples` |
+| `vbgf.test.mjs` | All 26 `VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE`, R's stops as their kinds; each also from a plain array with `null` for `NaN` |
+| `lfq-growth-api.test.mjs` | The conversions, defaults (`undefined` and `null`), options and error kinds of `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and `ageAtLength` |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`) and every error kind |
 | `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the three fits, a drawn seed, errors, one fit at a time, cancelling, stopping early, an unknown method, a worker that fails to load |
 
@@ -2118,7 +2205,13 @@ calls no maths library function but `sqrt`, which IEEE 754 rounds exactly everyw
 `lfqFitCurves` cases and all 21 `ELEFAN_GA` cases match R at their tiers, with the estimates,
 solutions and populations bit-identical; scores and lengths differ in the last bits where the
 maths library does (see "Maths library"). All 25 `ELEFAN` cases match R at their tiers, with
-6445 of the 6447 values compared bit-identical (the other two within `CLOSE`). `ELEFAN_SA`
+6445 of the 6447 values compared bit-identical (the other two within `CLOSE`). All 37
+`lfqCreate` and 73 `lfqModify` cases match R, every value bit-identical (47914 and 13200): they
+call no maths library function. All 26 `VBGF` and 27 `VBGF(L = )` cases match R at `CLOSE`, with
+20178 of the 21221 lengths and 1175 of the 1270 ages bit-identical, the rest within 2.3e-14
+of R's, relatively (1.5e-8 of a length of 1.8e7, a fourth power before the anchor in
+`vbgf_d_quarter`), where wasm32's `exp`, `sin` and `pow` round otherwise than glibc's (measured
+2026-12-15, Node.js 24). `ELEFAN_SA`
 parts from R's path on wasm32 in 11 of its 12 runs, and 5 of them end at other estimates, so
 they are accepted by outcome (see "Maths library" and "Tolerance tiers"; measured 2026-12-09,
 Node.js 24).
@@ -2131,7 +2224,10 @@ same way): `lfqFitCurves`, the VBGF, `ga()` and R's generator add 86 KB (36 KB g
 `elefanRsa` and `elefanSa` (#61) add 96 KB (40 KB gzipped), mostly GenSA with its L-BFGS-B,
 `optimize` and R's `as.character`: 367,645 bytes, 159,482 gzipped, up from 271,279 and 119,688
 on `main` (measured 2026-12-09 with wasm-pack 0.12.1 on both, so not comparable byte for byte
-with the figures above).
+with the figures above). `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and
+`ageAtLength` (#78) add 82 KB (33 KB gzipped), among them the long CSV reader and the
+`as.character` of `lfqCreate`'s and `lfqModify`'s grouping: 499,396 bytes, 213,060 gzipped, up
+from 417,862 and 180,049 on `main` (measured 2026-12-15 with wasm-pack 0.12.1 on both).
 
 ## catchCurve
 
@@ -3106,7 +3202,8 @@ nonsense from:
 | Mid-lengths not finite or not strictly increasing | Not checked; `lfqFitCurves` derives its length bins from them | `InvalidMidLength` |
 | Negative or infinite counts | Not checked; scored like any other count | `InvalidCount` |
 | `MA` negative or not an integer | Passes the `MA %% 2 == 0` check | Not representable (`usize`); Python raises `ParrotfishError` (negative) or `TypeError`; JavaScript throws `InvalidArgument` |
-| `K` or `Linf` left out of `VBGF`'s `param` | Stops ("Please provide a K parameter", "You have to provide either Linf or Winf.") | Not representable: `VbgfParams::new` takes both |
+| `K` or `Linf` left out of `VBGF`'s `param` | Stops ("Please provide a K parameter", "You have to provide either Linf or Winf.") | Not representable: `VbgfParams::new` takes both; the bindings (#78) stop as R, with R's message for `K` and `MissingLinf` for `Linf` |
+| An unknown name in `VBGF`'s `param` (a typo such as `linf`), or `Winf`, `b`, `L0` | Ignored; `Winf`, `b` and `L0` select the VBGF for weight or the form with `L0` | Not representable (`VbgfParams`); the bindings raise `ParrotfishError` or throw `InvalidArgument`, and ignore `phiL` |
 | An unknown name in `M_empirical`'s `method` (a typo such as `"Then_max"`) | Adds an NA row, silently | Not representable: `EmpiricalMethod` lists the 12 methods, and `from_r_name` returns `None` for any other name |
 | `M_empirical`'s inputs other than `Bl` as vectors | Recycled, or an error when the matrix is filled ("number of items to replace ...") | Not representable: one `f64` each |
 | `M_empirical`'s `schooling` as NA | Stops (`if (NA)`) | Not representable: `bool` |
@@ -3126,16 +3223,16 @@ nonsense from:
 | `bin_size` so large that the largest length plus it overflows | `seq()` stops ("'to' must be a finite number") | `InvalidBinSize` |
 | More than 1000000 length classes (`MAX_LENGTH_CLASSES`) | Computed up to 2147483647, as memory allows | `TooManyLengthClasses`, like R above 2147483647 (`lfqcreate_bin_tiny`) |
 | Negative or infinite frequencies | Summed; a class can come out negative, infinite or, for `Inf - Inf`, 0 | `InvalidFrequency` |
-| `length_unit` other than `"cm"`, `"mm"`, `"m"` | Taken as cm | Not representable (`LengthUnit`) |
+| `length_unit` other than `"cm"`, `"mm"`, `"m"` | Taken as cm | Not representable (`LengthUnit`); the bindings raise `ParrotfishError` or throw `InvalidArgument` |
 | Dates with a fraction of a day (`Date` is a double) | Separate samples that print as the same day | Not representable (`chrono::NaiveDate`) |
-| `plus_group = TRUE` without a mid-length | Asks for one on the console | Not ported |
+| `plus_group = TRUE` without a mid-length | Asks for one on the console | Not ported; the bindings raise `ParrotfishError` for `plus_group=True` (which Python would otherwise read as the mid-length 1) or throw `InvalidArgument` for `plusGroup: true` |
 | An empty `K_range`, or no `Linf` (an empty `Linf_range` takes the default, as in R) | `1:length(Ks)` is `c(1, 0)`: R scores `K = NA` and stops in `seq()`, or later | `EmptyElefanGrid` |
 | `ELEFAN`'s `method` other than `"optimise"` or `"cross"` | Scores nothing: every score NA, then stops ("subscript out of bounds") | Not representable: `TAnchorMethod` |
 | `method = "cross"` without `cross.date` or `cross.midLength`, and `cross.max = FALSE` | Stops ("Must define both 'cross.date' and 'cross.midLength' when 'cross.max' equals FALSE") | Not representable: `CrossBin::At` has both |
 | `Linf_fix` with more than one value | Stops (`if` of a vector, R 4.2 and later) | Not representable: `Option<f64>` |
 | `cross.date` with more than one date | Recycled into the lookup | Not representable: `NaiveDate` |
-| `lfqModify`'s `aggregate` other than year, quarter or month | Stops ('aggregate has to be either NA, "year", "quarter", or "month"'), unless the catch is a vector | Not representable (`Aggregate`) |
-| `lfqModify`'s `years` that are not whole numbers, or NA after the first | Never match a year | Not representable (`i32`) |
+| `lfqModify`'s `aggregate` other than year, quarter or month | Stops ('aggregate has to be either NA, "year", "quarter", or "month"'), unless the catch is a vector | Not representable (`Aggregate`); the bindings raise R's message, even where the catch is a vector |
+| `lfqModify`'s `years` that are not whole numbers, or NA after the first | Never match a year | Not representable (`i32`); the bindings raise `ParrotfishError` or throw `InvalidArgument` |
 | `lfqModify`'s subsets leaving no sample or no length class | Returns data without samples or length classes (`lfqmodify_alba_years_none`, `lfqmodify_alba_lmin_all`, `lfqmodify_alba_max_before_min`), or stops in a later step (`lfqmodify_alba_lmin_all_bin`) | `EmptySelection` |
 | `lfqResample` with one length class | Stops in `hist()` or `sample()` (see "lfqResample") | `ResampleSingleLengthClass`, before any draw |
 | `ELEFAN_GA_boot`'s `nresamp = 0` | Fits nothing and stops in `bootSummary` ("undefined columns selected", `boot_nresamp0`) | `NoResamples` |
