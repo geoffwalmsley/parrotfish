@@ -11,6 +11,7 @@ the results are identical to the last bit.
 - `crates/parrotfish-core`: the methods, in pure Rust.
 - `crates/parrotfish-py`: the `parrotfish` Python package (PyO3, built with maturin).
 - `crates/parrotfish-wasm`: WebAssembly bindings for a web app that runs entirely in the browser.
+- `web/`: that web app (Vite, React, TypeScript, Tailwind, Plotly.js); its design is `DESIGN.md`.
 
 The R package's output at a pinned commit is kept in `reference/`; `TECHNICAL.md` describes the
 code and lists every difference from R.
@@ -22,7 +23,7 @@ code and lists every difference from R.
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
 | 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA`, matching R on their reference cases (`ELEFAN_SA` in JavaScript by outcome: see TECHNICAL.md, "Maths library"); in JavaScript with a Web Worker for fitting |
-| 4 | Web app (Vite, React, Plotly) | Not started |
+| 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the screens (load, plot, fit) to come |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | Not started |
 
 ## Setup
@@ -61,6 +62,18 @@ npm run build:node    # a debug build for Node.js into pkg-node/ (again after Ru
 npm test              # Node tests, R parity of lfqCreate, lfqModify, VBGF, lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA and ELEFAN_SA included
 npm run test:full     # the same, with the slow ELEFAN_GA and ELEFAN_SA cases
 npm run typecheck     # tsc checks the TypeScript types
+```
+
+The web app, from `web/` (Node.js 22.12 or later; npm installs into `node_modules` there; the
+browser tests use the installed Google Chrome):
+
+```sh
+npm ci                # the dependencies, as package-lock.json pins them
+npm run wasm          # the WebAssembly package for the web (again after Rust changes)
+npm run dev           # the dev server
+npm run lint          # Biome (npm run format fixes)
+npm test              # Vitest: the tokens and their contrast, and in Chrome axe, the package, the worker, the plots
+npm run build         # tsc and vite build into dist/; npm run preview serves it
 ```
 
 ## Example

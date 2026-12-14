@@ -2,12 +2,15 @@
 
 The design of the web app (`web/`, from #21): what it shows, how, and the rules a change has to
 keep, so a design review has something to check against. How the app is built (Vite, React,
-TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in `TECHNICAL.md`
-once #21 lands; this file does not repeat it.
+TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in `TECHNICAL.md`,
+"Web app"; this file does not repeat it.
 
-**Status: agreed (#20), not built.** Every rule is a **Target** until the ticket that builds it
-lands, and the ticket that does takes the mark away and describes the code as it is. The
-board→ticket table ([The boards](#the-boards)) says which ticket meets which part.
+**Status: agreed (#20); the frame built (#21).** #21 built what every screen shares: the colour
+tokens, the type scale and fonts, the light and dark themes with their toggle, the Plotly theme
+and its partial bundle, the `AppBar`, `Button` and `Badge` components, the workspace's frame
+and the accessibility tests. The screens are still **Targets** until the ticket that builds each
+lands, and that ticket takes the mark away and describes the code as it is. The board→ticket
+table ([The boards](#the-boards)) says which ticket meets which part.
 
 **Decided in #20** (the maintainer's answers to the design's open questions):
 
@@ -162,11 +165,14 @@ One surface level: no panels inside panels; a section is separated by a hairline
 
 ## Colour
 
-Tokens are CSS custom properties, defined for light under `:root` (and `[data-theme=light]`)
-and for dark under `[data-theme=dark]` and `prefers-color-scheme: dark`; the Tailwind theme
-maps them (#21). The theme follows the system until the user picks one with the toggle, which
-is remembered in `localStorage` (the only thing the app stores). Components use tokens only:
-no hex values, no Tailwind default colours.
+Tokens are CSS custom properties (`web/src/styles/tokens.css`), defined for light under `:root`
+(and `[data-theme=light]`) and for dark under `[data-theme=dark]` and `prefers-color-scheme:
+dark`; the Tailwind theme (`web/src/index.css`) maps them, and has no other colours (its
+default palette is removed): `bg-surface`, `text-text-muted`, `border-border-strong`. The theme
+follows the system until the user picks one with the app bar's toggle, which is remembered in
+`localStorage` (the only thing the app stores). Components use tokens only: no hex values, no
+Tailwind default colours. `web/tests/tokens.test.ts` checks the CSS against this table and the
+boards' `TOKENS`.
 
 | Token | Light | Dark | Role |
 | --- | --- | --- | --- |
@@ -286,7 +292,9 @@ supports works.
 | `--text-xs` | 12px | 400/600 | Table cells, hints, legends, group labels (uppercase, 0.05em) |
 | plot ticks | 11px | 400 | Axis tick labels |
 
-Line height 1.5 for text, 1.25 for headings. Headings never skip a level.
+Line height 1.5 for text, 1.25 for headings. Headings never skip a level. The stacks and the
+scale are the Tailwind theme's (`font-sans`, `font-mono`, `text-2xl` to `text-xs`, each with its
+line height and weight; `text-tick` for 11px), and the page sets tabular figures everywhere.
 
 **Names.** R's names are in mono, as written in R: `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`,
 `Rn`, `MA`, `addl.sqrt`, `ASP`, `low_par`, `up_par`, `popSize`, `maxiter`, `run`, `pmutation`,
@@ -327,8 +335,9 @@ R's name.
 
 ### The Plotly theme
 
-One theme object, built at render time from the tokens (`getComputedStyle` on the document) and
-rebuilt when the theme changes:
+One theme object (`web/src/plot/plotTheme.ts`), built at render time from the tokens
+(`getComputedStyle` on the document) and rebuilt when the theme changes (`Plot.tsx` redraws with
+`Plotly.react`); a plot's own layout is merged over it (`themedLayout`):
 
 ```ts
 const layout: Partial<Plotly.Layout> = {
@@ -355,7 +364,7 @@ const config: Partial<Plotly.Config> = {
 ```
 
 - **Bundle:** a partial bundle of `plotly.js/lib/core` with `bar`, `heatmap` and `scatter`
-  only (#21).
+  only (`web/src/plot/plotly.ts`, the one import of Plotly), loaded with the first plot.
 - **The bars:** one `bar` trace, `orientation: "h"`, on a numeric time axis
   (`lfq.yearDecimals()`): `y` the mid-lengths, `base` the sample's position, `x` the bar's signed
   length, `width` the class width, `marker.color` per bar (`--plot-positive`, or
@@ -386,11 +395,12 @@ const config: Partial<Plotly.Config> = {
 
 ## Components
 
-Built once in `web/src/components/`, used everywhere (#21 sets up the folder).
+Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Badge` are built
+(#21); the others are Targets, built by the first ticket whose board needs them.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
-| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data (load page) |
+| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data (load page). Built without Help, which has no content yet (#85); below 1024px it wraps onto more lines, with the same content |
 | `Button` | An action, with a verb | primary (accent), secondary (bordered), ghost; lg 40px, md 32px, sm 28px; disabled; with icon |
 | `Segmented` | A choice of two to four views (Scores \| Counts) | `aria-pressed` on the current |
 | `Checkbox` | A setting that is on or off (`addl.sqrt`, `seasonalised`, Shading) | on, off, disabled |
@@ -446,8 +456,9 @@ Built once in `web/src/components/`, used everywhere (#21 sets up the folder).
 
 The baseline is **WCAG 2.1 AA**, checked in light and dark:
 
-- **Contrast:** the token pairs above (4.5:1 text, 3:1 UI and graphics), computed and checked by
-  `build_boards.py`; #21 moves the check into the web app's tests.
+- **Contrast:** the token pairs above (4.5:1 text, 3:1 UI and graphics), checked from the CSS
+  by the web app's tests (`web/tests/tokens.test.ts`, in CI), and by `build_boards.py` when it
+  builds the boards; axe checks the contrast of the text drawn on each screen too.
 - **Not colour alone:** the sign of a score is filled versus hollow; status is a word (badge) as
   well as a colour; an invalid field has an icon and a message.
 - **Keyboard:** every control is reachable and works with the keyboard, in the order of the rail;
@@ -464,7 +475,9 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 - **Zoom and reflow:** usable at 200% zoom; below 1024px the workspace stacks without horizontal
   page scroll (the data table and plots scroll inside their own regions).
 - **Targets:** controls at least 24 × 24px (WCAG 2.2's 2.5.8, adopted early).
-- **Tests (#21):** axe on every screen in both themes, in the Vitest browser run.
+- **Tests:** axe (WCAG 2.1 A and AA, and best practice) on every screen in both themes, in the
+  Vitest browser run in Chrome (`web/tests/shell.browser.test.tsx`); each screen's ticket adds
+  its screen and states.
 
 ## Rules
 
