@@ -5,11 +5,12 @@ keep, so a design review has something to check against. How the app is built (V
 TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in `TECHNICAL.md`,
 "Web app"; this file does not repeat it.
 
-**Status: agreed (#20); the frame built (#21).** #21 built what every screen shares: the colour
-tokens, the type scale and fonts, the light and dark themes with their toggle, the Plotly theme
-and its partial bundle, the `AppBar`, `Button` and `Badge` components, the workspace's frame
-and the accessibility tests. The screens are still **Targets** until the ticket that builds each
-lands, and that ticket takes the mark away and describes the code as it is. The board→ticket
+**Status: agreed (#20); the frame built (#21); Load built (#22).** #21 built what every screen
+shares: the colour tokens, the type scale and fonts, the light and dark themes with their
+toggle, the Plotly theme and its partial bundle, the `AppBar`, `Button` and `Badge` components,
+the workspace's frame and the accessibility tests. #22 built the load page. The other screens
+are still **Targets** until the ticket that builds each lands, and that ticket takes the mark
+away and describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
 
 **Decided in #20** (the maintainer's answers to the design's open questions):
@@ -99,9 +100,11 @@ Load ──► Check ──► Restructure ──► Fit ──► Read the esti
 
 Two pages, no wizard:
 
-- **Load** (`load.html`, #22): a drop zone, a file picker and example data; then the check of
-  the file read (summary, checks, a plot of the counts, the table); or the error, with its line.
-  "Continue to analysis" opens the workspace.
+- **Load** (`load.html`, built by #22): a drop zone (a file dropped anywhere on the page is
+  read), a file picker and example data; then the check of the file read (summary, checks, a
+  plot of the counts, the table, "Lengths in"); or the error, with its line. "Continue to
+  analysis" opens the workspace; it is disabled while an empty sample is in use. The logo goes
+  back to the drop zone and the examples. The workspace without data shows Load instead.
 - **Analysis workspace** (`restructure.html`, `fit.html`, `results.html`; #23, #24): three
   columns that stay put. The **settings rail** on the left holds the steps in the order of the
   work: 1 Data, 2 Restructure, 3 Growth curves, 4 Fit. The **plot** is in the middle. The
@@ -396,11 +399,12 @@ const config: Partial<Plotly.Config> = {
 ## Components
 
 Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Badge` are built
-(#21); the others are Targets, built by the first ticket whose board needs them.
+(#21); `DropZone`, `DataCheck`, `DataTable` and `FileError` (#22); the others are Targets, built
+by the first ticket whose board needs them.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
-| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data (load page). Built without Help, which has no content yet (#85); below 1024px it wraps onto more lines, with the same content |
+| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data; on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). Built without Help, which has no content yet (#85); below 1024px it wraps onto more lines, with the same content |
 | `Button` | An action, with a verb | primary (accent), secondary (bordered), ghost; lg 40px, md 32px, sm 28px; disabled; with icon |
 | `Segmented` | A choice of two to four views (Scores \| Counts) | `aria-pressed` on the current |
 | `Checkbox` | A setting that is on or off (`addl.sqrt`, `seasonalised`, Shading) | on, off, disabled |
@@ -414,10 +418,10 @@ Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Ba
 | `Estimates` | The estimates table, R's names first | empty, running, final, stopped; seasonal or not |
 | `ExportPanel` | CSV (primary), JSON, SVG; the R and Python code with Copy | — |
 | `RunList` | This session's runs: seed, `Rn`, `Linf`, `K`; select to view | in memory only |
-| `DropZone` | Drop or choose a CSV; the format | idle, dragging over, reading |
-| `DataCheck` | Summary line and checks (passed, warnings) | — |
-| `DataTable` | The file as read, sticky header and first column, totals | scrolls in both directions |
-| `FileError` | The core's message verbatim, the app's help, the file's lines around it with the cell marked | error, warning with an action |
+| `DropZone` | Drop or choose a CSV (with `useFileDrop`, which the page listens with) | idle, dragging over, reading |
+| `DataCheck` | Summary line and checks (passed, worth a look), the samples left out with "Put it back" | — |
+| `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
+| `FileError` | The core's message verbatim, the app's help, the file's lines around it with the cell marked | error; `FileWarning`, a warning with an action ("Leave out <date>") |
 | `Badge` | A state in words (Running, Finished, Stopped) | success, warning, danger, accent, neutral |
 | `Tooltip` | Hover details on plots | — |
 
