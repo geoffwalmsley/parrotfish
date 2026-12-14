@@ -36,7 +36,7 @@ fn reword(py: Python<'_>, err: PyErr, context: &str) -> PyErr {
 
 /// `value` as a float64 array of `ndim` dimensions (any, for `None`), read by `numpy.asarray`. A masked array's
 /// masked values become NaN (missing); `None` in a list becomes NaN too (numpy's rule).
-fn float_array<'py>(
+pub(crate) fn float_array<'py>(
     name: &str,
     value: &Bound<'py, PyAny>,
     ndim: Option<usize>,
