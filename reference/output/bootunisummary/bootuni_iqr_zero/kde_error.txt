@@ -1,0 +1,1 @@
+scale estimate is zero for input data
