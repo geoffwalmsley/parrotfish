@@ -233,7 +233,7 @@ fn subset_lengths(catch: &Catch, rows: &[usize]) -> Result<Catch> {
 }
 
 /// The breaks of the new length classes, `bin_size` wide from 0: `lfqModify.R`, lines 183-186,
-/// and `rebinCatch` in `catchCurve.R`, lines 690-692, which are the same R:
+/// and `rebinCatch` in `catchCurve.R`, lines 701-703, which are the same R:
 ///
 /// ```r
 /// if(bin_size < midLengths[2] - midLengths[1]) stop("The specified bin_size is smaller ...")

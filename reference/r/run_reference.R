@@ -98,8 +98,8 @@
 #   lines.csv      per regression line: its first and last point, the intercept, slope and
 #                  slope's standard error (summary.lm's coefficients[1], [2] and [4]), r.squared,
 #                  the residual degrees of freedom, Z, se, the confidence interval, and FM
-#   ogive.csv      with calc_ogive: intercept, T1, T2, t50, t75, t95, L50, L75, L95 (name,value,
-#                  and the name R's result gives the value: lines 672-674 rename some)
+#   ogive.csv      with calc_ogive: intercept, T1, T2, t50, t75, t95, and for length data L50,
+#                  L75, L95 (name,value, and the name R's result gives the value)
 #   sobs.csv       with calc_ogive: Sobs and ln_1_S_1
 #   sest.csv       with calc_ogive: Sest
 #   rebinned.csv   with binSize: the result's re-binned midLengths and catch (length, then
@@ -998,9 +998,8 @@ run_catchcurve <- function(case) {
   writeLines(c("x,y", paste(num(res[[xname]]), num(res[[yname]]), sep = ",")),
              file.path(dir, "points.csv"))
 
-  # With calc_ogive, catchCurve renames every element of its result equal to L50, L75 or L95
-  # (lines 672-674): all NaN ones when L50 is NaN. So the results are read by position, after
-  # linear_mod (an lm object or a list, never renamed).
+  # The results are read by position, after linear_mod (an lm object or a list), as up to
+  # TropFishR 15cf896 catchCurve renamed every element of its result equal to L50, L75 or L95.
   several <- reg_num > 1
   at <- match("linear_mod", names(res))
   mods <- if (several) res$linear_mod else list(res$linear_mod)
@@ -1020,13 +1019,14 @@ run_catchcurve <- function(case) {
              file.path(dir, "lines.csv"))
 
   if (calc_ogive) {
-    # intercept, linear_mod_sel, Sobs, ln_1_S_1, Sest, t50, t75, t95, L50, L75, L95 (lines
-    # 660-671), whatever their names became; r_name records them.
+    # intercept, linear_mod_sel, Sobs, ln_1_S_1, Sest, t50, t75, t95 and, for length data,
+    # L50, L75, L95 (lines 674-685), by position; r_name records the names R gives them.
     sel <- match("linear_mod_sel", names(res))
-    stopifnot(length(res) == sel + 9)
+    lengths <- !age
+    stopifnot(length(res) == sel + if (lengths) 9 else 6)
     co <- suppressWarnings(summary(res[[sel]]))$coefficients
-    pos <- c(intercept = sel - 1, t50 = sel + 4, t75 = sel + 5, t95 = sel + 6, L50 = sel + 7,
-             L75 = sel + 8, L95 = sel + 9)
+    pos <- c(intercept = sel - 1, t50 = sel + 4, t75 = sel + 5, t95 = sel + 6,
+             if (lengths) c(L50 = sel + 7, L75 = sel + 8, L95 = sel + 9))
     rows <- c(paste0("intercept,", num(res[[pos[["intercept"]]]]), ",", names(res)[pos[["intercept"]]]),
               paste0("T1,", num(co[1]), ","), paste0("T2,", num(abs(co[2])), ","),
               vapply(names(pos)[-1], function(n)

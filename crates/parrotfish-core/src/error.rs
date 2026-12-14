@@ -496,11 +496,6 @@ pub enum Error {
         ages: usize,
     },
 
-    /// The selection ogive of age composition data. R fits the ogive's regression, then looks
-    /// for `Linf`, which is not defined for age data: "object 'Linf' not found".
-    #[error("the selection ogive of age composition data needs Linf, which age data does not have")]
-    OgiveWithoutLinf,
-
     /// `Linf` or `K` is missing (NaN). R: "You need to assign values to Linf and K for the
     /// catch curve based on length-frequency data! ..."
     #[error("the catch curve of length-frequency data needs Linf and K, and one is missing (NaN)")]
@@ -708,16 +703,6 @@ pub enum Error {
     /// needed".
     #[error("robustReg needs a point of the catch curve above 0.2")]
     RobustRegressionNoPoints,
-
-    /// `catchCurve` with `boot` and `calc_ogive`: the selection ogive's `L75` and `L95` are the
-    /// same to 15 significant digits, while `L50` differs, so R's renaming of the results
-    /// (`R/catchCurve.R`, lines 672-674) leaves no element named `L75`, and `L75[x] <-
-    /// cc$L75` stops with "replacement has length zero".
-    #[error("resample {}: L75 and L95 of the selection ogive are equal, which R cannot store", .resample + 1)]
-    OgiveL75Missing {
-        /// The resample (0-based).
-        resample: usize,
-    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
