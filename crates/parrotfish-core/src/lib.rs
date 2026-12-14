@@ -4,7 +4,7 @@
 //! each public function names the R function it ports, the parity tests compare the results
 //! with R's on the cases in `reference/cases/`, and TECHNICAL.md lists every difference.
 //!
-//! Methods live in a module per family ([`elefan`], [`mortality`]); what several families use
+//! Methods live in a module per family ([`elefan`], [`mortality`], [`selectivity`]); what several families use
 //! ([`growth`], the von Bertalanffy growth function; [`rrandom`], R's random number generator;
 //! [`ga`], the GA package's genetic algorithm; [`gensa`], the simulated annealing of the R
 //! package GenSA; [`roptim`], R's optimiser; [`rformat`], R's conversions between numbers and
@@ -44,6 +44,7 @@ pub mod rnum;
 pub mod roptim;
 pub mod rrandom;
 pub mod rstats;
+pub mod selectivity;
 pub mod wide;
 
 pub use error::{CohortSeqError, Error, GaSettingError, LookupTableError, Result};

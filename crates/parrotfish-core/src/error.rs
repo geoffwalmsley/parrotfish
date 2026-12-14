@@ -691,6 +691,25 @@ pub enum Error {
     /// needed".
     #[error("robustReg needs a point of the catch curve above 0.2")]
     RobustRegressionNoPoints,
+
+    /// `select_ogive` with a `selecType` it does not know. R stops with "`<type>` not
+    /// recognised, possible curve types are "knife_edge", "trawl_ogive", "lognormal" and
+    /// "normal_fixed"".
+    #[error(
+        "{0} not recognised, possible curve types are \"knife_edge\", \"trawl_ogive\", \"lognormal\" and \"normal_fixed\""
+    )]
+    UnknownSelectionCurve(String),
+
+    /// `select_ogive` with a parameter of its curve missing from `s_list`. R computes with
+    /// `NULL` and returns an empty selection (all zeros for `"knife_edge"`); Rust rejects it
+    /// (TECHNICAL.md, "Input validation").
+    #[error("the {curve} selection curve needs {parameter} in s_list")]
+    MissingSelectivityParameter {
+        /// The curve, by its R name (`"trawl_ogive"`).
+        curve: &'static str,
+        /// The parameters it lacks, by their R names (`"L75"`, `"L50 or Lc"`).
+        parameter: &'static str,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

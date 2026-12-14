@@ -39,6 +39,8 @@
 //! - `bootUniSummary` (`parity/boot_uni_summary.rs`), on given vectors: `maxDen` and R's
 //!   message where `ks::kde()` stops `EXACT`, bit for bit; `median`, `CI`, `kde`'s bandwidth and
 //!   grid `CLOSE`; the density on the grid `KDE`, relative to the largest density.
+//! - `select_ogive` (`parity/selectivity.rs`): the knife edge's 0 and 1 `EXACT`; the other
+//!   curves' selection `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -91,6 +93,8 @@ mod gensa;
 mod rrandom;
 #[path = "parity/sa_boot.rs"]
 mod sa_boot;
+#[path = "parity/selectivity.rs"]
+mod selectivity;
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
@@ -144,7 +148,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 23] = [
+const FAMILIES: [Family; 24] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -259,6 +263,11 @@ const FAMILIES: [Family; 23] = [
         name: "bootunisummary",
         r_function: "bootUniSummary (ks::kde, KernSmooth::dpik)",
         check: boot_uni_summary::check_bootunisummary,
+    },
+    Family {
+        name: "selectogive",
+        r_function: "select_ogive",
+        check: selectivity::check_selectogive,
     },
 ];
 
@@ -508,6 +517,9 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::RobustRegressionNoPoints => {
             r_message.contains("missing value where TRUE/FALSE needed")
         }
+        Error::UnknownSelectionCurve(name) => r_message.contains(&format!(
+            "{name} not recognised, possible curve types are"
+        )),
         _ => false,
     }
 }
