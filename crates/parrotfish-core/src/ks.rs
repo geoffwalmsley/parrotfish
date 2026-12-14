@@ -3,13 +3,16 @@
 //! bandwidth matrix `Hpi(x, nstage = 1)` ([`hpi`]) and the density at the data,
 //! `kde(x, H, eval.points = x)` ([`kde_at_data`]).
 //!
-//! Only the path `bootKde` takes is ported: 3 to 5 parameters (TropFishR's `Linf`, `K` and
-//! `t_anchor`, and `C` and `ts` when seasonalised), no derivatives (`deriv.order = 0`), and the
-//! exact estimators. With these, `Hpi` pre-spheres the data (`pre = "sphere"`), takes the
-//! scalar pilot `"dscalar"` (Chacon and Duong 2010) for the fourth-order density derivative
-//! functional, and minimises the plug-in estimate of the AMISE with `optim(method = "BFGS")`
-//! ([`crate::roptim::optim_bfgs`]). `ks` bins the data instead for more than 1000 rows of 2 to
-//! 4 columns (`default.bflag`): that is not ported (`Error::BinnedKdeNotPorted`).
+//! Only the path `bootKde` takes is ported: 3 or 5 parameters (TropFishR's `Linf`, `K` and
+//! `t_anchor`, and `C` and `ts` when seasonalised) and no derivatives (`deriv.order = 0`).
+//! With these, `Hpi` pre-spheres the data (`pre = "sphere"`), takes the scalar pilot
+//! `"dscalar"` (Chacon and Duong 2010) for the fourth-order density derivative functional, and
+//! minimises the plug-in estimate of the AMISE with `optim(method = "BFGS")`
+//! ([`crate::roptim::optim_bfgs`]). For more than 1000 rows of 3 columns `ks` bins
+//! (`default.bflag`): the functional and the density come from the counts of a grid of 31
+//! points a dimension (`binning`, `kdde.binned.nd`, `symconv.nd` with R's `fft()`), and the
+//! density at the data is interpolated on that grid (`predict.kde`). With 5 columns `Hpi` does
+//! not bin and `kde` stops. 4 columns, which `bootSummary` never has, are not ported.
 //!
 //! The functions follow ks's R code line by line, with its names, and R's arithmetic
 //! ([`crate::rlinalg`], [`crate::rnum`]). The singular value and eigen decompositions are not
@@ -22,7 +25,8 @@ use crate::rlinalg::{
 };
 use crate::rnum;
 use crate::roptim::{BfgsControl, optim_bfgs};
-use crate::rstats::fft::{complex_mul, fft_pow2, fft_real};
+use crate::rstats::fft::{complex_mul, fft_array, fft_pow2, fft_real};
+use crate::rstats::gamma::gammafn;
 use crate::rstats::normal::dnorm;
 
 /// Why the kernel density could not be estimated.
@@ -116,23 +120,34 @@ fn hpi_sphere(x: &Matrix) -> KsResult<(Matrix, Matrix)> {
 pub(crate) fn hpi(x: &Matrix) -> KsResult<Matrix> {
     let n = x.nrow;
     let d = x.ncol;
-    assert!((3..=5).contains(&d), "ks::Hpi is ported for 3 to 5 columns");
+    assert!(d == 3 || d == 5, "ks::Hpi is ported for 3 and 5 columns");
     // if (missing(binned)) binned <- default.bflag(d=d,n=n); if (d > 4) binned <- FALSE
-    if default_bflag(d, n) && d <= 4 {
-        return Err(KsFailure::NotPorted(Error::BinnedKdeNotPorted {
-            nresamp: n,
-            d,
-        }));
-    }
+    let binned = default_bflag(d, n) && d <= 4;
     // pilot: d==2 & r==0 gives "samse", else "dscalar"; pre = "sphere"
     let (x_star, s12) = hpi_sphere(x)?;
 
+    // if (binned): bin.par <- binning(x=x, bgridsize=bgridsize, H=H.max) is not used by the
+    // dscalar pilot, and could only stop (seq()) for bounds that are not finite, where
+    // pre.sphere's chol() has stopped already; bin.par.star is binning(x=x.star, H=H.max.star)
+    let bin_par_star = if binned {
+        let h_max_star = var(&x_star).scale(h_max_factor(d, n));
+        let h: Vec<f64> = (0..d).map(|i| h_max_star.get(i, i).sqrt()).collect();
+        Some(binning(&x_star, &h, BGRIDSIZE_3D)?)
+    } else {
+        None
+    };
+
     // g2r4 <- gdscalar(x=x.star, r=r, n=n, d=d, verbose=verbose, nstage=nstage, binned=binned)
+    // (nstage = 1 does not bin)
     let g2r4 = gdscalar(&x_star)?;
     // G2r4 <- g2r4^2 * diag(d)
     let g2 = Matrix::identity(d).scale(g2r4 * g2r4);
-    // vecPsi2r4 <- kfe(x=x.star, G=G2r4, binned=binned, deriv.order=2*r+4, deriv.vec=TRUE, ...)
-    let vec_psi4 = kfe4(&x_star, &g2)?;
+    // vecPsi2r4 <- kfe(x=x.star, G=G2r4, binned=binned, deriv.order=2*r+4, deriv.vec=TRUE,
+    //                  add.index=FALSE, bin.par=bin.par.star)
+    let vec_psi4 = match &bin_par_star {
+        Some(bin_par) => kfe4_binned(&x_star, &g2, bin_par)?,
+        None => kfe4(&x_star, &g2)?,
+    };
     // Hstart <- Hns(x=x.star, deriv.order=r)
     let hstart = hns(&x_star);
 
@@ -172,6 +187,22 @@ pub(crate) fn hpi(x: &Matrix) -> KsResult<Matrix> {
     let h = matmul(&a, &a);
     // H <- S12 %*% H %*% S12 (back-transform)
     Ok(matmul(&matmul(&s12, &h), &s12))
+}
+
+/// The factor of `var(x)` in `Hpi`'s `H.max` and `H.max.star`, for `deriv.order = 0`:
+/// `(((d+8)^((d+6)/2)*pi^(d/2)*RKr)/(16*(d+2)*n*gamma(d/2+4)))^(2/(d+4))`, with `RKr <-
+/// nu(r=0, diag(d))*2^(-d-r)*pi^(-d/2)`. `nu(r = 0, A)` is 1: its loop `for(p in 1:r)` runs over
+/// `1:0` but only fills `tr.vec`, and it returns `factorial(0)*2^0*nu.val[1]`.
+fn h_max_factor(d: usize, n: usize) -> f64 {
+    use std::f64::consts::PI;
+    #[allow(clippy::cast_precision_loss)] // small counts
+    let (df, nf) = (d as f64, n as f64);
+    let rkr = 1.0 * rnum::pow(2.0, -df - 0.0) * rnum::pow(PI, -df / 2.0);
+    rnum::pow(
+        (rnum::pow(df + 8.0, (df + 6.0) / 2.0) * rnum::pow(PI, df / 2.0) * rkr)
+            / (16.0 * (df + 2.0) * nf * gammafn(df / 2.0 + 4.0)),
+        2.0 / (df + 4.0),
+    )
 }
 
 /// `pre.sphere(x)` (`R/prelim.R`): `S <- var(x)`, `Sinv12 <- matrix.sqrt(chol2inv(chol(S)))`,
@@ -563,7 +594,7 @@ fn kfe4(x: &Matrix, sigma: &Matrix) -> KsResult<Vec<f64>> {
 ///
 /// For more than 1000 rows `ks.defaults` bins: with more than 4 columns `kde` stops ("Binned
 /// estimation for d>4 not implemented. Set binned=FALSE for exact estimation."), which is
-/// R's; with fewer it is not ported.
+/// R's; with 3 it is the binned estimate interpolated at the data ([`kde_binned_at_data`]).
 pub(crate) fn kde_at_data(x: &Matrix, h: &Matrix) -> KsResult<Vec<f64>> {
     let n = x.nrow;
     let d = x.ncol;
@@ -571,10 +602,8 @@ pub(crate) fn kde_at_data(x: &Matrix, h: &Matrix) -> KsResult<Vec<f64>> {
         if d > 4 {
             return Err(KsFailure::R(BINNED_D4.into()));
         }
-        return Err(KsFailure::NotPorted(Error::BinnedKdeNotPorted {
-            nresamp: n,
-            d,
-        }));
+        assert!(d == 3, "ks's binned kde is ported for 3 columns");
+        return kde_binned_at_data(x, h);
     }
     #[allow(clippy::cast_precision_loss)] // small counts
     let prop = 1.0 / n as f64;
@@ -745,6 +774,448 @@ fn symconv_1d(keval: &[f64], gcounts: &[f64]) -> Vec<f64> {
     (nk - 1..nk - 1 + m).map(|j| conv[2 * j] / p).collect()
 }
 
+/// `default.bgridsize(3)` (`R/binning.R`): the binning grid of `Hpi` and `kde` for 3 columns,
+/// 31 points a dimension (`ks.defaults` gives `kde` this too: `bgridsize` and `gridsize` are
+/// missing, so `bgridsize <- default.bgridsize(d)`).
+const BGRIDSIZE_3D: usize = 31;
+
+/// `seq(a, b, length = m)` of `binning`, with `seq()`'s stops for bounds that are not finite
+/// (NaN from `min()` and `max()` as well).
+fn grid_seq(lo: f64, hi: f64, m: usize) -> KsResult<Vec<f64>> {
+    if lo.is_nan() || hi.is_nan() || !lo.is_finite() {
+        return Err(KsFailure::R("'from' must be a finite number".into()));
+    }
+    if !hi.is_finite() {
+        return Err(KsFailure::R("'to' must be a finite number".into()));
+    }
+    // a <- sapply(range.x, min); b <- sapply(range.x, max)
+    let (a, b) = (lo.min(hi), lo.max(hi));
+    let m = u32::try_from(m).expect("small grids");
+    Ok(rnum::seq_length_out(a, b, m))
+}
+
+/// The linear binning of 3 columns: `bin.par`'s `counts` (an `M1 x M2 x M3` array, the first
+/// index fastest, as R stores it) and `eval.points`.
+#[derive(Debug, Clone, PartialEq)]
+struct BinPar3 {
+    counts: Vec<f64>,
+    eval_points: [Vec<f64>; 3],
+}
+
+/// `binning(x, H, bgridsize = rep(m, 3))` (`R/binning.R`) of 3 columns, with `h <-
+/// sqrt(diag(H))` given as `h`, `supp = 3.7` and weights 1: the grid from `min(x[,i]) -
+/// supp*h[i]` to `max(x[,i]) + supp*h[i]` in each dimension, and `linbin3D.ks`, ks's
+/// `massdist3d` (`src/ks.c`).
+fn binning(x: &Matrix, h: &[f64], m: usize) -> KsResult<BinPar3> {
+    assert_eq!(x.ncol, 3, "binning is ported for 3 columns");
+    let supp = 3.7;
+    let mut eval_points: [Vec<f64>; 3] = Default::default();
+    for (i, points) in eval_points.iter_mut().enumerate() {
+        let col = x.column(i);
+        // min() and max() of a column: NaN if any value is NaN
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &v in col {
+            if v.is_nan() {
+                (lo, hi) = (f64::NAN, f64::NAN);
+                break;
+            }
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        // range.x[[i]] <- c(min(x[,i]) - supp*h[i], max(x[,i]) + supp*h[i])
+        *points = grid_seq(lo - supp * h[i], hi + supp * h[i], m)?;
+    }
+    let counts = massdist3d(x, &eval_points);
+    Ok(BinPar3 {
+        counts,
+        eval_points,
+    })
+}
+
+/// The grid positions of `massdist3d` and `interp3d` (`src/ks.c`): `xpos = (x - a) / xdelta`,
+/// `ix = floor(xpos)` (C's conversion to `int`) and `fx = xpos - ix`.
+#[allow(clippy::cast_possible_truncation)] // C's (int) of floor()
+fn grid_pos(x: f64, a: f64, xdelta: f64) -> (i64, f64) {
+    let xpos = (x - a) / xdelta;
+    let ix = xpos.floor() as i64;
+    #[allow(clippy::cast_precision_loss)]
+    let fx = xpos - ix as f64;
+    (ix, fx)
+}
+
+/// The first and last points of each dimension of the grid, its size and `xdelta = (b - a) /
+/// (M - 1)`.
+#[allow(clippy::cast_precision_loss)] // small grids
+fn grid_frame(gpoints: &[Vec<f64>; 3]) -> ([f64; 3], [usize; 3], [f64; 3]) {
+    let a = [gpoints[0][0], gpoints[1][0], gpoints[2][0]];
+    let mm = [gpoints[0].len(), gpoints[1].len(), gpoints[2].len()];
+    let xdelta = [0, 1, 2].map(|i| (gpoints[i][mm[i] - 1] - a[i]) / (mm[i] - 1) as f64);
+    (a, mm, xdelta)
+}
+
+/// Where `massdist3d` and `interp3d` place a point in one dimension: in the grid's interior
+/// (`ixmin <= ix <= ixmax`, both neighbours), on its last point (`ix == ixmax + 1`, that one
+/// only), or nowhere (outside: no `ix == -1` case in 3 dimensions, unlike `massdist1d`).
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Inside,
+    Last,
+    Out,
+}
+
+fn side(ix: i64, m: usize) -> Side {
+    #[allow(clippy::cast_possible_wrap)] // small grids
+    let ixmax = m as i64 - 2;
+    if (0..=ixmax).contains(&ix) {
+        Side::Inside
+    } else if ix == ixmax + 1 {
+        Side::Last
+    } else {
+        Side::Out
+    }
+}
+
+/// ks's `massdist3d` (`src/ks.c`) with weights 1: each point with three finite coordinates
+/// gives `wi*(1-fx1)*(1-fx2)*(1-fx3)` (and so on) to the 8 corners of its cell, or to the
+/// corners that exist when it lies on the grid's last point in a dimension; points outside
+/// are dropped. The products in C's order, left to right.
+#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)] // indices checked by side()
+fn massdist3d(x: &Matrix, gpoints: &[Vec<f64>; 3]) -> Vec<f64> {
+    let (a, mm, xdelta) = grid_frame(gpoints);
+    let mut est = vec![0.0; mm[0] * mm[1] * mm[2]];
+    let wi = 1.0;
+    for row in 0..x.nrow {
+        let xi = [x.get(row, 0), x.get(row, 1), x.get(row, 2)];
+        if !xi.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let pos = [0, 1, 2].map(|k| grid_pos(xi[k], a[k], xdelta[k]));
+        let sides = [0, 1, 2].map(|k| side(pos[k].0, mm[k]));
+        if sides.contains(&Side::Out) {
+            continue;
+        }
+        let (ix1, ix2, ix3) = (pos[0].0 as usize, pos[1].0 as usize, pos[2].0 as usize);
+        let (fx1, fx2, fx3) = (pos[0].1, pos[1].1, pos[2].1);
+        let at = |i1: usize, i2: usize, i3: usize| i3 * mm[0] * mm[1] + i2 * mm[0] + i1;
+        // the corners in C's order; a corner one past the last point is not reached
+        let inside = sides.map(|s| s == Side::Inside);
+        est[at(ix1, ix2, ix3)] += wi * (1.0 - fx1) * (1.0 - fx2) * (1.0 - fx3);
+        if inside[0] {
+            est[at(ix1 + 1, ix2, ix3)] += wi * fx1 * (1.0 - fx2) * (1.0 - fx3);
+        }
+        if inside[1] {
+            est[at(ix1, ix2 + 1, ix3)] += wi * (1.0 - fx1) * fx2 * (1.0 - fx3);
+        }
+        if inside[0] && inside[1] {
+            est[at(ix1 + 1, ix2 + 1, ix3)] += wi * fx1 * fx2 * (1.0 - fx3);
+        }
+        if inside[2] {
+            est[at(ix1, ix2, ix3 + 1)] += wi * (1.0 - fx1) * (1.0 - fx2) * fx3;
+        }
+        if inside[0] && inside[2] {
+            est[at(ix1 + 1, ix2, ix3 + 1)] += wi * fx1 * (1.0 - fx2) * fx3;
+        }
+        if inside[1] && inside[2] {
+            est[at(ix1, ix2 + 1, ix3 + 1)] += wi * (1.0 - fx1) * fx2 * fx3;
+        }
+        if inside[0] && inside[1] && inside[2] {
+            est[at(ix1 + 1, ix2 + 1, ix3 + 1)] += wi * fx1 * fx2 * fx3;
+        }
+    }
+    est
+}
+
+/// ks's `interp3d` (`src/ks.c`), which `predict.kde` calls through `grid.interp` and
+/// `grid.interp.3d` (`R/kde.R`) on the uniform grid of `binning` (`seq(..., length = m)`,
+/// whose differences `all.equal` finds equal): the trilinear interpolation of `fun` at each row
+/// of `x`, the 8 terms (or those of the corners that exist on the grid's last point) added
+/// left to right; 0 outside the grid and for coordinates that are not finite.
+#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)] // indices checked by side()
+fn interp3d(x: &Matrix, gpoints: &[Vec<f64>; 3], fun: &[f64]) -> Vec<f64> {
+    let (a, mm, xdelta) = grid_frame(gpoints);
+    (0..x.nrow)
+        .map(|row| {
+            let xi = [x.get(row, 0), x.get(row, 1), x.get(row, 2)];
+            if !xi.iter().all(|v| v.is_finite()) {
+                return 0.0;
+            }
+            let pos = [0, 1, 2].map(|k| grid_pos(xi[k], a[k], xdelta[k]));
+            let sides = [0, 1, 2].map(|k| side(pos[k].0, mm[k]));
+            if sides.contains(&Side::Out) {
+                return 0.0;
+            }
+            let (ix1, ix2, ix3) = (pos[0].0 as usize, pos[1].0 as usize, pos[2].0 as usize);
+            let (fx1, fx2, fx3) = (pos[0].1, pos[1].1, pos[2].1);
+            let f = |i1: usize, i2: usize, i3: usize| fun[i3 * mm[0] * mm[1] + i2 * mm[0] + i1];
+            let inside = sides.map(|s| s == Side::Inside);
+            // est[i] = fun[...]*(1-fx1)*(1-fx2)*(1-fx3) + ..., the terms of C's expression
+            let mut est = f(ix1, ix2, ix3) * (1.0 - fx1) * (1.0 - fx2) * (1.0 - fx3);
+            if inside[0] {
+                est += f(ix1 + 1, ix2, ix3) * fx1 * (1.0 - fx2) * (1.0 - fx3);
+            }
+            if inside[1] {
+                est += f(ix1, ix2 + 1, ix3) * (1.0 - fx1) * fx2 * (1.0 - fx3);
+            }
+            if inside[0] && inside[1] {
+                est += f(ix1 + 1, ix2 + 1, ix3) * fx1 * fx2 * (1.0 - fx3);
+            }
+            if inside[2] {
+                est += f(ix1, ix2, ix3 + 1) * (1.0 - fx1) * (1.0 - fx2) * fx3;
+            }
+            if inside[0] && inside[2] {
+                est += f(ix1 + 1, ix2, ix3 + 1) * fx1 * (1.0 - fx2) * fx3;
+            }
+            if inside[1] && inside[2] {
+                est += f(ix1, ix2 + 1, ix3 + 1) * (1.0 - fx1) * fx2 * fx3;
+            }
+            if inside[0] && inside[1] && inside[2] {
+                est += f(ix1 + 1, ix2 + 1, ix3 + 1) * fx1 * fx2 * fx3;
+            }
+            est
+        })
+        .collect()
+}
+
+/// The unique derivatives of order `r` in the order `dmvnorm.deriv(..., deriv.vec = FALSE)`
+/// gives them (`unique(ind.mat)`, `ind.mat` built by `Ksum`: the first index slowest), and for
+/// each of the `d^r` derivatives its position in that list (`which.mat`).
+fn minimal_derivatives(d: usize, r: usize) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let mut minimal: Vec<Vec<usize>> = Vec::new();
+    let mut rep = Vec::new();
+    for counts in derivative_counts(d, r) {
+        let s = minimal
+            .iter()
+            .position(|m| *m == counts)
+            .unwrap_or_else(|| {
+                minimal.push(counts);
+                minimal.len() - 1
+            });
+        rep.push(s);
+    }
+    (minimal, rep)
+}
+
+/// `dmvnorm.deriv(x, mu = 0, Sigma, deriv.order = r, deriv.vec = FALSE)` (`R/normal.R`, with
+/// `dmvnorm.deriv.unique`) for `r = 0` or an even `r`: one column per unique derivative
+/// ([`minimal_derivatives`]), `phi * (hmnew[, label] * (-1)^r)`. `Ginv <-
+/// chol2inv(chol(Sigma))` comes first and can stop, for `r = 0` as well.
+fn dmvnorm_deriv_minimal(x: &Matrix, sigma: &Matrix, r: usize) -> KsResult<Vec<Vec<f64>>> {
+    let d = x.ncol;
+    let ginv = chol_inv(sigma)?;
+    // phi <- dmvnorm(x, mean = rep(0, d), sigma = Sigma)
+    let zero = vec![0.0; d];
+    if r == 0 {
+        return Ok(vec![dmvnorm(x, &zero, sigma)]);
+    }
+    assert!(r.is_multiple_of(2), "even derivatives only");
+    // arg <- x %*% Ginv, then the recursion
+    let arg = matmul(x, &ginv);
+    let (hmnew, udind1) = hermite_unique(&arg, &ginv, r);
+    let phi = dmvnorm(x, &zero, sigma);
+    let (minimal, _) = minimal_derivatives(d, r);
+    Ok(minimal
+        .iter()
+        .map(|counts| {
+            let counts: Vec<i64> = counts
+                .iter()
+                .map(|&c| i64::try_from(c).unwrap_or(0))
+                .collect();
+            let label = udind1
+                .iter()
+                .position(|u| *u == counts)
+                .expect("every derivative has a unique index");
+            // deriv.vector <- hmnew[,dlabs] * (-1)^rowSums(dind), which is 1 for an even r
+            (0..x.nrow)
+                .map(|i| phi[i] * (hmnew.get(i, label) * 1.0))
+                .collect()
+        })
+        .collect())
+}
+
+/// `kdde.binned.nd(H, deriv.order = r, bin.par)` (`R/kdde.R`) of 3 columns: the binned
+/// estimate on the grid of each unique derivative of order `r` (one for `r = 0`), in the order
+/// of [`minimal_derivatives`].
+///
+/// 1. `n <- sum(bin.par$counts)`; `delta <- (b-a)/(M-1)`; `lambda <-
+///    max(sqrt(abs(svd(H)$d)))`; `L <- pmin(ceiling((4+r)*lambda/delta), M-1)`; `N <- 2*L-1`.
+///    The singular values of the symmetric positive definite `H` are its eigenvalues
+///    ([`sym_eigen`], not LAPACK's: only `ceiling()` of them is used).
+/// 2. `xgrid <- expand.grid(delta[1]*grid1, delta[2]*grid2, delta[3]*grid3)`, `gridk <-
+///    seq(-(L[k]-1), L[k]-1)`, in blocks of `block.indices(1, nrow(xgrid), ...)`: `1e6` rows
+///    for `r = 0`, `1e5` for `d^r < 3^7`, `1e4` otherwise.
+/// 3. Per block, `keval <- dmvnorm.deriv(xgrid[block,], 0, H, r, deriv.vec = FALSE)/n`; per
+///    unique derivative, `symconv.nd(array(keval[,s], dim = N), bin.par$counts)`, added to the
+///    sum over the blocks. With more than one block, `array()` recycles the block's values to
+///    `prod(N)`, as R does.
+///
+/// R warns when `min(L) <= 1` ("Binning grid may be too coarse for current (small) bandwidth
+/// ..."); the warning is not reproduced, the estimate is.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn kdde_binned_nd(h: &Matrix, r: usize, bin_par: &BinPar3) -> KsResult<Vec<Vec<f64>>> {
+    let d = 3;
+    let n = rnum::sum(bin_par.counts.iter().copied());
+    // a <- sapply(eval.points, min); b <- sapply(eval.points, max); M; delta <- (b-a)/(M-1)
+    let mm: [usize; 3] = [0, 1, 2].map(|i| bin_par.eval_points[i].len());
+    let delta: [f64; 3] = [0, 1, 2].map(|i| {
+        let p = &bin_par.eval_points[i];
+        let a = p.iter().copied().fold(f64::INFINITY, f64::min);
+        let b = p.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (b - a) / (mm[i] - 1) as f64
+    });
+    // lambda <- max(sqrt(abs(svd(H)$d)))
+    let (ei, _) = sym_eigen(h);
+    let lambda = ei
+        .iter()
+        .map(|e| e.abs().sqrt())
+        .fold(f64::NEG_INFINITY, f64::max);
+    // L <- pmin(ceiling((4+r)*lambda/delta), M-1); seq(-(L-1), L-1) stops on NaN
+    let mut l = [0_usize; 3];
+    for i in 0..d {
+        let li = ((4.0 + r as f64) * lambda / delta[i]).ceil();
+        if li.is_nan() {
+            return Err(KsFailure::R("'from' must be a finite number".into()));
+        }
+        // lambda > 0 for the positive definite H of Hpi and kde, so L >= 1 (the max() only
+        // keeps 2L - 1 an index)
+        l[i] = li.min((mm[i] - 1) as f64).max(1.0) as usize;
+    }
+    let nn: [usize; 3] = l.map(|li| 2 * li - 1);
+    let ngrid = nn[0] * nn[1] * nn[2];
+    // xgrid: expand.grid, the first column fastest; gridk[j] = -(L-1) + j
+    let coord = |k: usize, j: usize| delta[k] * (j as f64 - (l[k] as f64 - 1.0));
+
+    // block.indices(1, nrow(xgrid), d, r, diff = FALSE, block.limit): npergroup = block.limit
+    let block_limit: usize = if r == 0 {
+        1_000_000
+    } else if d.pow(u32::try_from(r).unwrap_or(u32::MAX)) >= 3_usize.pow(7) {
+        10_000
+    } else {
+        100_000
+    };
+    let nderiv = if r == 0 {
+        1
+    } else {
+        minimal_derivatives(d, r).0.len()
+    };
+    let mut est_list = vec![vec![0.0; bin_par.counts.len()]; nderiv];
+    let mut start = 0;
+    while start < ngrid {
+        let end = (start + block_limit).min(ngrid);
+        let mut xblock = Matrix::zeros(end - start, d);
+        for (row, q) in (start..end).enumerate() {
+            let js = [q % nn[0], (q / nn[0]) % nn[1], q / (nn[0] * nn[1])];
+            for (k, &jk) in js.iter().enumerate() {
+                xblock.set(row, k, coord(k, jk));
+            }
+        }
+        // keval <- dmvnorm.deriv(...)$deriv/n
+        let keval = dmvnorm_deriv_minimal(&xblock, h, r)?;
+        for (s, col) in keval.iter().enumerate() {
+            // kevals <- array(keval[,s], dim=N): recycled to prod(N)
+            let kevals: Vec<f64> = (0..ngrid).map(|q| col[q % col.len()] / n).collect();
+            let est_temp = symconv_nd(&kevals, nn, &bin_par.counts, mm);
+            // est.list[[j]] <- est.list[[j]] + est[[j]]
+            for (e, t) in est_list[s].iter_mut().zip(est_temp) {
+                *e += t;
+            }
+        }
+        start = end;
+    }
+    Ok(est_list)
+}
+
+/// ks's `symconv.nd(keval, gcounts, d = 3)` (`R/binning.R`): the discrete convolution of the
+/// kernel values (an `N1 x N2 x N3` array) with the grid counts (`M1 x M2 x M3`) by R's
+/// `fft()` of arrays zero-padded to `P = 2^ceiling(log2(M + N))` in each dimension, the counts
+/// placed from `L <- round(dim(keval)/2)+1` (R's `round()`, half to even, as in
+/// [`symconv_1d`]), and `Re(fft(K*C, inverse=TRUE)/prod(P))[N:(N+M-1), ...]`.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn symconv_nd(keval: &[f64], nn: [usize; 3], gcounts: &[f64], mm: [usize; 3]) -> Vec<f64> {
+    // L <- round(dim(keval)/2)+1
+    let l: [usize; 3] = nn.map(|n| (rnum::round(n as f64 / 2.0, 0.0) + 1.0) as usize);
+    // P <- 2^(ceiling(log2(M + N)))
+    let pf: [f64; 3] = [0, 1, 2].map(|i| rnum::pow(2.0, ((mm[i] + nn[i]) as f64).log2().ceil()));
+    let p: [usize; 3] = pf.map(|v| v as usize);
+    let total = p[0] * p[1] * p[2];
+    let at = |i: usize, j: usize, k: usize| i + p[0] * (j + p[1] * k);
+    // keval.zeropad[1:N[1], 1:N[2], 1:N[3]] <- keval (complex: imaginary parts 0)
+    let mut kz = vec![0.0; 2 * total];
+    for k in 0..nn[2] {
+        for j in 0..nn[1] {
+            for i in 0..nn[0] {
+                kz[2 * at(i, j, k)] = keval[i + nn[0] * (j + nn[1] * k)];
+            }
+        }
+    }
+    // gcounts.zeropad[L[1]:(L[1]+M[1]-1), ...] <- gcounts
+    let mut gz = vec![0.0; 2 * total];
+    for k in 0..mm[2] {
+        for j in 0..mm[1] {
+            for i in 0..mm[0] {
+                gz[2 * at(l[0] - 1 + i, l[1] - 1 + j, l[2] - 1 + k)] =
+                    gcounts[i + mm[0] * (j + mm[1] * k)];
+            }
+        }
+    }
+    // K <- fft(keval.zeropad); C <- fft(gcounts.zeropad)
+    fft_array(&mut kz, &p, false);
+    fft_array(&mut gz, &p, false);
+    // Re(fft(K*C, inverse=TRUE)/prod(P)): the real part of z / (prod(P) + 0i) is Re(z) /
+    // prod(P), a power of two (prod() is exact)
+    let mut conv = complex_mul(&kz, &gz);
+    fft_array(&mut conv, &p, true);
+    let prod_p = pf[0] * pf[1] * pf[2];
+    let mut out = Vec::with_capacity(mm[0] * mm[1] * mm[2]);
+    for k in 0..mm[2] {
+        for j in 0..mm[1] {
+            for i in 0..mm[0] {
+                out.push(conv[2 * at(nn[0] - 1 + i, nn[1] - 1 + j, nn[2] - 1 + k)] / prod_p);
+            }
+        }
+    }
+    out
+}
+
+/// `kfe(x, G, deriv.order = 4, binned = TRUE, bin.par, deriv.vec = TRUE, add.index = FALSE)`
+/// (`R/kfe.R`), through the binned branch of `dmvnorm.deriv.sum` (`R/normal.R`): `est <-
+/// kdde.binned(x, bin.par, H = Sigma, deriv.order = 4)$estimate` ([`kdde_binned_nd`]: one
+/// estimate per unique derivative, repeated for each of the `d^4`), `sumval[j] <-
+/// sum(bin.par$counts * n * est[[j]])` with `n <- nrow(x)`, then `sumval/n^2`.
+fn kfe4_binned(x: &Matrix, sigma: &Matrix, bin_par: &BinPar3) -> KsResult<Vec<f64>> {
+    let r = 4;
+    let est = kdde_binned_nd(sigma, r, bin_par)?;
+    #[allow(clippy::cast_precision_loss)] // small counts
+    let nf = x.nrow as f64;
+    let sums: Vec<f64> = est
+        .iter()
+        .map(|e| rnum::sum(bin_par.counts.iter().zip(e).map(|(&c, &v)| c * nf * v)))
+        .collect();
+    let (_, rep) = minimal_derivatives(x.ncol, r);
+    Ok(rep.iter().map(|&s| sums[s] / (nf * nf)).collect())
+}
+
+/// `ks::kde(x, H, eval.points = x)` (`R/kde.R`) for more than 1000 rows of 3 columns, binned:
+/// `truncate.grid` without `xmin` and `xmax` keeps every row; `kdde.binned(x, H, bgridsize =
+/// rep(31, 3), deriv.order = 0)`: `binning(x, H = diag(diag(H)), supp = 3.7)` (`h <-
+/// sqrt(diag(H))`) and [`kdde_binned_nd`]; then `predict(fhat, x = eval.points)`, the
+/// trilinear interpolation on the grid ([`interp3d`]).
+fn kde_binned_at_data(x: &Matrix, h: &Matrix) -> KsResult<Vec<f64>> {
+    // Hd <- diag(diag(H)); binning(..., H = Hd): h <- sqrt(diag(H))
+    let hd: Vec<f64> = (0..x.ncol).map(|i| h.get(i, i).sqrt()).collect();
+    let bin_par = binning(x, &hd, BGRIDSIZE_3D)?;
+    let mut est = kdde_binned_nd(h, 0, &bin_par)?;
+    // fhat$estimate <- fhat.grid$estimate[[1]]; predict(fhat, x = eval.points)
+    Ok(interp3d(x, &bin_par.eval_points, &est.swap_remove(0)))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::float_cmp)]
@@ -829,13 +1300,119 @@ mod tests {
             *v = (k * 0.618_033_988_75).fract() + (k * 0.1).sin();
         }
         assert_eq!(hpi_kde_at_data(&x), Err(KsFailure::R(BINNED_D4.into())));
-        let x = Matrix::zeros(1001, 3);
-        assert!(matches!(
-            hpi(&x),
-            Err(KsFailure::NotPorted(Error::BinnedKdeNotPorted {
-                nresamp: 1001,
-                d: 3
-            }))
-        ));
+    }
+
+    #[test]
+    fn h_max_factor_is_r_s() {
+        // R: d <- 3; n <- 1100; RKr <- ks:::nu(r=0, diag(d))*2^(-d)*pi^(-d/2);
+        // (((d+8)^((d+6)/2)*pi^(d/2)*RKr)/(16*(d+2)*n*gamma(d/2+4)))^(2/(d+4))
+        assert_eq!(h_max_factor(3, 1100), 0.150_347_590_907_570_33);
+    }
+
+    /// The grid 0, 1, 2 in each of 3 dimensions.
+    fn grid012() -> [Vec<f64>; 3] {
+        [
+            vec![0.0, 1.0, 2.0],
+            vec![0.0, 1.0, 2.0],
+            vec![0.0, 1.0, 2.0],
+        ]
+    }
+
+    fn rows(r: &[[f64; 3]]) -> Matrix {
+        let cols: Vec<Vec<f64>> = (0..3).map(|j| r.iter().map(|p| p[j]).collect()).collect();
+        Matrix::from_columns(&cols)
+    }
+
+    #[test]
+    fn massdist3d_bins_by_hand() {
+        let at = |i: usize, j: usize, k: usize| i + 3 * j + 9 * k;
+        let x = rows(&[
+            // interior: ix = (0, 0, 1), fx = (1/4, 1/2, 0)
+            [0.25, 0.5, 1.0],
+            // on the last point of the first dimension: only the corners at ix1 = 2
+            [2.0, 0.5, 0.5],
+            // on the grid's last corner: all of it there
+            [2.0, 2.0, 2.0],
+            // below the grid (ix1 = -1): dropped, no ix == -1 case in 3 dimensions
+            [-0.1, 1.0, 1.0],
+            // not finite: dropped
+            [f64::NAN, 1.0, 1.0],
+        ]);
+        let est = massdist3d(&x, &grid012());
+        let mut want = vec![0.0; 27];
+        // (1-1/4)(1-1/2)(1-0) = 3/8 at (0,0,1), 1/8 at (1,0,1), 3/8 at (0,1,1), 1/8 at (1,1,1),
+        // and fx3 = 0 at k = 2
+        want[at(0, 0, 1)] += 0.375;
+        want[at(1, 0, 1)] += 0.125;
+        want[at(0, 1, 1)] += 0.375;
+        want[at(1, 1, 1)] += 0.125;
+        for (j, k) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            want[at(2, j, k)] += 0.25;
+        }
+        want[at(2, 2, 2)] += 1.0;
+        assert_eq!(est, want);
+    }
+
+    #[test]
+    fn interp3d_interpolates_by_hand() {
+        // f(i, j, k) = i + 10 j + 100 k, which trilinear interpolation reproduces
+        #[allow(clippy::cast_precision_loss)]
+        let fun: Vec<f64> = (0..27)
+            .map(|q| (q % 3) as f64 + 10.0 * ((q / 3) % 3) as f64 + 100.0 * (q / 9) as f64)
+            .collect();
+        let x = rows(&[
+            [0.25, 0.5, 1.0],
+            [2.0, 0.5, 0.5],
+            [2.0, 2.0, 2.0],
+            [-0.1, 1.0, 1.0],
+            [1.0, f64::INFINITY, 1.0],
+        ]);
+        let est = interp3d(&x, &grid012(), &fun);
+        assert_eq!(est, [105.25, 57.0, 222.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn symconv_nd_shifts_the_density_for_an_even_l() {
+        // One count at the centre of a 5 x 5 x 5 grid, the kernel the outer product of k
+        let conv = |k: &[f64]| {
+            let n = k.len();
+            let mut keval = Vec::new();
+            for c in k {
+                for b in k {
+                    for a in k {
+                        keval.push(a * b * c);
+                    }
+                }
+            }
+            let mut counts = vec![0.0; 125];
+            counts[2 + 5 * 2 + 25 * 2] = 1.0;
+            symconv_nd(&keval, [n; 3], &counts, [5; 3])
+        };
+        let peak = |est: &[f64]| {
+            let m = est.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let q = est.iter().position(|&v| (v - m).abs() < 1e-15).unwrap();
+            (q % 5, (q / 5) % 5, q / 25)
+        };
+        // N = 3 (L = 2): round(3/2) is 2, the counts start at L + 1, the peak one point up in
+        // each dimension
+        assert_eq!(peak(&conv(&[0.25, 0.5, 0.25])), (3, 3, 3));
+        // N = 5 (L = 3): round(5/2) is 2, the density centred
+        assert_eq!(peak(&conv(&[0.125, 0.25, 0.5, 0.25, 0.125])), (2, 2, 2));
+    }
+
+    #[test]
+    fn minimal_derivatives_in_ksum_order() {
+        let (minimal, rep) = minimal_derivatives(3, 4);
+        // choose(3 + 4 - 1, 4) unique fourth derivatives, by first appearance
+        assert_eq!(minimal.len(), 15);
+        assert_eq!(
+            minimal[..4],
+            [vec![4, 0, 0], vec![3, 1, 0], vec![3, 0, 1], vec![2, 2, 0]]
+        );
+        assert_eq!(rep.len(), 81);
+        // (1,1,2,1) is (3,1,0), as (1,1,1,2)
+        assert_eq!(rep[3], 1);
+        assert_eq!(rep[80], 14);
+        assert_eq!(minimal[14], vec![0, 0, 4]);
     }
 }

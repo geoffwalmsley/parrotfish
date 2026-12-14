@@ -33,9 +33,9 @@ results or behaviour.
 | `ELEFAN_SA` | `parrotfish_core::elefan::elefan_sa`, `elefan_sa_with` | Ported, without plots and messages | 15/15 reference cases: with GenSA's seed, every score evaluated and every estimate bit-identical to R on x86_64 Linux; on aarch64 macOS 5 runs part from R's path (`PATH`). Accepted by outcome over 60 R runs (see "ELEFAN_SA", "Acceptance") |
 | `lfqResample` | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` | Ported (`sampSize`, `boot`'s seeds; not `lfq$raising`) | 15/15 reference cases (10840 values); every resampled count and generator state bit-identical to R |
 | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample`; the summary `ElefanGaBoot::summary` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max`) and the summary (`maxDen`, `median`, `CI`, `multiCI`, `bootSummary` below), without `outfile` and the cluster | 10/10 reference cases (43216 values): each resample's data, estimates, generations and generator state, and the summary's `maxDen` and `multiCI`, bit-identical to R; `phiL`, `Rn_max`, `median` and `CI` bit-identical but 6 `phiL` (1 ulp, `log10`) on aarch64 macOS |
-| `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, but for more than 1000 resamples without seasonality, where ks bins (`BinnedKdeNotPorted`, #71) | 12/12 reference cases (5569 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median` and `CI` bit-identical but 5 `phiL` (1 ulp, `log10`) on aarch64 macOS; the bandwidth matrix and the densities within 2.2e-12 (`KDE`) |
-| ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 to 5 columns, no derivatives, unbinned) | Through `bootSummary`'s cases (`KDE` tier) |
-| ks 1.15.3's univariate `kde(x)` (binned, on its grid of 401) with KernSmooth 2.23-26's `dpik`; R's `fft()` (stats) | `parrotfish_core::boot::kde_1d`; `kernsmooth` and `rstats::fft` (crate-private) | Ported: the path `bootUniSummary` takes (no derivatives, default grid, `binned = TRUE`); `fft()` for lengths that are powers of two | Through `bootUniSummary`'s cases: bandwidth, grid and density bit-identical to R on x86_64 Linux |
+| `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 13/13 reference cases (8908 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median` and `CI` bit-identical but 7 `phiL` (1 or 2 ulp, `log10`) on aarch64 macOS; the bandwidth matrix and the densities within 5.9e-12 (`KDE`) |
+| ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 or 5 columns, no derivatives; exact, and binned for more than 1000 rows of 3 columns) | Through `bootSummary`'s cases (`KDE` tier) |
+| ks 1.15.3's univariate `kde(x)` (binned, on its grid of 401) with KernSmooth 2.23-26's `dpik`; R's `fft()` (stats) | `parrotfish_core::boot::kde_1d`; `kernsmooth` and `rstats::fft` (crate-private) | Ported: the path `bootUniSummary` takes (no derivatives, default grid, `binned = TRUE`); `fft()` of vectors and arrays whose dimensions are powers of two | Through `bootUniSummary`'s and `bootSummary`'s cases: bandwidth, grid and density bit-identical to R on x86_64 Linux; `fft()` of arrays by unit tests against R |
 | `bootUniSummary` (internal) | `parrotfish_core::boot::boot_uni_summary`, `BootUniSummary` | Ported: `maxDen` (the mode of `ks::kde()`), `median`, `CI` | 16/16 reference cases (9701 values); every value bit-identical to R on x86_64 Linux, 9616/9701 on aarch64 macOS (85 densities of one case within 4.3e-13, relative: `KDE`) |
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6258/6291 on aarch64 macOS (the rest within 2.7e-15; `maxDen` of 8 of the 42 summaries from R's resamples, see "Kernel density") |
@@ -76,7 +76,7 @@ crates/
     src/ga.rs                 ga, GaRun: GA 3.2.5's genetic algorithm (ga.R and its C++ operators), whole or a generation at a time
     src/roptim.rs             optimize (Brent_fmin) and optim_bfgs (vmmin): R's optimisers
     src/rlinalg.rs            R's dense linear algebra on small matrices (%*%, var, chol, chol2inv, det, backsolve; eigen and svd by Jacobi)
-    src/ks.rs                 ks 1.15.3's Hpi and kde, and mvtnorm's dmvnorm, as bootSummary calls them; kde of a vector (binned), as bootUniSummary calls it
+    src/ks.rs                 ks 1.15.3's Hpi and kde (exact, and binned in 3 dimensions), and mvtnorm's dmvnorm, as bootSummary calls them; kde of a vector (binned), as bootUniSummary calls it
     src/kernsmooth.rs         KernSmooth 2.23-26's dpik, bkfe and linbin: the plug-in bandwidth of ks's univariate kde
     src/boot.rs               boot_uni_summary, BootUniSummary, kde_1d (lfqBoot_internal.R: bootUniSummary)
     src/gensa.rs              gensa, GenSaRun: GenSA 1.1.15's simulated annealing (Engine.cpp), whole or a step at a time, and its ran2
@@ -89,7 +89,7 @@ crates/
       toms708.rs              pbeta: TOMS 708's bratio and its helpers (pbeta.c, toms708.c)
       gamma.rs                gammafn, lgammafn, lbeta, lgamma1p, stirlerr, bd0; glibc's lgamma
       normal.rs               pnorm, qnorm, dnorm (pnorm.c, qnorm.c, dnorm.c)
-      fft.rs                  fft() of a power-of-two length (fourier.c, fft.c: Singleton's mixed-radix transform)
+      fft.rs                  fft() of vectors and arrays with power-of-two dimensions (fourier.c, fft.c: Singleton's mixed-radix transform)
       blas.rs                 the reference BLAS routines lm() calls (ddot, daxpy, dscal, dnrm2)
       quantile.rs             median, quantile(type = 7)
     src/growth/               growth functions that several families use
@@ -1698,11 +1698,13 @@ too few resamples for a density: the fallback).
 ### Kernel density (ks)
 
 `parrotfish_core::ks` (crate-private) ports ks 1.15.3 (the version in the R reference image,
-`reference/output/r-package-versions.csv`) on the path `bootKde` takes, from its R code
-(`R/selector.R`, `R/kfe.R`, `R/normal.R`, `R/prelim.R`, `R/mise.R`, `R/kde.R`), line by line:
-3 to 5 columns, no derivatives (`deriv.order = 0`), the default pilot and pre-transformation,
-and the exact (unbinned) estimators. ks bins by default (`default.bflag`) above 1000 rows for
-more than 2 columns; `Hpi` never bins above 4 columns, and `kde` then stops.
+`reference/output/r-package-versions.csv`) on the path `bootKde` takes, from its R and C code
+(`R/selector.R`, `R/kfe.R`, `R/normal.R`, `R/prelim.R`, `R/mise.R`, `R/kde.R`, `R/kdde.R`,
+`R/binning.R`, `src/ks.c`), line by line: 3 or 5 columns (`bootSummary` has no other), no
+derivatives (`deriv.order = 0`), the default pilot and pre-transformation. ks bins by default
+(`default.bflag`) above 1000 rows for more than 2 columns: for 3 columns both `Hpi` and `kde`
+bin (below); `Hpi` never bins above 4 columns, and `kde` then stops. 4 columns are not ported
+(`hpi` and `kde_at_data` assert it).
 
 `ks::Hpi(x, nstage = 1)` (`ks::hpi`):
 
@@ -1720,10 +1722,63 @@ more than 2 columns; `Hpi` never bins above 4 columns, and `kde` then stops.
    plug-in AMISE, `1/(det(H)^(1/2) n) 2^-d pi^(-d/2) + 1/4 vecPsi4 . (vec H %x% vec H)` of `H
    = invvech(par)^2`; then `H <- invvech(par)^2`, back-transformed `S12 %*% H %*% S12`.
 
+For more than 1000 rows of 3 columns (`binned = TRUE`), step 3 is the binned branch of
+`dmvnorm.deriv.sum` (`ks::kfe4_binned`), on a grid `Hpi` builds before the pilot:
+
+- `H.max.star <- (((d+8)^((d+6)/2)*pi^(d/2)*RKr)/(16*(d+2)*n*gamma(d/2+4)))^(2/(d+4))*
+  var(x.star)` (`RKr <- nu(0, diag(d))*2^(-d)*pi^(-d/2)`, `nu(0, .)` being 1;
+  `ks::h_max_factor`), and `binning(x.star, H = H.max.star, bgridsize = rep(31, 3))`
+  (`ks::binning`): 31 points a dimension (`default.bgridsize(3)`) from `min - 3.7 h` to `max +
+  3.7 h`, `h = sqrt(diag(H))`, and ks's linear binning `massdist3d` (`src/ks.c`). `Hpi`'s
+  binning of the unsphered data, `bin.par`, is used only by other pilots and is skipped (it
+  could only stop on bounds that are not finite, where `pre.sphere` has stopped already).
+- `kdde.binned.nd(G, deriv.order = 4)` (`ks::kdde_binned_nd`): `L <-
+  pmin(ceiling(8*lambda/delta), M-1)` grid offsets a dimension (`lambda` the square root of
+  the largest singular value of `G`), the fourth derivatives of the normal density on
+  `expand.grid` of `delta*(-(L-1):(L-1))` (`dmvnorm.deriv(deriv.vec = FALSE)`: Chacon and
+  Duong's recursion, the 15 unique derivatives in `Ksum`'s order), divided by `n =
+  sum(counts)`, each convolved with the counts by `symconv.nd` (`ks::symconv_nd`: R's `fft()`
+  of the arrays zero-padded to `2^ceiling(log2(M + N))` in each dimension, the counts placed
+  from `round(N/2) + 1`, `Re(fft(K*C, inverse = TRUE)/prod(P))`).
+- `sumval[j] <- sum(bin.par$counts * n * est[[j]])` for each of the 81 derivatives (`n` the
+  rows), `/n^2`.
+
 `ks::kde(x, H, eval.points = x)` (`ks::kde_at_data`) is `kde.points`: `dmvnorm.mixt`, the
 components `1/n * mvtnorm::dmvnorm(x, mean = x[i, ], sigma = H)` added in order. mvtnorm 1.4-2's
 `dmvnorm` is `chol()`, `backsolve(transpose = TRUE)`, `colSums()` of the squares and `exp()`;
 for a single row R's byte code calls C's `exp`, for a vector R's vectorised `exp` (`rnum::exp`).
+
+For more than 1000 rows of 3 columns `kde` bins (`ks::kde_binned_at_data`): `kdde.binned(x,
+H, bgridsize = rep(31, 3))` (31, not `default.gridsize(3)`'s 51: `ks.defaults` gives
+`bgridsize <- default.bgridsize(d)` when neither grid size is given) bins the data with `h =
+sqrt(diag(H))`, takes `kdde.binned.nd(H, deriv.order = 0)` (`L <- pmin(ceiling(4*lambda/delta),
+M-1)`, the normal density on the grid offsets, one `symconv.nd`), and `predict(fhat, x =
+eval.points)` interpolates the grid estimate at the data: `grid.interp` finds the grid uniform
+(`all.equal` of its differences) and calls ks's `interp3d` (`src/ks.c`, `ks::interp3d`), the
+trilinear interpolation, its 8 terms added in C's order.
+
+R behaviour reproduced on purpose in the binned path:
+
+1. **The estimate is shifted one grid point up in each dimension with an even `L`**:
+   `symconv.nd` places the counts from `round(N/2) + 1` with `N = 2L - 1`, which R's `round()`
+   takes half to even, as `symconv.1d` does (see "bootUniSummary"). In `bootsummary_binned3`
+   every `L` is even (16 for `Hpi`; 6, 30 and 30 for `kde`), so both are shifted; computing the
+   placement as `L` moves `maxDen` to another resample.
+2. **`massdist3d` and `interp3d` have no case for a point one bin below the grid** (`ix ==
+   -1`, which `massdist1d` has): such a point is dropped, and its density is 0. Points on the
+   grid's last point in a dimension go to the corners that exist (`ix == ixmax + 1`).
+3. **`kdde.binned.nd` evaluates the kernel in blocks**: `block.indices(1, prod(N), block.limit
+   = 1e5)` for the fourth derivatives (`1e6` for the density), and `array(keval[,s], dim = N)`
+   of a block of fewer than `prod(N)` rows recycles its values; the blocks' convolutions are
+   added. This happens when every `L` reaches 24 (`prod(N) = 47^3 > 1e5`), for example for
+   1100 estimates spread uniformly. It is ported, and matched R on such a case
+   (`bootSummary` of 1100 uniform estimates: `maxDen` and `multiCI` identical, `H` and the
+   density within 2.1e-13), but that case is not a committed reference case: it takes 80 s
+   in a debug build (#95).
+4. **`Binning grid may be too coarse ...`**, the warning `kdde.binned.nd` gives for `min(L) <=
+   1`, is not reproduced (the estimate is): it needs a bandwidth below a sixteenth of a grid
+   step (`kde`) or an eighth (`Hpi`), and would reach the user only through R's warnings, not
+   `bootSummary`'s result.
 
 The matrix arithmetic is R's (`rlinalg`): `%*%` (the reference BLAS's `dgemm`, a sum in
 order), `var()` (`cov.c`'s two-pass means and long double sums), `chol()` (LAPACK's `dpotrf2`),
@@ -3326,14 +3381,16 @@ In `catchCurve(boot = )`, not running the catch curve again without the selectio
 stops with it fails 3 of the 21 cases, and ignoring `robustReg`'s test fails
 `ccboot_alba_robust`. In `bootUniSummary`'s kernel density, binning the value at `linbin`'s last
 grid point fails 12 `bootunisummary` and 12 `catchcurve_boot` cases, and `symconv.1d` without
-R's half-to-even `round()` 5 and 7.
+R's half-to-even `round()` 5 and 7. In `bootSummary`'s binned density, placing `symconv.nd`'s
+counts from `L` instead of `round(N/2) + 1` fails `bootsummary_binned3`.
 
 `KDE` is not `CLOSE` because the bandwidth comes from a BFGS search over a function computed
 with eigen and singular value decompositions that are not LAPACK's (see "Kernel density" under
 "Differences"): R's own bandwidth moves by about 7e-12, relative, when one input moves by an
-ulp. Measured 2026-12-09 on aarch64 macOS, the largest difference is 2.2e-12 of the scale
-(`bootsummary_seasonalised`), 450 times inside the tier; densities differ by at most about
-1e-11. `H[i, j]` is judged against `sqrt(H[i, i] H[j, j])`, the scale of its variances, because a
+ulp. Measured 2026-12-09 on aarch64 macOS, the largest difference of the exact estimators is
+2.2e-12 of the scale (`bootsummary_seasonalised`), 450 times inside the tier; densities differ
+by at most about 1e-11. The binned ones (`bootsummary_binned3`, 2026-12-15) are within 5.9e-12,
+170 times inside. `H[i, j]` is judged against `sqrt(H[i, i] H[j, j])`, the scale of its variances, because a
 covariance near 0 has a large relative difference from a tiny absolute one (1.2e-10 relative
 in `bootsummary_alba_boot`, 1.1e-12 of its scale). `maxDen` and `multiCI` stay `EXACT`: they
 are values of the resamples, chosen by comparing densities, and Rust's densities keep R's order.
@@ -3525,8 +3582,10 @@ though few retrace them. Matching R's path on wasm32 would need glibc's `exp`, `
 Effect, measured 2026-12-09 on its 10 cases (43216 values): on aarch64 macOS 43210 are
 bit-identical; three `phiL` of the resamples differ by 1 ulp (`log10`), two in `boot_defaults`
 and one in `boot_fixed_t_anchor`, and so do three `phiL` of the summaries (`median`, `CI`) of
-the same two cases. The `bootsummary` cases: 5 `phiL` values (`maxDen`, `CI` or `multiCI`) differ
-by 1 ulp, in 5 of the 12 cases. The data, estimates, generations and states of
+the same two cases. The `bootsummary` cases: 7 `phiL` values (`maxDen`, `CI` or `multiCI`) differ
+by 1 or 2 ulp, in 6 of the 13 cases (measured 2026-12-15). The binned density (`bootsummary_binned3`) adds
+`fft()`'s `sin` and `cos` and `log2`; given R's bandwidth matrix it is bit-identical to R's on
+aarch64 macOS too (see "Kernel density" under "Differences"). The data, estimates, generations and states of
 every resample are identical. CI's x86_64 Linux run reports its own count in the summary.
 
 `rrandom` calls the maths library once: `R_unif_index`'s `ceil(log2(n))` (rrandom, reproduced
@@ -3615,6 +3674,14 @@ within about 1e-11, relative; none bit-identical. The BFGS search magnifies the 
 differences (in R, an input moved by one ulp moves `H` by about 7e-12). `maxDen` and `multiCI`,
 which only compare densities, are identical to R in every case (`KDE` tier, "Tolerance tiers").
 
+The binned estimators (`bootsummary_binned3`, 1100 resamples, measured 2026-12-15 on aarch64
+macOS) inherit the same source: the sphered data, and so the binning grid, differ from R's by
+up to 2.6e-14, relative; the binned fourth-order functional by 3.2e-13; the bandwidth matrix
+and the densities at the resamples by at most 5.9e-12 (`KDE`). Given R's bandwidth matrix,
+Rust's binned density at all 1100 resamples is bit-identical to R's: the binning, the kernel on
+the grid, `fft()` of the arrays and the interpolation add no difference of their own there.
+`maxDen` and `multiCI` are identical.
+
 Not reproduced, with no effect on the cases:
 
 - mvtnorm's `dmvnorm` checks `isSymmetric(sigma, tol = sqrt(.Machine$double.eps))` and stops
@@ -3626,9 +3693,6 @@ Not reproduced, with no effect on the cases:
   can stop on such data, and then gives `kde`'s stop: the rest of `Hpi` takes seconds (5 s in a
   debug build for 1001 resamples) for a bandwidth R throws away, and stops only on values that
   are not finite. The warning is R's (`bootsummary_binned5`).
-- With 3 or 4 parameters and more than 1000 resamples ks bins, which is not ported:
-  `boot_summary` returns `BinnedKdeNotPorted` (#71). R's binned bandwidth and density are
-  approximations of the exact ones, so computing the exact ones instead would not be R's result.
 - R's `unique()` tells NA from NaN; `bootKde`'s check for a parameter with one value treats
   every NaN as the same value (Rust has no NA). Only a parameter missing in every resample but
   NA in some and NaN in others would differ, and then `chol()` stops either way.
@@ -3761,7 +3825,6 @@ nonsense from:
 | `ELEFAN_GA_boot`'s `parallel = TRUE` | A PSOCK cluster; the same fits as `parallel = FALSE` (`boot_example_parallel`) | Not representable; `elefan_ga_boot_resample` fits one resample |
 | `bootSummary`'s `CI` outside `[0, 100]`, or NA | `quantile()` stops ("'probs' outside [0,1]") beyond its fuzz of 100 ulp, after the density; `CI` NA gives NA limits | `InvalidCi`, before anything is computed |
 | `bootSummary` on no resamples | Stops ("undefined columns selected") | `NoResamples` |
-| `bootSummary` with more than 1000 resamples of 3 or 4 parameters | ks's binned estimators | `BinnedKdeNotPorted` (#71) |
 | `lfqModify`'s plus group of one length class over several samples | Adds the samples' counts together, and returns one count with every sampling date (`lfqmodify_alba_one_class_plus`) | `PlusGroupAcrossSamples` |
 | `VBGF(L = )` with `C > 1` and a missing length, or a missing `D` | `which.min` finds no length and drops it, so the ages no longer line up with the lengths | `MissingLengthNonMonotonic`, `MissingVbgfParameter` |
 | `VBGF(L = )`'s lookup table of more than 10^7 ages (`MAX_LOOKUP_AGES`, about 10^4 years) | Computed up to 2^31 - 1, as memory allows | `InvalidLookupTable`, `LookupTableError::TooMany` |

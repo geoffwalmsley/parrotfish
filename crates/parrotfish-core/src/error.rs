@@ -653,18 +653,6 @@ pub enum Error {
     #[error("CI must be between 0 and 100, got {0}")]
     InvalidCi(f64),
 
-    /// `ks` bins the data for the kernel density of more than 1000 resamples of 2 to 4
-    /// parameters (`default.bflag`), which is not ported.
-    #[error(
-        "the kernel density of {nresamp} resamples of {d} parameters needs ks's binned estimator, which is not ported (at most 1000 resamples, or 5 parameters)"
-    )]
-    BinnedKdeNotPorted {
-        /// The number of resamples.
-        nresamp: usize,
-        /// The number of parameters.
-        d: usize,
-    },
-
     /// `catchCurve` with `boot`: `yearSel` selects no sample of the resampled data. R:
     /// `bootLfq` stops with "The selected year(s) ... are not in the lfq data!".
     #[error("the selected year(s) {0:?} are not in the lfq data")]

@@ -139,9 +139,7 @@ fn columns(pars: &[GrowthParams], seasonalised: bool) -> Vec<(&'static str, Vec<
 ///
 /// # Errors
 /// [`Error::NoResamples`] for no resamples (R stops: "undefined columns selected");
-/// [`Error::InvalidCi`] for `CI` outside `[0, 100]` or NaN; [`Error::BinnedKdeNotPorted`] for
-/// more than 1000
-/// resamples without seasonality, where `ks` bins.
+/// [`Error::InvalidCi`] for `CI` outside `[0, 100]` or NaN.
 ///
 /// # Panics
 /// If `rn_max` and `pars` differ in length.
@@ -454,14 +452,6 @@ mod tests {
                 Err(Error::InvalidCi(_))
             ));
         }
-        // more than 1000 resamples of 3 parameters: ks bins
-        assert_eq!(
-            boot_summary(&pars(1001), &vec![0.5; 1001], false, &options),
-            Err(Error::BinnedKdeNotPorted {
-                nresamp: 1001,
-                d: 3
-            })
-        );
     }
 
     #[test]
