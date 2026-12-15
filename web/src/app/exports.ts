@@ -1,20 +1,29 @@
 // A run's exports and code (DESIGN.md, Behaviour, "Exports" and "Run it in R"; board
 // docs/design/results.html): the estimates and settings as CSV, the settings as JSON that load
-// back, and the TropFishR and Python calls that give the same estimates. Text only: the numbers
-// are the package's (`GaFit`) and the settings posted, written with every digit (the shortest
-// text that reads back as the same double, in R, Python and JavaScript alike).
+// back, and the TropFishR and Python calls that give the same estimates, for `ELEFAN_GA` (#24)
+// and `ELEFAN_SA` (#107). Text only: the numbers are the package's (`GaFit`, `SaFit`) and the
+// settings posted, written with every digit (the shortest text that reads back as the same
+// double, in R, Python and JavaScript alike).
 
 import type { GrowthPar } from "parrotfish-wasm";
 import { EXAMPLES } from "../data/examples";
 import {
   FIT_DEFAULTS,
+  type FitMethod,
   type FitRun,
   type FitSettings,
   GA_DEFAULTS,
   GA_PARAMS,
   type GaParam,
+  type GaRun,
+  GENSA_SEED,
+  GENSA_VERSION,
   R_NAME,
   type RunData,
+  SA_DEFAULTS,
+  type SaRun,
+  saMaxitOf,
+  saRepeatsInR,
 } from "./fit";
 import { exact, fileStem } from "./format";
 
@@ -30,7 +39,7 @@ export interface Versions {
 export const GA_VERSION = "3.2.5";
 
 /** `maxiter` as the calls and the JSON give it: a stopped run is the run with `maxiter = g`. */
-function maxiterOf(run: FitRun): number {
+function maxiterOf(run: GaRun): number {
   return run.stoppedAt ?? run.options.maxiter;
 }
 
@@ -55,7 +64,7 @@ function examplePath(name: string): string | undefined {
 /** The base of the exports' file names: `parrotfish-synLFQ4-ELEFAN_GA-seed1111`. */
 export function exportName(run: FitRun): string {
   const stopped = run.stoppedAt !== null ? `-stopped${run.stoppedAt}` : "";
-  return `parrotfish-${fileStem(run.data.fileName)}-ELEFAN_GA-seed${run.options.seed}${stopped}`;
+  return `parrotfish-${fileStem(run.data.fileName)}-${run.method}-seed${run.options.seed}${stopped}`;
 }
 
 /** The R list of the bounds, over two lines: `list(Linf = 70, K = 0.25,\n t_anchor = 0, ...)`. */
@@ -69,14 +78,8 @@ function leftOutR(data: RunData): string {
   return data.leftOut.map((s) => s.column + 1).join(", ");
 }
 
-/**
- * The TropFishR call that gives the run's estimates (DESIGN.md, decision 5): the example's
- * `data()` or a `read.csv` of the file, the samples left out, and `ELEFAN_GA` with the settings
- * posted. Arguments at TropFishR's defaults are left out, except those the board writes
- * (`MA`, `seasonalised`, the bounds, `popSize`, `maxiter`, `run`, `seed`).
- */
-export function rCall(run: FitRun): string {
-  const { data, options, fit } = run;
+/** The R lines that make `lfq` from the run's data: `data()` or `read.csv`, the samples left out. */
+function rData(data: RunData): { lines: string[]; lfq: string } {
   const lines = ["library(TropFishR)"];
   let lfq: string;
   if (data.example) {
@@ -103,6 +106,19 @@ export function rCall(run: FitRun): string {
       `lfq$catch <- lfq$catch[, -c(${cols}), drop = FALSE]`,
     );
   }
+  return { lines, lfq };
+}
+
+/**
+ * The TropFishR call that gives the run's estimates (DESIGN.md, decision 5): the example's
+ * `data()` or a `read.csv` of the file, the samples left out, and `ELEFAN_GA` (or `ELEFAN_SA`,
+ * `rCallSa`) with the settings posted. Arguments at TropFishR's defaults are left out, except
+ * those the board writes (`MA`, `seasonalised`, the bounds, `popSize`, `maxiter`, `run`, `seed`).
+ */
+export function rCall(run: FitRun): string {
+  if (run.method === "ELEFAN_SA") return rCallSa(run);
+  const { data, options, fit } = run;
+  const { lines, lfq } = rData(data);
   if (run.stoppedAt !== null) {
     lines.push(
       `# Stopped at generation ${run.stoppedAt} of ${options.maxiter}:`,
@@ -128,19 +144,8 @@ export function rCall(run: FitRun): string {
   return [...lines, ...args].join("\n");
 }
 
-/** A Python dict of the bounds. */
-function pyDict(par: GrowthPar): string {
-  return `{${bounds(par)
-    .map(([k, v]) => `${quoted(k)}: ${exact(v)}`)
-    .join(", ")}}`;
-}
-
-/**
- * The Python call that gives the same estimates (`parrotfish.elefan.fit_ga`; TECHNICAL.md,
- * "Python API"), on the same CSV file.
- */
-export function pythonCall(run: FitRun): string {
-  const { data, options, fit } = run;
+/** The Python lines that read the run's data as `lfq`, the samples left out. */
+function pyData(data: RunData): string[] {
   const file = data.example ? `${data.fileName}.csv` : data.fileName;
   const lines = ["import parrotfish", ""];
   if (data.example) {
@@ -156,6 +161,24 @@ export function pythonCall(run: FitRun): string {
       "lfq = parrotfish.LfqData(lfq.mid_lengths, lfq.dates[keep], lfq.catch[:, keep])",
     );
   }
+  return lines;
+}
+
+/** A Python dict of the bounds. */
+function pyDict(par: GrowthPar): string {
+  return `{${bounds(par)
+    .map(([k, v]) => `${quoted(k)}: ${exact(v)}`)
+    .join(", ")}}`;
+}
+
+/**
+ * The Python call that gives the same estimates (`parrotfish.elefan.fit_ga`; TECHNICAL.md,
+ * "Python API"), on the same CSV file.
+ */
+export function pythonCall(run: FitRun): string {
+  if (run.method === "ELEFAN_SA") return pythonCallSa(run);
+  const { options, fit } = run;
+  const lines = pyData(run.data);
   if (run.stoppedAt !== null) {
     lines.push(
       `# Stopped at generation ${run.stoppedAt} of ${options.maxiter}:`,
@@ -192,6 +215,7 @@ function field(value: string): string {
  * ASCII minus (DESIGN.md, Behaviour, "Exports").
  */
 export function estimatesCsv(run: FitRun, versions: Versions, exported: Date): string {
+  if (run.method === "ELEFAN_SA") return estimatesCsvSa(run, versions, exported);
   const { data, options, fit } = run;
   const rows: [string, string][] = [
     ["method", "ELEFAN_GA"],
@@ -213,11 +237,7 @@ export function estimatesCsv(run: FitRun, versions: Versions, exported: Date): s
     ["agemax", exact(fit.agemax)],
     ["generations", exact(fit.iter)],
     ["seed", String(options.seed)],
-    ["data_file", data.fileName],
-    ["data_example", data.example ? "TRUE" : "FALSE"],
-    ["data_sha256", data.sha256 ?? "NA"],
-    ["samples_left_out", data.leftOut.map((s) => s.date).join(" ")],
-    ["length_unit", data.unit],
+    ...dataRows(data),
     ["MA", String(options.ma)],
     ["addl.sqrt", options.addlSqrt ? "TRUE" : "FALSE"],
     ["seasonalised", options.seasonalised ? "TRUE" : "FALSE"],
@@ -236,7 +256,23 @@ export function estimatesCsv(run: FitRun, versions: Versions, exported: Date): s
     ["GA_version", GA_VERSION],
     ["exported", exported.toISOString()],
   );
+  return csvOf(rows);
+}
+
+/** The `name,value` rows as CSV. */
+function csvOf(rows: [string, string][]): string {
   return `${["name,value", ...rows.map(([k, v]) => `${field(k)},${field(v)}`)].join("\n")}\n`;
+}
+
+/** The CSV's rows that name the data a run was made on. */
+function dataRows(data: RunData): [string, string][] {
+  return [
+    ["data_file", data.fileName],
+    ["data_example", data.example ? "TRUE" : "FALSE"],
+    ["data_sha256", data.sha256 ?? "NA"],
+    ["samples_left_out", data.leftOut.map((s) => s.date).join(" ")],
+    ["length_unit", data.unit],
+  ];
 }
 
 /** The settings file's format (`format` and `version`), so a file can be recognised. */
@@ -244,6 +280,7 @@ const FORMAT = "parrotfish settings";
 
 /** "Settings (JSON)": the run's settings alone, which load back (`readSettingsJson`). */
 export function settingsJson(run: FitRun): string {
+  if (run.method === "ELEFAN_SA") return settingsJsonSa(run);
   const { data, options, fit } = run;
   const settings = {
     format: FORMAT,
@@ -301,9 +338,12 @@ export function readSettingsJson(text: string): { settings: LoadedSettings } | {
       error: 'This file is not parrotfish\'s settings: it has no format "parrotfish settings".',
     };
   }
-  if (o.method !== "ELEFAN_GA") {
-    return { error: `These settings are for ${String(o.method)}; the app runs ELEFAN_GA.` };
+  if (o.method !== "ELEFAN_GA" && o.method !== "ELEFAN_SA") {
+    return {
+      error: `These settings are for ${String(o.method)}; the app runs ELEFAN_GA and ELEFAN_SA.`,
+    };
   }
+  const method = o.method as FitMethod;
   const text_ = (v: unknown, fallback: string) =>
     typeof v === "number" ? exact(v) : v === null || v === undefined ? fallback : String(v);
   const side = (v: unknown): Partial<Record<GaParam, string>> => {
@@ -317,21 +357,39 @@ export function readSettingsJson(text: string): { settings: LoadedSettings } | {
     return out;
   };
   const data = (o.data ?? {}) as Record<string, unknown>;
+  /** A setting R takes as `NULL`: empty in the field. */
+  const nullable = (v: unknown, fallback: string) =>
+    v === null ? "" : typeof v === "number" ? exact(v) : fallback;
   return {
     settings: {
       fit: {
+        method,
         seasonalised: o.seasonalised === true,
         low: side(o.low_par),
         up: side(o.up_par),
-        ga: {
-          popSize: text_(o.popSize, GA_DEFAULTS.popSize),
-          maxiter: text_(o.maxiter, GA_DEFAULTS.maxiter),
-          run: text_(o.run, GA_DEFAULTS.run),
-          pmutation: text_(o.pmutation, GA_DEFAULTS.pmutation),
-          pcrossover: text_(o.pcrossover, GA_DEFAULTS.pcrossover),
-          elitism: text_(o.elitism, ""),
-        },
-        seed: text_(o.seed, FIT_DEFAULTS.seed),
+        init: method === "ELEFAN_SA" ? side(o.init_par) : {},
+        sa:
+          method === "ELEFAN_SA"
+            ? {
+                saTime: nullable(o.SA_time, SA_DEFAULTS.saTime),
+                maxit: nullable(o.maxit, SA_DEFAULTS.maxit),
+                nbStopImprovement: nullable(o["nb.stop.improvement"], ""),
+                saTemp: text_(o.SA_temp, SA_DEFAULTS.saTemp),
+                seed: text_(o.seed, SA_DEFAULTS.seed),
+              }
+            : SA_DEFAULTS,
+        ga:
+          method === "ELEFAN_GA"
+            ? {
+                popSize: text_(o.popSize, GA_DEFAULTS.popSize),
+                maxiter: text_(o.maxiter, GA_DEFAULTS.maxiter),
+                run: text_(o.run, GA_DEFAULTS.run),
+                pmutation: text_(o.pmutation, GA_DEFAULTS.pmutation),
+                pcrossover: text_(o.pcrossover, GA_DEFAULTS.pcrossover),
+                elitism: text_(o.elitism, ""),
+              }
+            : GA_DEFAULTS,
+        seed: method === "ELEFAN_GA" ? text_(o.seed, FIT_DEFAULTS.seed) : FIT_DEFAULTS.seed,
       },
       ma: text_(o.MA, "5"),
       addlSqrt: o["addl.sqrt"] === true,
@@ -341,4 +399,192 @@ export function readSettingsJson(text: string): { settings: LoadedSettings } | {
       },
     },
   };
+}
+
+// ELEFAN_SA (#107)
+
+/**
+ * `SA_time` as the calls give it: `NULL` unless the time limit ended the run, so that the call
+ * replays the run rather than one cut short by R's slower clock; a stopped run is the run with
+ * `maxit = k + 1` and no time limit.
+ */
+function saTimeOf(run: SaRun): number | null {
+  return run.fit.stop === "saTime" && run.stoppedAt === null ? run.options.saTime : null;
+}
+
+/** The comments the R and Python calls of an `ELEFAN_SA` run carry, before the call. */
+function saComments(run: SaRun, python: boolean): string[] {
+  const { options, fit } = run;
+  const maxit = saMaxitOf(run);
+  const set = python
+    ? (k: string, v: string) => `${k}=${v}`
+    : (k: string, v: string) => `${k} = ${v}`;
+  const lines: string[] = [];
+  if (run.stoppedAt !== null) {
+    lines.push(
+      `# Stopped at step ${run.stoppedAt} of ${run.maxit}:`,
+      `# the run with ${set("maxit", String(maxit))} and no time limit`,
+    );
+  } else if (fit.stop === "saTime") {
+    lines.push(
+      `# Ended by its time limit (${exact(options.saTime as number)} s) at step ${fit.iter}: a run with`,
+      "# a time limit ends at another step on another computer. Set maxit to repeat a run.",
+    );
+  } else if (options.saTime !== null) {
+    lines.push(
+      `# No time limit: this run ended before its ${exact(options.saTime)} s (${fit.stop})`,
+    );
+  }
+  if (!python && options.seed !== GENSA_SEED) {
+    lines.push(
+      `# parrotfish ran GenSA with seed ${options.seed}; R's GenSA always uses ${GENSA_SEED},`,
+      "# so this call gives other estimates. The Python call gives these.",
+    );
+  }
+  return lines;
+}
+
+/**
+ * The TropFishR call for an `ELEFAN_SA` run: `MA`, `seasonalised`, `init_par`, `low_par` and
+ * `up_par` of the parameters searched, `SA_time` (`saTimeOf`) and `maxit` (when set, or the
+ * stopped run's), and `addl.sqrt`, `nb.stop.improvement` and `SA_temp` when not TropFishR's
+ * defaults. R's `ELEFAN_SA` takes no seed: its GenSA always uses 100377 (`saComments` says so).
+ */
+export function rCallSa(run: SaRun): string {
+  const { data, options } = run;
+  const { lines, lfq } = rData(data);
+  lines.push(...saComments(run, false));
+  const args = [`fit <- ELEFAN_SA(${lfq}, MA = ${options.ma},`];
+  if (options.addlSqrt) args.push("  addl.sqrt = TRUE,");
+  args.push(
+    `  seasonalised = ${options.seasonalised ? "TRUE" : "FALSE"},`,
+    `  init_par = ${rList(options.initPar, "    ")},`,
+    `  low_par = ${rList(options.lowPar, "    ")},`,
+    `  up_par = ${rList(options.upPar, "    ")},`,
+  );
+  const tail: string[] = [];
+  const saTime = saTimeOf(run);
+  tail.push(`SA_time = ${saTime === null ? "NULL" : exact(saTime)}`);
+  const maxit = saMaxitOf(run);
+  if (maxit !== null) tail.push(`maxit = ${maxit}`);
+  if (options.nbStopImprovement !== null)
+    tail.push(`nb.stop.improvement = ${options.nbStopImprovement}`);
+  if (options.saTemp !== Number(SA_DEFAULTS.saTemp))
+    tail.push(`SA_temp = ${exact(options.saTemp)}`);
+  args.push(`  ${tail.join(", ")})`);
+  return [...lines, ...args].join("\n");
+}
+
+/** The Python call for an `ELEFAN_SA` run (`parrotfish.elefan.fit_sa`), with GenSA's seed. */
+export function pythonCallSa(run: SaRun): string {
+  const { options } = run;
+  const lines = [...pyData(run.data), ...saComments(run, true)];
+  const args = [`fit = parrotfish.elefan.fit_sa(lfq, ma=${options.ma},`];
+  if (options.addlSqrt) args.push("    addl_sqrt=True,");
+  args.push(
+    `    seasonalised=${options.seasonalised ? "True" : "False"},`,
+    `    init_par=${pyDict(options.initPar)},`,
+    `    low_par=${pyDict(options.lowPar)},`,
+    `    up_par=${pyDict(options.upPar)},`,
+  );
+  const tail: string[] = [];
+  const saTime = saTimeOf(run);
+  tail.push(`sa_time=${saTime === null ? "None" : exact(saTime)}`);
+  const maxit = saMaxitOf(run);
+  if (maxit !== null) tail.push(`maxit=${maxit}`);
+  if (options.nbStopImprovement !== null)
+    tail.push(`nb_stop_improvement=${options.nbStopImprovement}`);
+  if (options.saTemp !== Number(SA_DEFAULTS.saTemp)) tail.push(`sa_temp=${exact(options.saTemp)}`);
+  tail.push(`seed=${options.seed}`);
+  args.push(`    ${tail.join(", ")})`);
+  return [...lines, ...args, 'print(fit["par"], fit["Rn_max"])'].join("\n");
+}
+
+/** A setting R takes as `NULL`, in the CSV. */
+function orNull(x: number | null): string {
+  return x === null ? "NULL" : exact(x);
+}
+
+/** "Estimates and settings (CSV)" of an `ELEFAN_SA` run. */
+function estimatesCsvSa(run: SaRun, versions: Versions, exported: Date): string {
+  const { data, options, fit } = run;
+  const rows: [string, string][] = [
+    ["method", "ELEFAN_SA"],
+    [
+      "result",
+      run.stoppedAt !== null
+        ? `stopped at step ${run.stoppedAt} of ${run.maxit} (the run with maxit = ${run.stoppedAt + 1} and SA_time = NULL)`
+        : `finished: ${fit.stop}`,
+    ],
+    ["Linf", exact(fit.Linf)],
+    ["K", exact(fit.K)],
+    ["t_anchor", exact(fit.tAnchor)],
+  ];
+  if (fit.seasonalised) rows.push(["C", exact(fit.C)], ["ts", exact(fit.ts)]);
+  rows.push(
+    ["phiL", exact(fit.phiL)],
+    ["Rn", exact(fit.RnMax)],
+    ["ncohort", exact(fit.ncohort)],
+    ["agemax", exact(fit.agemax)],
+    ["steps", exact(fit.iter)],
+    ["evaluations", exact(fit.scoreTrace.length)],
+    ["seed", String(options.seed)],
+    ...dataRows(data),
+    ["MA", String(options.ma)],
+    ["addl.sqrt", options.addlSqrt ? "TRUE" : "FALSE"],
+    ["seasonalised", options.seasonalised ? "TRUE" : "FALSE"],
+  );
+  for (const [k, v] of bounds(options.initPar)) rows.push([`init_par.${k}`, exact(v)]);
+  for (const [k, v] of bounds(options.lowPar)) rows.push([`low_par.${k}`, exact(v)]);
+  for (const [k, v] of bounds(options.upPar)) rows.push([`up_par.${k}`, exact(v)]);
+  rows.push(
+    ["SA_time", orNull(options.saTime)],
+    ["maxit", orNull(options.maxit)],
+    ["nb.stop.improvement", orNull(options.nbStopImprovement)],
+    ["SA_temp", exact(options.saTemp)],
+    ["parrotfish_version", versions.parrotfish],
+    ["tropfishr_commit", versions.tropfishr],
+    ["GenSA_version", GENSA_VERSION],
+    ["exported", exported.toISOString()],
+  );
+  return csvOf(rows);
+}
+
+/** "Settings (JSON)" of an `ELEFAN_SA` run; a stopped run's say `maxit = k + 1`, no `SA_time`. */
+function settingsJsonSa(run: SaRun): string {
+  const { data, options } = run;
+  const stopped = run.stoppedAt !== null;
+  const settings = {
+    format: FORMAT,
+    version: 1,
+    method: "ELEFAN_SA",
+    data: {
+      file: data.fileName,
+      example: data.example,
+      sha256: data.sha256,
+      samplesLeftOut: data.leftOut.map((s) => s.date),
+    },
+    ...(stopped ? { stopped: { step: run.stoppedAt, maxit: run.maxit } } : {}),
+    MA: options.ma,
+    "addl.sqrt": options.addlSqrt,
+    seasonalised: options.seasonalised,
+    init_par: Object.fromEntries(bounds(options.initPar)),
+    low_par: Object.fromEntries(bounds(options.lowPar)),
+    up_par: Object.fromEntries(bounds(options.upPar)),
+    SA_time: stopped ? null : options.saTime,
+    maxit: saMaxitOf(run),
+    "nb.stop.improvement": options.nbStopImprovement,
+    SA_temp: options.saTemp,
+    seed: options.seed,
+  };
+  return `${JSON.stringify(settings, null, 2)}\n`;
+}
+
+/**
+ * The line under "Run it in R": whether TropFishR gives these estimates (`saRepeatsInR`), and
+ * which versions.
+ */
+export function repeatNote(run: FitRun): "same" | "seed" | "time" {
+  if (run.method !== "ELEFAN_SA" || saRepeatsInR(run)) return "same";
+  return run.options.seed !== GENSA_SEED ? "seed" : "time";
 }

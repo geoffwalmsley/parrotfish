@@ -13,7 +13,7 @@ import parCsv from "../../reference/output/elefan_ga/elefan_ga_example/par.csv?r
 import resultCsv from "../../reference/output/elefan_ga/elefan_ga_example/result.csv?raw";
 import summaryCsv from "../../reference/output/elefan_ga/elefan_ga_example/summary.csv?raw";
 import { App } from "../src/App";
-import { currentRun, type FitRun, useFitStore } from "../src/app/fit";
+import { currentRun, type GaRun, useFitStore } from "../src/app/fit";
 import { cancelFit } from "../src/app/fitRunner";
 import { fixed } from "../src/app/format";
 import { navigate } from "../src/app/routes";
@@ -107,7 +107,7 @@ async function longSettings(seed: string) {
 const runButton = () => page.getByRole("button", { name: /^(Run ELEFAN_GA|Run again)$/ });
 
 /** Starts a long fit and stops it (Stop, or Escape) once a few generations are in. */
-async function runAndStop(how: "button" | "escape"): Promise<FitRun> {
+async function runAndStop(how: "button" | "escape"): Promise<GaRun> {
   const before = useFitStore.getState().runs.length;
   await userEvent.click(runButton());
   await until(() => {
@@ -117,7 +117,7 @@ async function runAndStop(how: "button" | "escape"): Promise<FitRun> {
   if (how === "button") await userEvent.click(page.getByRole("button", { name: "Stop" }));
   else await userEvent.keyboard("{Escape}");
   await until(() => useFitStore.getState().runs.length > before);
-  return lastRun() as FitRun;
+  return lastRun() as GaRun;
 }
 
 beforeEach(() => {
@@ -132,7 +132,7 @@ test("the ELEFAN_GA example from the rail: R's estimates, bit for bit, and the f
   await exampleSettings();
   expect(text()).toContain("Up to 50 generations of 40.");
   await userEvent.click(page.getByRole("button", { name: "Run ELEFAN_GA" }));
-  const run = await until(() => lastRun());
+  const run = (await until(() => lastRun())) as GaRun;
 
   const { fit } = run;
   expect(fit.Linf).toBe(PAR.get("Linf"));
