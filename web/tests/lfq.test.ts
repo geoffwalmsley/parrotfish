@@ -46,9 +46,12 @@ describe("numbers on screen", () => {
   test("counts grouped with commas; mid-lengths as R prints them", () => {
     expect(grouped(84819)).toBe("84,819");
     expect(grouped(404)).toBe("404");
+    expect(grouped(1234.5)).toBe("1,234.5");
     expect(grouped(Number.NaN)).toBe("NA");
     expect(plain(29.5)).toBe("29.5");
     expect(plain(-2)).toBe(`${MINUS}2`);
+    expect(plain(-0.25)).toBe(`${MINUS}0.25`);
+    expect(plain(Number.NaN)).toBe("NA");
   });
 
   test("exports have every digit and an ASCII minus", () => {
@@ -93,6 +96,8 @@ describe("plot.lfq's layout", () => {
       lower: [0.5, 1.5, 3],
       upper: [1.5, 3, 5],
     });
+    // One class: a width of 1, for drawing only.
+    expect(binEdges(new Float64Array([7]))).toEqual({ lower: [6.5], upper: [7.5] });
   });
 
   test("samples in time order, and the shortest gap between them", () => {
@@ -130,6 +135,10 @@ describe("plot.lfq's layout", () => {
     expect(narrow.ticktext[0]).toBe("<br><b>2006</b>"); // March: no label, but the year
     expect(narrow.ticktext.slice(1, 4)).toEqual(["Apr", "", ""]);
     expect(narrow.ticktext).toContain("Jan<br><b>2007</b>");
+    // The first tick has the year, whichever month it is.
+    const spring = monthTicks(yearDecimalOf(2024, 0, 10), yearDecimalOf(2024, 4, 10), 700);
+    expect(spring.ticktext).toEqual(["Feb<br><b>2024</b>", "Mar", "Apr", "May"]);
+    expect(spring.tickvals[0]).toBe(yearDecimalOf(2024, 1));
   });
 
   const t = (name: string) => name; // the token's name as its colour
@@ -220,6 +229,64 @@ describe("plot.lfq's layout", () => {
     expect((counts.data[0] as { marker: { color: string[] } }).marker.color).toEqual(
       Array(4).fill("--plot-count"),
     );
+  });
+
+  test("counts (the load page's check): bars to the left of each date, the longest half the shortest gap", () => {
+    const counts = matrix([
+      [2, 8],
+      [4, 0],
+    ]);
+    const fig = lfqFigure(
+      input({
+        midLengths: new Float64Array([10.5, 11.5]),
+        dates: ["2024-01-01", "2024-04-01"],
+        yearDecimals: new Float64Array([2024, 2024.25]),
+        counts,
+        scores: null,
+        show: "counts",
+        shading: false,
+        unit: "mm",
+      }),
+      t,
+    );
+    const [bars, dates] = fig.data as [
+      { x: number[]; base: number[]; y: number[]; offset: number[]; width: number[] },
+      { type: string; x: (number | null)[] },
+    ];
+    // sc = min(diff(dates)) * hist.sc / max(abs(catch)) = 0.25 * 0.5 / 8; a zero draws nothing.
+    const sc = (0.25 * HIST_SC) / 8;
+    expect(bars.x).toEqual([-2 * sc, -4 * sc, -8 * sc]);
+    expect(Math.min(...bars.x)).toBe(-0.125);
+    expect(bars.base).toEqual([2024, 2024, 2024.25]);
+    expect(bars.y).toEqual([10.5, 11.5, 10.5]);
+    expect(bars.offset).toEqual([-0.5, -0.5, -0.5]);
+    expect(bars.width).toEqual([1, 1, 1]);
+    expect(dates.type).toBe("scatter");
+    expect(dates.x).toEqual([2024, 2024, null, 2024.25, 2024.25, null]);
+    expect(fig.layout.yaxis?.range).toEqual([10, 12]);
+    expect(fig.layout.xaxis?.range).toEqual([2024 - 0.125, 2024.25 + 0.125]);
+    expect((fig.layout.yaxis?.title as { text: string } | undefined)?.text).toBe("Length (mm)");
+    // A missing count draws no bar and is left out of max(abs(catch)).
+    const gaps = lfqFigure(
+      input({
+        counts: matrix([
+          [Number.NaN, 2],
+          [1, 0],
+          [0, 4],
+        ]),
+        scores: null,
+        show: "counts",
+      }),
+      t,
+    );
+    expect(gaps.bars).toEqual([
+      { sample: 0, length: 1 },
+      { sample: 1, length: 0 },
+      { sample: 1, length: 2 },
+    ]);
+    expect(Math.min(...(gaps.data[0] as { x: number[] }).x)).toBeCloseTo(-0.1 * HIST_SC, 12);
+    // The tooltip has no score without scores.
+    expect((gaps.data[0] as { text: string[] }).text[0]).not.toContain("Score");
   });
 
   test("heatmap: a cell per sample and class, the scale symmetric for scores", () => {

@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import tropfishrCommit from "../../../reference/TROPFISHR_COMMIT?raw";
+import { fileStem, plain } from "../app/format";
 import { hrefOf, navigate } from "../app/routes";
 import { type LoadedData, useAppStore } from "../app/store";
 import {
@@ -17,6 +18,7 @@ import {
   DropZone,
   FileError,
   FileWarning,
+  LfqPlot,
   LockIcon,
   useFileDrop,
 } from "../components";
@@ -24,7 +26,7 @@ import { checkData } from "../data/check";
 import { EXAMPLES, type Example } from "../data/examples";
 import type { ReadFailure } from "../data/fileError";
 import { type ReadResult, readExample, readFile } from "../data/read";
-import { CountsPlot } from "../plot/CountsPlot";
+import { useYearDecimals } from "../hooks/useYearDecimals";
 import { loadParrotfish } from "../wasm/parrotfish";
 
 /** The page's view: the start (drop zone and examples) or the check of the data in use. */
@@ -388,13 +390,64 @@ function CheckView({ data, reading, dragging, onChoose }: CheckViewProps) {
             No sample is left in use: put one back to see the counts.
           </p>
         ) : (
-          <CountsPlot lfq={data.lfq} name={data.fileName} unit={data.unit} />
+          <CountsCheck data={data} />
         )}
         <DataTable lfq={data.file} leftOut={data.leftOut} height={560} />
       </div>
     </main>
   );
 }
+
+/** The plot's height, the same as the table's beside it. */
+const CHECK_HEIGHT = 560;
+
+/**
+ * The check's counts (`load.html`, "File read: check"): `plot.lfq(lfq, Fname = "catch")`'s bars
+ * without the shading, drawn by `LfqPlot` (`variant="check"`) at the package's decimal years.
+ */
+function CountsCheck({ data }: { data: LoadedData }) {
+  const { lfq, fileName, unit } = data;
+  const years = useYearDecimals(lfq);
+  const [rows, cols] = lfq.catch.shape;
+  const dates = [...lfq.dates].sort();
+  const label =
+    `Counts of ${fileName} by sample, as TropFishR's plot.lfq draws them with Fname = "catch": ` +
+    `${rows} length classes from ${plain(lfq.midLengths[0] as number)} to ` +
+    `${plain(lfq.midLengths[rows - 1] as number)} ${unit}, ${cols} samples from ` +
+    `${dates[0]} to ${dates[dates.length - 1]}. Each bar is the count of a length class, to the ` +
+    "left of its sample's date. The table beside it holds the same counts.";
+  if (!years) {
+    return (
+      <div
+        role="img"
+        aria-label={label}
+        className="min-w-0 rounded-panel border border-border bg-surface"
+        style={{ height: CHECK_HEIGHT }}
+      />
+    );
+  }
+  return (
+    <LfqPlot
+      variant="check"
+      midLengths={lfq.midLengths}
+      dates={lfq.dates}
+      yearDecimals={years}
+      counts={lfq.catch}
+      scores={null}
+      lines={NO_LINES}
+      curvesLabel={null}
+      unit={unit}
+      dataName={fileStem(fileName)}
+      label={label}
+      show="counts"
+      style="bars"
+      shading={false}
+      table={false}
+    />
+  );
+}
+
+const NO_LINES: readonly never[] = [];
 
 const UNITS = ["cm", "mm"];
 

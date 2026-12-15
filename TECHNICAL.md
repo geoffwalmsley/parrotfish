@@ -207,11 +207,10 @@ web/                          the web app (see "Web app"): Vite, React, TypeScri
   src/data/                   the load page's reading, checks, error help and example data
   src/wasm/                   parrotfish.ts (the package, loaded once), elefanWorker.ts (the worker)
   src/plot/                   plotly.ts (the partial bundle), plotTheme.ts (the theme), Plot.tsx,
-                              countsFigure.ts and CountsPlot.tsx (the load page's counts),
-                              lfqTraces.ts (the workspace's plot.lfq as Plotly traces)
+                              lfqTraces.ts (plot.lfq as Plotly traces, for both pages)
   src/components/             the components of DESIGN.md (AppBar, DropZone, LfqPlot, ...)
   src/pages/                  LoadPage.tsx, WorkspacePage.tsx, workspace/Rail.tsx and FitSection.tsx
-  src/hooks/, src/dev/        useDebounced, useParrotfish; the dev server's example data
+  src/hooks/, src/dev/        useDebounced, useParrotfish, useYearDecimals; the dev server's example data
   src/theme/theme.ts          light and dark, the toggle, localStorage
   src/styles/tokens.css       DESIGN.md's colour tokens, light and dark
   src/index.css               Tailwind, its theme from the tokens, the type scale, base styles
@@ -2796,7 +2795,7 @@ the R and Python calls, and this session's runs (see "The fit in the app").
 | Exports | `src/app/exports.ts`, `src/app/download.ts` | A run's CSV, settings JSON (and `readSettingsJson`, which loads it back), the TropFishR and Python calls; `saveText` (a download through a `blob:` URL) and `copyText` (the Clipboard API, a hidden text area where it is missing) |
 | Theme | `src/theme/theme.ts`, `public/theme-init.js` | The system's theme until the toggle picks one, which sets `data-theme` on `<html>` and is kept in `localStorage` (`parrotfish-theme`), the only thing the app stores; `theme-init.js` applies it before the first paint |
 | Tokens | `src/styles/tokens.css`, `src/index.css` | `DESIGN.md`'s colour tokens as custom properties: light under `:root` and `[data-theme="light"]`, dark under `[data-theme="dark"]` and, unless light is chosen, `prefers-color-scheme: dark`. Tailwind's theme names the same variables (`--color-page: var(--color-page)`, in its `theme` layer, which the unlayered tokens override), so its colour utilities (`bg-surface`, `text-text-muted`, `border-border-strong`) are the tokens and nothing else: its default palette is removed. The type scale (`--text-2xl` to `--text-xs`, with line height and weight), the system font stacks, the radii and the overlay shadow are Tailwind theme values; numbers use tabular figures everywhere |
-| Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes, with hover events and its element for the exports; it loads the bundle on first use. `countsFigure.ts` and `CountsPlot.tsx`: the load page's counts, `plot.lfq(Fname = "catch")`. `lfqTraces.ts`: the workspace's `plot.lfq` as traces (below) |
+| Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes, with hover events and its element for the exports; it loads the bundle on first use. `lfqTraces.ts`: `plot.lfq` as traces (below), drawn by `LfqPlot` on both pages |
 | Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`), `Segmented`, `Checkbox`, `RField`, `OddStepper`, `RailSection`, `Readout`, `LfqPlot`, `BoundsTable`, `FitProgress`, `Estimates`, `ExportPanel`, `RunList` and the icons (`DESIGN.md`, Components) |
 | Policy | `src/csp.ts`, `vite.config.ts` | The Content-Security-Policy the build puts first in `index.html`'s `<head>`: `default-src`, `connect-src`, `worker-src`, `font-src` `'self'`; `script-src 'self' 'wasm-unsafe-eval'` (the module is compiled from this origin); `style-src 'self' 'unsafe-inline'` (Plotly's styles); `img-src 'self' data: blob:` (the exports); `object-src`, `base-uri` and `form-action` `'none'`. Not in the dev server, whose React refresh is an inline script |
 
@@ -2878,18 +2877,15 @@ without a line (`InvalidMidLength`, `InvalidCount`, `EmptyData`) have no excerpt
 the core's, the file's line with LF or CRLF line ends and after blank lines (#90); `excerpt`
 splits the text at the same line ends (`\r\n`, `\n`, `\r`).
 
-**The counts plot** (`countsFigure.ts`) is `plot.lfq.R`'s for `Fname = "catch"`, without the
-`image()` shading: per sample and length class a bar from the sample's date to the left, of
-length `catch * sc` with `sc <- min(diff(dates)) * hist.sc / max(abs(catch))` and `hist.sc =
-0.5`, so the longest bar is half the shortest gap between samples; the classes' limits are R's
-`bin.lower` and `bin.upper`. The dates' positions are the package's `yearDecimals()` (R's
-`date2yeardec`), so the time axis is in decimal years; the gaps are between the sorted, distinct
-dates, and a single sample gets 1/12 of a year. Unlike R, a missing count draws no bar instead
-of stopping the plot (R's `max(abs(catch))` without `na.rm` is `NA`), and a zero count draws
-nothing. The x axis is ticked at the first of the months (every 1, 3, 6 or 12 as the span
-grows), `Jan` with the year under it and under the first tick (`date.axis = "traditional"`);
-the tick positions use `tickYear`, a TypeScript `date2yeardec` for the axis only. A thin line
-marks each sample's date. The legend is HTML under the plot.
+**The counts plot** is `LfqPlot` with `variant="check"` (#91): `plot.lfq.R`'s bars for
+`Fname = "catch"`, without the `image()` shading, drawn by `lfqTraces.ts` like the workspace's
+Show: Counts (see "plot.lfq in the app"). The check has no toolbar, a one-line legend ("Count,
+by length class, to the left of each sample's date") and no caption, as `load.html` shows it;
+the counts' table is `DataTable` beside it. The dates' positions are the package's
+`yearDecimals()` (R's `date2yeardec`), read by `useYearDecimals` (`src/hooks/`); until the
+package has them the plot's place is an empty panel with the plot's `aria-label`. The summary,
+the checks, the table and the tooltips print numbers with `format.ts`'s `grouped` (counts) and
+`plain` (mid-lengths), as the workspace does.
 
 ### The data in the store
 
@@ -2912,7 +2908,8 @@ out)` and `setUnit(unit)` change it; `summarise` gives the app bar's line from `
 ### plot.lfq in the app
 
 `lfqTraces.ts` draws `plot.lfq` (`R/plot.lfq.R` at the pinned commit) with Plotly on a time
-axis of the package's decimal years (`date2yeardec`):
+axis of the package's decimal years (`date2yeardec`), for the workspace's `LfqPlot` and the load
+page's check (`LfqPlot` with `variant="check"`: counts only, no toolbar, no caption; #91):
 
 - **Bars:** one horizontal `bar` trace. Each non-zero value of sample `i` and class `j` is a bar
   from the sample's date to `date - value * sc` (R's `polygon(x = c(dates[i], dates[i],
@@ -2957,11 +2954,6 @@ so the cohorts number in the thousands (`lfqFitCurves` gives 29,960 at `K = 1e-4
 `K` of `1e-6` would take millions of curve points). TropFishR's `ELEFAN_GA` searches `K` from
 0.01.
 
-Both pages draw `plot.lfq`'s bars, with code of their own: the load page's counts
-(`countsFigure.ts`, above) and the workspace's `LfqPlot` (`lfqTraces.ts`). They agree on R's
-bars, edges and scale, and differ in the month ticks (by the span, or by the plot's width), the
-tooltips' formats and the legend; folding the load page's into `LfqPlot` is #91.
-
 Size of the build (`npm run build`, measured 2026-12-15 on #24's branch, with the package from
 the local wasm-pack, without `wasm-opt`): the page's script 352 KB (111 KB gzipped: React, the
 app, the package's glue, the three example files), its CSS 29 KB (7 KB), the `.wasm` file
@@ -2977,7 +2969,10 @@ to another origin. For #24 the built app (`vite preview`, in Chrome through Play
 synLFQ4 from the load page, ran the `ELEFAN_GA` example from section 4 (the CSV's estimates
 were R's), downloaded the CSV, the settings JSON and the SVG, copied the R call, loaded the
 JSON back, and stopped a fit of 600 generations: no console error, policy violation or request
-to another origin.
+to another origin. For #91 the built load page opened synLFQ4 from its examples in light and dark at
+1440, 1280 and 400px (`vite preview`, Chrome through Playwright): 1,378 bars, one per non-zero
+count, the tooltip on hover, and no console error, policy violation or request to another
+origin.
 
 ### The fit in the app
 
@@ -3038,7 +3033,7 @@ image and its Python call agree to the last bit.
 `npm test` runs Vitest's two projects (`vite.config.ts`): **unit**, in Node.js
 (`tests/*.test.ts`), and **browser**, in Chrome through Playwright (`tests/*.browser.test.tsx`),
 headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`channel:
-"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 160 tests, in about
+"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 157 tests, in about
 10 seconds. The browser tests read synLFQ4 with the package from R's copy
 (`tests/browser/synLFQ4.ts`, as `loadedData`).
 
@@ -3047,9 +3042,9 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `tokens.test.ts` | `tokens.css` has `DESIGN.md`'s 34 tokens, light and dark, the same dark values under `prefers-color-scheme`, and the boards' values (`build_boards.py`'s `TOKENS`); each of `DESIGN.md`'s 29 contrast pairs reaches its minimum in both themes with the CSS's values, and the ratio `DESIGN.md` prints is the one they give, to 2 decimals. This is the contrast check `build_boards.py` makes, moved into the app's tests (#21) so CI runs it; the script still makes its own |
 | `csp.test.ts` | `connect-src` is `'self'`; no directive names another origin; scripts are not inline or `eval`ed; `index.html` and `theme-init.js` name no other site |
 | `app.test.ts`, `plotTheme.test.ts` | The routes, the app bar's summary (dates in any order), the theme's storage key in both files; the Plotly theme's colours are the tokens, and a plot's axes merge over the theme's |
-| `load.test.ts` | The checks (totals without missing counts, steps compared as printed, dates out of order and repeated, missing counts, empty samples, the smallest sample) and the number formats; leaving samples out and putting them back in the store; the help for each common message and none for the rest; the excerpt's lines and marked cell (lines 1 to 4, the line before and after, CRLF, a quoted cell, the mid-length, no cell for a ragged row, no excerpt without a line); `plot.lfq.R`'s `bin.lower` and `bin.upper`, the bars' lengths (the longest half the shortest gap), bases and the axes; the month ticks |
-| `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count; a file dropped is read; each example has the size and years the page prints, and opens; a bad date, an `n/a` count and a bad cell after a blank line in a CRLF file show the package's message verbatim, the help, the lines (the CRLF file's line 4 marked) and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
-| `lfq.test.ts` | The number formats (U+2212, signs, grouping, every digit in exports, `t_anchor` as a day); `MA`'s odd steps; `plot.lfq`'s layout: R's bin edges, the samples' order and shortest gap, bar lengths and sides, colours, the tooltip, shading only behind the scores' bars, the heatmap's seven steps, the curves' halo; the axis's months against R's `date2yeardec` (every day of `date2yeardec/date2yeardec_2023_2024`, bit for bit); the entered curves read from the fields; the curves' drawing grid (`seq(tAs[ct], max(t.ct) + tincr, by = tincr)`); the table's CSV |
+| `load.test.ts` | The checks (totals without missing counts, steps compared as printed, dates out of order and repeated, missing counts, empty samples, the smallest sample); leaving samples out and putting them back in the store; the help for each common message and none for the rest; the excerpt's lines and marked cell (lines 1 to 4, the line before and after, CRLF, a quoted cell, the mid-length, no cell for a ragged row, no excerpt without a line). The counts plot's tests are `lfq.test.ts`'s (#91) |
+| `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count, with no toolbar, the check's one-line legend and no caption (#91); a file dropped is read; each example has the size and years the page prints, and opens; a bad date, an `n/a` count and a bad cell after a blank line in a CRLF file show the package's message verbatim, the help, the lines (the CRLF file's line 4 marked) and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
+| `lfq.test.ts` | The number formats (U+2212, signs, grouping, every digit in exports, `t_anchor` as a day); `MA`'s odd steps; `plot.lfq`'s layout: R's bin edges (one class too), the samples' order and shortest gap, bar lengths and sides, the counts as the load page draws them (left of each date, the longest half the shortest gap, a missing count no bar and left out of the scale), colours, the tooltip, shading only behind the scores' bars, the heatmap's seven steps, the curves' halo; the axis's months against R's `date2yeardec` (every day of `date2yeardec/date2yeardec_2023_2024`, bit for bit); the entered curves read from the fields; the curves' drawing grid (`seq(tAs[ct], max(t.ct) + tincr, by = tincr)`); the table's CSV |
 | `workspace.browser.test.tsx` | `analyse()` on synLFQ4: every score and `ASP` at `MA = 11` bit-identical to R's (`restructure/synLFQ4_ma11`), `fESP` at the true parameters bit-identical (`fitcurves/fitcurves_synLFQ4_true_flagged`), its curve points R's (`t` exactly, `Lt` within 1e-12); the rail driven as a user would: `MA` from 5 to 11 and 15 gives R's `ASP`, the entered curves give `Rn 0.453` in the rail, the estimates, the legend and the plot's `aria-label`; an `MA` of 4 shows the core's message at the field; one bar per non-zero score, and hovering one outlines it in the focus colour; Show, Style and Table; axe finds nothing on the workspace with curves, in the bars, heatmap and counts views with the table, in light and dark |
 | `fit.test.ts` | TropFishR's default bounds (synLFQ4: `Linf` 45.75 to 137.25) and `elitism` (`max(1, round(popSize * 0.05))`, halves to even: 50 gives 2, 70 gives 4, 10 gives 1); `readFit`: the example's settings as `elefanGa`'s options, a bound left at its default not sent, the board's two errors and their count, each setting's type and range (`run = 0` allowed, `maxiter = 0` not, R's integers for the seed), `C` and `ts` not checked unless seasonalised; `rCall` word for word as the board's for the example, and for a file with samples left out, other settings and a stopped run (`maxiter = g`); `pythonCall` likewise; the CSV's every digit (R's `par.csv` and `result.csv`), seed, file, SHA-256 and versions; the file names; the settings JSON loaded back gives the same options; files that are not settings; how a fit ended |
 | `fit.browser.test.tsx` | Section 4 driven as a user would: the `ELEFAN_GA` example (synLFQ4, `MA = 11`, seed 1111) gives R's `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`, `Rn_max`, `ncohort`, `agemax`, `iter` and best fitness per generation bit for bit, its mean fitness per generation within `CLOSE` (`elefan_ga/elefan_ga_example`); the estimates, "Fitted" in section 3 and the curves on the plot; "Run again" repeats it. Stop, and Escape, after the third generation: the run kept equals `elefanGa` on the main thread with `maxiter` set to that generation, bit for bit; Keep and Discard. The board's invalid settings: their messages, `aria-invalid`, the count on the button. axe finds nothing folded, with errors, with the results and with a stopped run, in light and dark |

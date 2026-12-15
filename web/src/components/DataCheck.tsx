@@ -5,8 +5,8 @@
 // warning triangle; the words say which, so colour is never alone.
 
 import type { ReactNode } from "react";
+import { grouped, plain } from "../app/format";
 import type { DataCheck as Check } from "../data/check";
-import { formatAsRead, formatCount } from "../data/check";
 import { CheckIcon, WarnIcon } from "./icons";
 
 export interface DataCheckProps {
@@ -25,8 +25,7 @@ interface Item {
   key: string;
 }
 
-const plural = (n: number, one: string, many: string) =>
-  `${formatCount(n)} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) => `${grouped(n)} ${n === 1 ? one : many}`;
 
 function items(check: Check): Item[] {
   const out: Item[] = [];
@@ -36,12 +35,12 @@ function items(check: Check): Item[] {
         ? {
             ok: true,
             key: "steps",
-            text: `Mid-lengths increase in steps of ${formatAsRead(check.minStep)}`,
+            text: `Mid-lengths increase in steps of ${plain(check.minStep)}`,
           }
         : {
             ok: false,
             key: "steps",
-            text: `Mid-lengths increase in uneven steps, ${formatAsRead(check.minStep)} to ${formatAsRead(check.maxStep)}`,
+            text: `Mid-lengths increase in uneven steps, ${plain(check.minStep)} to ${plain(check.maxStep)}`,
           },
     );
   } else {
@@ -97,7 +96,7 @@ function items(check: Check): Item[] {
       key: "smallest",
       text: (
         <>
-          Smallest sample: {formatCount(check.smallest.total)} fish (
+          Smallest sample: {grouped(check.smallest.total)} fish (
           <span className="font-mono">{check.smallest.date}</span>)
         </>
       ),
@@ -110,9 +109,9 @@ export function DataCheck({ fileName, check, leftOut, onPutBack }: DataCheckProp
   return (
     <>
       <p className="mt-1.5 text-[15px]">
-        <b className="font-mono text-[0.92em]">{fileName}</b> · <b>{formatCount(check.nLengths)}</b>{" "}
-        {check.nLengths === 1 ? "length class" : "length classes"}, {formatAsRead(check.minLength)}{" "}
-        to {formatAsRead(check.maxLength)} · <b>{formatCount(check.nSamples)}</b>{" "}
+        <b className="font-mono text-[0.92em]">{fileName}</b> · <b>{grouped(check.nLengths)}</b>{" "}
+        {check.nLengths === 1 ? "length class" : "length classes"}, {plain(check.minLength)} to{" "}
+        {plain(check.maxLength)} · <b>{grouped(check.nSamples)}</b>{" "}
         {check.nSamples === 1 ? "sample" : "samples"}
         {check.nSamples > 0 ? (
           <>
@@ -120,8 +119,8 @@ export function DataCheck({ fileName, check, leftOut, onPutBack }: DataCheckProp
             <span className="font-mono">{check.lastDate}</span>
           </>
         ) : null}
-        {leftOut.length > 0 ? ` (${formatCount(leftOut.length)} left out)` : ""} ·{" "}
-        <b>{formatCount(check.totalFish)}</b> fish
+        {leftOut.length > 0 ? ` (${grouped(leftOut.length)} left out)` : ""} ·{" "}
+        <b>{grouped(check.totalFish)}</b> fish
       </p>
       <ul className="m-0 mt-3 flex list-none flex-wrap gap-x-[22px] gap-y-1.5 p-0 text-sm">
         {items(check).map((item) => (

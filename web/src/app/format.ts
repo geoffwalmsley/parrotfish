@@ -21,8 +21,12 @@ export function grouped(x: number): string {
   return groupedFormat.format(x).replace("-", MINUS);
 }
 
-/** A number as R would print it short (`29.5`, `0.25`): mid-lengths and typed values. */
+/**
+ * A number as R would print it short (`29.5`, `0.25`), the shortest text that reads back as the
+ * same double: mid-lengths and typed values; `NA` where missing.
+ */
 export function plain(x: number): string {
+  if (Number.isNaN(x)) return "NA";
   return String(x).replace("-", MINUS);
 }
 

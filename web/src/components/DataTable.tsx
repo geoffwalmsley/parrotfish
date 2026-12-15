@@ -6,7 +6,8 @@
 
 import type { LfqArrays } from "parrotfish-wasm";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { formatAsRead, formatCount, sampleTotals } from "../data/check";
+import { grouped, plain } from "../app/format";
+import { sampleTotals } from "../data/check";
 
 export interface DataTableProps {
   /** The file as read. */
@@ -131,7 +132,7 @@ export function DataTable({ lfq, leftOut, height = 560 }: DataTableProps) {
                   scope="row"
                   className="sticky left-0 z-[5] h-[26px] whitespace-nowrap border-b border-border bg-surface-sunken px-2 text-right font-semibold"
                 >
-                  {formatAsRead(mid)}
+                  {plain(mid)}
                 </th>
                 {lfq.dates.map((_, j) => {
                   const v = lfq.catch.data[i * cols + j] as number;
@@ -142,7 +143,7 @@ export function DataTable({ lfq, leftOut, height = 560 }: DataTableProps) {
                       key={j}
                       className={`h-[26px] whitespace-nowrap border-b border-border px-2 text-right ${quiet ? "text-text-muted" : ""}`}
                     >
-                      {formatCount(v)}
+                      {grouped(v)}
                     </td>
                   );
                 })}
@@ -163,7 +164,7 @@ export function DataTable({ lfq, leftOut, height = 560 }: DataTableProps) {
                   key={j}
                   className={`sticky bottom-0 z-10 h-[26px] whitespace-nowrap bg-surface-sunken px-2 text-right font-semibold ${leftOut.includes(j) ? "text-text-muted" : ""}`}
                 >
-                  {formatCount(t)}
+                  {grouped(t)}
                 </td>
               ))}
             </tr>

@@ -1,7 +1,8 @@
-// LfqPlot (DESIGN.md, Components and Plots; board docs/design/restructure.html): TropFishR's
-// plot.lfq and the heatmap, with the growth curves, hover and the exports. The toolbar (Show:
-// Scores | Counts; Style: Bars | Heatmap; Shading; PNG, SVG, Table), the plot, its HTML legend
-// and caption, and the plotted matrix as a table with its CSV.
+// LfqPlot (DESIGN.md, Components and Plots; boards docs/design/restructure.html and load.html):
+// TropFishR's plot.lfq and the heatmap, with the growth curves, hover and the exports. The
+// toolbar (Show: Scores | Counts; Style: Bars | Heatmap; Shading; PNG, SVG, Table), the plot, its
+// HTML legend and caption, and the plotted matrix as a table with its CSV. The load page's check
+// (`variant="check"`) is the counts' bars alone: no toolbar, the check's legend, no caption.
 
 import type { Matrix } from "parrotfish-wasm";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,9 +41,16 @@ export interface LfqPlotProps {
   style: PlotStyle;
   shading: boolean;
   table: boolean;
-  onChange: (
+  onChange?: (
     settings: Partial<Pick<WorkspaceSettings, "show" | "style" | "shading" | "table">>,
   ) => void;
+  /**
+   * `workspace` (the default): the toolbar, legend and caption of `restructure.html`. `check`:
+   * the load page's counts (`load.html`, "File read: check"), `plot.lfq(Fname = "catch")`'s bars
+   * with no toolbar, the check's one-line legend and no caption; give it Show: Counts and Style:
+   * Bars.
+   */
+  variant?: "workspace" | "check";
   /** The plot's element once drawn, and null when it goes (for the results' "Plot (SVG)"). */
   onPlotElement?: (element: PlotlyHTMLElement | null) => void;
 }
@@ -66,7 +74,14 @@ function Legend({ props }: { props: LfqPlotProps }) {
   const { show, style, shading, curvesLabel } = props;
   const items: ReactNode[] = [];
   const scores = show === "scores";
-  if (style === "bars" && scores) {
+  if (props.variant === "check") {
+    items.push(
+      <span key="count">
+        <Swatch className="h-2.5 w-3.5 bg-plot-count" />
+        Count, by length class, to the left of each sample's date
+      </span>,
+    );
+  } else if (style === "bars" && scores) {
     items.push(
       <span key="pos">
         <Swatch className="h-2.5 w-3.5 bg-plot-positive" />
@@ -257,7 +272,9 @@ function MatrixTable({
 }
 
 export function LfqPlot(props: LfqPlotProps) {
-  const { show, style, shading, table, onChange, scores, counts, unit, dataName } = props;
+  const { show, style, shading, table, scores, counts, unit, dataName } = props;
+  const onChange = props.onChange ?? (() => {});
+  const check = props.variant === "check";
   const { theme } = useTheme();
   const wrap = useRef<HTMLDivElement>(null);
   const element = useRef<PlotlyHTMLElement | null>(null);
@@ -357,70 +374,72 @@ export function LfqPlot(props: LfqPlotProps) {
 
   const noScores = showScores && !scores;
   return (
-    <div>
-      <div className="mb-2.5 flex flex-wrap items-center gap-3">
-        <Segmented
-          label="Show"
-          value={show}
-          onChange={(value) => onChange({ show: value })}
-          options={[
-            { value: "scores", label: "Scores" },
-            { value: "counts", label: "Counts" },
-          ]}
-        />
-        <Segmented
-          label="Style"
-          value={style}
-          onChange={(value) => onChange({ style: value })}
-          options={[
-            { value: "bars", label: "Bars" },
-            { value: "heatmap", label: "Heatmap" },
-          ]}
-        />
-        <Checkbox
-          checked={shading && showScores && style === "bars"}
-          disabled={!showScores || style !== "bars"}
-          title={
-            !showScores || style !== "bars"
-              ? "Shading is behind the scores' bars only"
-              : "The scores as a pale shading behind the bars"
-          }
-          onChange={(checked) => onChange({ shading: checked })}
-        >
-          Shading
-        </Checkbox>
-        <span className="flex-1" />
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={<DownloadIcon size={14} />}
-          disabled={noScores}
-          onClick={() => download("png")}
-          title="Save the plot as PNG"
-        >
-          PNG
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={<DownloadIcon size={14} />}
-          disabled={noScores}
-          onClick={() => download("svg")}
-          title="Save the plot as SVG"
-        >
-          SVG
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={table}
-          disabled={noScores}
-          onClick={() => onChange({ table: !table })}
-          className={table ? "bg-surface-sunken text-text" : ""}
-        >
-          Table
-        </Button>
-      </div>
+    <div className="min-w-0">
+      {check ? null : (
+        <div className="mb-2.5 flex flex-wrap items-center gap-3">
+          <Segmented
+            label="Show"
+            value={show}
+            onChange={(value) => onChange({ show: value })}
+            options={[
+              { value: "scores", label: "Scores" },
+              { value: "counts", label: "Counts" },
+            ]}
+          />
+          <Segmented
+            label="Style"
+            value={style}
+            onChange={(value) => onChange({ style: value })}
+            options={[
+              { value: "bars", label: "Bars" },
+              { value: "heatmap", label: "Heatmap" },
+            ]}
+          />
+          <Checkbox
+            checked={shading && showScores && style === "bars"}
+            disabled={!showScores || style !== "bars"}
+            title={
+              !showScores || style !== "bars"
+                ? "Shading is behind the scores' bars only"
+                : "The scores as a pale shading behind the bars"
+            }
+            onChange={(checked) => onChange({ shading: checked })}
+          >
+            Shading
+          </Checkbox>
+          <span className="flex-1" />
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<DownloadIcon size={14} />}
+            disabled={noScores}
+            onClick={() => download("png")}
+            title="Save the plot as PNG"
+          >
+            PNG
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<DownloadIcon size={14} />}
+            disabled={noScores}
+            onClick={() => download("svg")}
+            title="Save the plot as SVG"
+          >
+            SVG
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={table}
+            disabled={noScores}
+            onClick={() => onChange({ table: !table })}
+            className={table ? "bg-surface-sunken text-text" : ""}
+          >
+            Table
+          </Button>
+        </div>
+      )}
       <div
         ref={wrap}
         className="relative rounded-panel border border-border bg-surface px-2 pt-2.5 pb-1.5"
@@ -462,8 +481,10 @@ export function LfqPlot(props: LfqPlotProps) {
           </div>
         )}
       </div>
-      <p className="mx-1.5 mt-1.5 text-xs text-text-muted">{caption(show, style)}</p>
-      {table && matrix ? (
+      {check ? null : (
+        <p className="mx-1.5 mt-1.5 text-xs text-text-muted">{caption(show, style)}</p>
+      )}
+      {table && matrix && !check ? (
         <MatrixTable
           midLengths={props.midLengths}
           dates={props.dates}
