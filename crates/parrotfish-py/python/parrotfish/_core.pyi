@@ -26,7 +26,16 @@ from parrotfish.elefan import (
     SaProgress,
 )
 from parrotfish.lfq import Measurements
-from parrotfish.mortality import CatchCurve, CatchCurveBoot, MEstimates, SizeDependentM
+from parrotfish.mortality import (
+    CatchCurve,
+    CatchCurveBoot,
+    MEstimates,
+    PowellWetherall,
+    SizeDependentM,
+    ZBevertonHolt,
+    ZBevertonHoltAge,
+)
+from parrotfish.selectivity import SelectivityList
 
 __all__ = [
     "LfqData",
@@ -48,10 +57,14 @@ __all__ = [
     "lfq_modify",
     "lfq_resample",
     "m_empirical",
+    "powell_wetherall",
     "read_measurements_csv",
     "read_measurements_csv_text",
     "restructure",
+    "select_ogive",
     "vbgf",
+    "z_beverton_holt",
+    "z_beverton_holt_age",
 ]
 
 __version__: str
@@ -279,3 +292,25 @@ def catch_curve_boot(
     bin_size: float | None = None,
     ci: float = 95.0,
 ) -> CatchCurveBoot: ...
+def z_beverton_holt(
+    data: LfqData | Mapping[str, Any],
+    par: Mapping[str, float | None],
+    *,
+    Lprime_tprime: float,
+    catch_columns: int | Sequence[int] | None = None,
+) -> ZBevertonHolt: ...
+def z_beverton_holt_age(
+    data: Mapping[str, Any],
+    *,
+    Lprime_tprime: float,
+    catch_columns: int | Sequence[int] | None = None,
+) -> ZBevertonHoltAge: ...
+def powell_wetherall(
+    data: LfqData | Mapping[str, Any],
+    *,
+    reg_int: tuple[int, int] | Sequence[int] | npt.ArrayLike,
+    catch_columns: int | Sequence[int] | None = None,
+) -> PowellWetherall: ...
+def select_ogive(
+    s_list: SelectivityList | Mapping[str, Any], Lt: npt.ArrayLike, Lc: float | None = None
+) -> npt.NDArray[np.float64]: ...

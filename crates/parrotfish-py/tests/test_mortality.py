@@ -10,7 +10,14 @@ import pytest
 
 import parrotfish
 from parrotfish import LfqData, ParrotfishError
-from parrotfish.mortality import catch_curve, catch_curve_age, m_empirical
+from parrotfish.mortality import (
+    catch_curve,
+    catch_curve_age,
+    m_empirical,
+    powell_wetherall,
+    z_beverton_holt,
+    z_beverton_holt_age,
+)
 
 MID_LENGTHS = np.arange(10.5, 30.0, 1.0)
 CATCH = np.round(1e4 * np.exp(-0.3 * MID_LENGTHS))
@@ -23,6 +30,9 @@ def test_names_are_at_the_top_level_and_in_the_module() -> None:
     assert parrotfish.mortality.m_empirical is m_empirical
     assert parrotfish.mortality.catch_curve is catch_curve
     assert parrotfish.mortality.catch_curve_age is catch_curve_age
+    assert parrotfish.mortality.z_beverton_holt is z_beverton_holt
+    assert parrotfish.mortality.z_beverton_holt_age is z_beverton_holt_age
+    assert parrotfish.mortality.powell_wetherall is powell_wetherall
 
 
 # ---- m_empirical ----------------------------------------------------------------------------
@@ -372,3 +382,150 @@ def test_catch_curve_age_stops_as_r() -> None:
         catch_curve_age({**AGES, "age": [[1, 2], [3, 4]]}, reg_int=(1, 2))
     with pytest.raises(TypeError, match="M"):
         catch_curve_age(AGES, reg_int=(2, 6), M="high")  # type: ignore[arg-type]
+
+
+# ---- z_beverton_holt ------------------------------------------------------------------------
+
+ZBH = {"mid_lengths": [10.0, 12.0, 14.0, 16.0, 18.0], "catch": [100.0, 80.0, 60.0, 40.0, 20.0]}
+
+
+def test_z_beverton_holt_result() -> None:
+    z = z_beverton_holt(ZBH, {"Linf": 30, "K": 0.5}, Lprime_tprime=14)
+    assert list(z) == ["Lmean", "Lprime", "Z"]
+    # (60 * 14 + 40 * 16 + 20 * 18) / 120, 14 - 1, 0.5 * (30 - Lmean) / (Lmean - 13)
+    assert z["Lmean"] == pytest.approx(46 / 3)
+    assert z["Lprime"] == 13.0
+    assert z["Z"] == pytest.approx(0.5 * (30 - 46 / 3) / (46 / 3 - 13))
+    # the class nearest Lprime_tprime, but Lprime_tprime less half a class
+    off = z_beverton_holt(ZBH, {"Linf": 30, "K": 0.5}, Lprime_tprime=14.4)
+    assert off["Lmean"] == z["Lmean"]
+    assert off["Lprime"] == pytest.approx(13.4)
+
+
+def test_z_beverton_holt_par() -> None:
+    fit_par = {"Linf": 30, "K": 0.5, "t_anchor": 0.3, "C": 0, "ts": 0, "phiL": 2.65}
+    z = z_beverton_holt(ZBH, {"Linf": 30, "K": 0.5}, Lprime_tprime=14)
+    assert z_beverton_holt(ZBH, fit_par, Lprime_tprime=14) == z
+    assert math.isnan(z_beverton_holt(ZBH, {"Linf": math.nan, "K": 0.5}, Lprime_tprime=14)["Z"])
+    with pytest.raises(ParrotfishError, match="par needs Linf and K"):
+        z_beverton_holt(ZBH, {"Linf": 30}, Lprime_tprime=14)
+    with pytest.raises(ParrotfishError, match="par needs Linf and K"):
+        z_beverton_holt(ZBH, {"Linf": 30, "K": None}, Lprime_tprime=14)
+    with pytest.raises(ParrotfishError, match="unknown parameter 'Winf'"):
+        z_beverton_holt(ZBH, {"Linf": 30, "K": 0.5, "Winf": 1}, Lprime_tprime=14)
+    with pytest.raises(TypeError, match="par must be a dict"):
+        z_beverton_holt(ZBH, [30, 0.5], Lprime_tprime=14)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="Lprime_tprime"):
+        z_beverton_holt(ZBH, {"Linf": 30, "K": 0.5})  # type: ignore[call-arg]
+
+
+def test_z_beverton_holt_catch_columns() -> None:
+    catch = np.column_stack([ZBH["catch"], [1.0, 2.0, 3.0, 4.0, 5.0]])
+    lfq = LfqData(ZBH["mid_lengths"], ["2024-01-15", "2024-04-15"], catch)
+    par = {"Linf": 30, "K": 0.5}
+    first = z_beverton_holt(lfq, par, Lprime_tprime=14, catch_columns=1)
+    assert first == z_beverton_holt(ZBH, par, Lprime_tprime=14)
+    summed = z_beverton_holt(lfq, par, Lprime_tprime=14, catch_columns=[1, 2])
+    vector = {"mid_lengths": ZBH["mid_lengths"], "catch": catch.sum(axis=1)}
+    assert summed == z_beverton_holt(vector, par, Lprime_tprime=14)
+    # a vector ignores catch_columns, as in R
+    assert z_beverton_holt(ZBH, par, Lprime_tprime=14, catch_columns=5) == z_beverton_holt(
+        ZBH, par, Lprime_tprime=14
+    )
+    with pytest.raises(ParrotfishError, match="Please provide numbers indicating which column"):
+        z_beverton_holt(lfq, par, Lprime_tprime=14)
+    with pytest.raises(ParrotfishError, match="Please provide numbers indicating which column"):
+        z_beverton_holt(lfq, par, Lprime_tprime=14, catch_columns=[])
+    with pytest.raises(ParrotfishError, match="catch column 3 is not in the catch matrix"):
+        z_beverton_holt(lfq, par, Lprime_tprime=14, catch_columns=3)
+    with pytest.raises(ParrotfishError, match="counted from 1"):
+        z_beverton_holt(lfq, par, Lprime_tprime=14, catch_columns=0)
+
+
+def test_z_beverton_holt_stops_as_r() -> None:
+    par = {"Linf": 30, "K": 0.5}
+    with pytest.raises(ParrotfishError, match="5 length or age classes, but 4 catches"):
+        z_beverton_holt({**ZBH, "catch": ZBH["catch"][1:]}, par, Lprime_tprime=14)
+    with pytest.raises(ParrotfishError, match="nearest to Lprime_tprime NaN"):
+        z_beverton_holt(ZBH, par, Lprime_tprime=math.nan)
+    with pytest.raises(ParrotfishError, match="data has no 'catch'"):
+        z_beverton_holt({"mid_lengths": [1.0]}, par, Lprime_tprime=14)
+
+
+def test_z_beverton_holt_age() -> None:
+    z = z_beverton_holt_age(AGES, Lprime_tprime=3)
+    assert list(z) == ["tmean", "tprime", "Z"]
+    tmean = (3 * 600 + 4 * 300 + 5 * 140 + 6 * 70) / (600 + 300 + 140 + 70)
+    assert z["tmean"] == pytest.approx(tmean)
+    assert z["tprime"] == 2.5
+    assert z["Z"] == pytest.approx(1 / (tmean - 2.5))
+    labels = z_beverton_holt_age({**AGES, "age": ["1", "2", "3", "4", "5", "6+"]}, Lprime_tprime=3)
+    assert labels == z
+    matrix = {"age": AGES["age"], "catch": np.column_stack([AGES["catch"], AGES["catch"]])}
+    assert z_beverton_holt_age(matrix, Lprime_tprime=3, catch_columns=2) == z
+    with pytest.raises(ParrotfishError, match="Please provide numbers indicating which column"):
+        z_beverton_holt_age(matrix, Lprime_tprime=3)
+    with pytest.raises(ParrotfishError, match="unknown key 'midAge'"):
+        z_beverton_holt_age({"midAge": AGES["age"], "catch": AGES["catch"]}, Lprime_tprime=3)
+
+
+# ---- powell_wetherall -----------------------------------------------------------------------
+
+PW = {"mid_lengths": [10.0, 12.0, 14.0, 16.0, 18.0], "catch": [100.0, 80.0, 60.0, 40.0, 20.0]}
+
+
+def test_powell_wetherall_result() -> None:
+    pw = powell_wetherall(PW, reg_int=(1, 4))
+    assert list(pw) == [
+        "Lmean_Lprime",
+        "Lprime",
+        "Linf_est",
+        "se_Linf",
+        "confidenceInt_Linf",
+        "ZK",
+        "se_ZK",
+        "confidenceInt_ZK",
+        "intercept",
+        "slope",
+        "r_squared",
+        "df_residual",
+    ]
+    assert pw["Lprime"].tolist() == [9.0, 11.0, 13.0, 15.0, 17.0]
+    assert pw["Lmean_Lprime"].dtype == np.float64
+    assert pw["Lmean_Lprime"][-1] == 1.0
+    # the points lie on a line: Lmean - Lprime = 20/3 - Lprime/3
+    assert pw["intercept"] == pytest.approx(20 / 3)
+    assert pw["slope"] == pytest.approx(-1 / 3)
+    assert pw["Linf_est"] == pytest.approx(-pw["intercept"] / pw["slope"])
+    assert pw["ZK"] == pytest.approx(2.0)
+    assert pw["df_residual"] == 2
+    assert pw["r_squared"] == pytest.approx(1.0)
+    assert isinstance(pw["confidenceInt_ZK"], tuple)
+
+
+def test_powell_wetherall_reg_int_and_catch_columns() -> None:
+    a = powell_wetherall(PW, reg_int=(1, 4))
+    assert powell_wetherall(PW, reg_int=[4, 1])["Linf_est"] == pytest.approx(a["Linf_est"])
+    # rows beyond the classes are missing, and left out
+    assert powell_wetherall(PW, reg_int=(1, 9))["df_residual"] == 3
+    catch = np.column_stack([PW["catch"], [1.0, 2.0, 3.0, 4.0, 5.0]])
+    lfq = LfqData(PW["mid_lengths"], ["2024-01-15", "2024-04-15"], catch)
+    first = powell_wetherall(lfq, reg_int=(1, 4), catch_columns=1)
+    assert first["Lmean_Lprime"].tolist() == a["Lmean_Lprime"].tolist()
+    with pytest.raises(ParrotfishError, match="Please provide numbers indicating which column"):
+        powell_wetherall(lfq, reg_int=(1, 4))
+    with pytest.raises(ParrotfishError, match="reg_int must be a pair"):
+        powell_wetherall(PW, reg_int=(1, 2, 3))
+    with pytest.raises(ParrotfishError, match="counted from 1"):
+        powell_wetherall(PW, reg_int=(0, 3))
+    with pytest.raises(TypeError, match="reg_int"):
+        powell_wetherall(PW)  # type: ignore[call-arg]
+
+
+def test_powell_wetherall_stops_as_r() -> None:
+    with pytest.raises(ParrotfishError, match=r"the regression line .* is not finite"):
+        powell_wetherall(PW, reg_int=(2, 2))
+    with pytest.raises(ParrotfishError, match="no points without a missing value"):
+        powell_wetherall(PW, reg_int=(7, 9))
+    with pytest.raises(ParrotfishError, match="5 length or age classes, but 4 catches"):
+        powell_wetherall({**PW, "catch": PW["catch"][1:]}, reg_int=(1, 4))

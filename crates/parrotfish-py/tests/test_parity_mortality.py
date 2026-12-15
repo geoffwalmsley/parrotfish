@@ -1,12 +1,16 @@
-"""R parity of parrotfish.mortality: the M_empirical and catchCurve reference cases.
+"""R parity of parrotfish.mortality: the M_empirical, catchCurve, Z_BevertonHolt and
+powell_wetherall reference cases.
 
-Reads the cases (reference/cases/mempirical.csv, catchcurve.csv) and R's inputs and outputs
-(reference/output/mempirical/<case>/, catchcurve/<case>/) and compares at the tiers of
-TECHNICAL.md, "Tolerance tiers", as crates/parrotfish-core/tests/parity.rs does in Rust:
+Reads the cases (reference/cases/mempirical.csv, catchcurve.csv, zbevertonholt.csv,
+powellwetherall.csv) and R's inputs and outputs (reference/output/<family>/<case>/) and compares
+at the tiers of TECHNICAL.md, "Tolerance tiers", as crates/parrotfish-core/tests/parity.rs does
+in Rust:
 
 - CLOSE: M_empirical's estimates; catchCurve's re-binned classes and catch, points, lines
   (intercept, slope, its standard error, r.squared, Z, se, the confidence interval, FM) and
-  selection ogive, |python - r| <= 1e-12 |r| + 1e-12, or both the same non-finite value. On
+  selection ogive; Z_BevertonHolt's Lmean or tmean, Lprime or tprime, and Z; powell_wetherall's
+  Lprime, Lmean_Lprime, Linf_est, se_Linf, confidenceInt_Linf, ZK, se_ZK and confidenceInt_ZK:
+  |python - r| <= 1e-12 |r| + 1e-12, or both the same non-finite value. On
   x86_64 Linux (as CI) they are bit-identical; elsewhere a few differ in the last bits, where
   the maths library does (TECHNICAL.md, "Maths library").
 - EXACT: M_empirical's row names and body lengths; each line's first and last point and its
@@ -25,7 +29,14 @@ import numpy as np
 import pytest
 
 from parrotfish import ParrotfishError
-from parrotfish.mortality import catch_curve, catch_curve_age, m_empirical
+from parrotfish.mortality import (
+    catch_curve,
+    catch_curve_age,
+    m_empirical,
+    powell_wetherall,
+    z_beverton_holt,
+    z_beverton_holt_age,
+)
 
 REFERENCE = Path(__file__).resolve().parents[3] / "reference"
 OUTPUT = REFERENCE / "output"
@@ -47,6 +58,8 @@ def read_cases(family: str) -> list[dict[str, str]]:
 
 M_CASES = read_cases("mempirical")
 CC_CASES = read_cases("catchcurve")
+ZBH_CASES = read_cases("zbevertonholt")
+PW_CASES = read_cases("powellwetherall")
 
 # Where R stops, R's message and the start of the message parrotfish gives (a regular
 # expression), as same_error in crates/parrotfish-core/tests/parity.rs pairs them.
@@ -83,6 +96,14 @@ MESSAGES = [
     ("missing value where TRUE/FALSE needed", "re-binning needs at least two length classes"),
     ("number of items to replace is not a multiple", "cannot re-bin the negative mid-length"),
     ("reg_int has to contain the numbers", r"regression line from point \d+ to \d+"),
+    # Z_BevertonHolt and powell_wetherall
+    ("Please provide numbers indicating which column", "Please provide numbers indicating"),
+    ("'x' and 'y' lengths differ", "Please provide numbers indicating"),
+    ("subscript out of bounds", r"catch column \d+ is not in the catch"),
+    ("undefined columns selected", r"catch column \d+ is not in the catch"),
+    ("Ages and catch do not have the same length!", r"\d+ length or age classes, but \d+ catches"),
+    ("argument of length 0", "no length or age class is nearest to Lprime_tprime"),
+    ("'a' and 'b' must be finite", r"the regression line \(intercept .*\) is not finite"),
     # M_empirical's other messages are R's (last: "binSize requires" is catchCurve's)
     (" requires ", r"^\w+ requires [\w, ]+$"),
 ]
@@ -145,11 +166,16 @@ def m_inputs(folder: Path) -> tuple[list[str], dict[str, Any]]:
 
 
 def test_every_case_has_an_output_folder_and_back() -> None:
-    for family, cases in (("mempirical", M_CASES), ("catchcurve", CC_CASES)):
+    for family, cases in (
+        ("mempirical", M_CASES),
+        ("catchcurve", CC_CASES),
+        ("zbevertonholt", ZBH_CASES),
+        ("powellwetherall", PW_CASES),
+    ):
         assert sorted(c["case"] for c in cases) == sorted(
             p.name for p in (OUTPUT / family).iterdir()
         )
-    assert (len(M_CASES), len(CC_CASES)) == (33, 85)
+    assert (len(M_CASES), len(CC_CASES), len(ZBH_CASES), len(PW_CASES)) == (33, 85, 39, 38)
 
 
 @pytest.mark.parametrize("case", M_CASES, ids=[c["case"] for c in M_CASES])
@@ -184,9 +210,9 @@ def test_m_empirical_matches_r(case: dict[str, str]) -> None:
 # ---- catchCurve -----------------------------------------------------------------------------
 
 
-def cc_inputs(folder: Path) -> tuple[dict[str, Any], dict[str, float], dict[str, Any], bool]:
-    """R's data (as the binding takes it), growth parameters and options, and whether the data
-    are ages."""
+def read_data(folder: Path) -> tuple[dict[str, Any], bool]:
+    """R's data (``catch.csv`` with ``midlengths.csv`` or ``ages.csv``) as the bindings take
+    it, and whether the data are ages."""
     lines = (folder / "catch.csv").read_text().splitlines()
     header = lines[0].split(",")
     values = np.array([[r_number(v) for v in line.split(",")] for line in lines[1:]])
@@ -203,10 +229,15 @@ def cc_inputs(folder: Path) -> tuple[dict[str, Any], dict[str, float], dict[str,
     if ages.exists():
         age_lines = ages.read_text().splitlines()
         age: Any = [r_number(v) for v in age_lines[1:]] if age_lines[0] == "age" else age_lines[1:]
-        data: dict[str, Any] = {"age": age, "catch": catch}
-    else:
-        mid_lengths = [r_number(r[0]) for r in read_rows(folder / "midlengths.csv")]
-        data = {"mid_lengths": mid_lengths, "catch": catch}
+        return {"age": age, "catch": catch}, True
+    mid_lengths = [r_number(r[0]) for r in read_rows(folder / "midlengths.csv")]
+    return {"mid_lengths": mid_lengths, "catch": catch}, False
+
+
+def cc_inputs(folder: Path) -> tuple[dict[str, Any], dict[str, float], dict[str, Any], bool]:
+    """R's data (as the binding takes it), growth parameters and options, and whether the data
+    are ages."""
+    data, is_age = read_data(folder)
 
     par: dict[str, float] = {}
     kwargs: dict[str, Any] = {}
@@ -224,7 +255,7 @@ def cc_inputs(folder: Path) -> tuple[dict[str, Any], dict[str, float], dict[str,
             kwargs["reg_int"] = [tuple(int(v) for v in p.split(" ")) for p in value.split(";")]
         elif name == "binSize":
             kwargs["bin_size"] = r_number(value)
-    return data, par, kwargs, ages.exists()
+    return data, par, kwargs, is_age
 
 
 def run_catch_curve(folder: Path) -> Any:
@@ -324,3 +355,90 @@ def test_catch_curve_matches_r(case: dict[str, str]) -> None:
         assert raises_as_r(raised.value, r_message), f"R: {r_message}; Python: {raised.value}"
         return
     compare_catch_curve(run_catch_curve(folder), folder)
+
+
+# ---- Z_BevertonHolt and powell_wetherall ----------------------------------------------------
+
+
+def param_inputs(folder: Path) -> tuple[dict[str, float], dict[str, Any]]:
+    """``param.csv``: the growth parameters, and the other arguments as the bindings take
+    them (``catch_columns`` R's ``NA`` left out, an empty one R's ``numeric(0)``)."""
+    par: dict[str, float] = {}
+    kwargs: dict[str, Any] = {}
+    for name, value in read_rows(folder / "param.csv"):
+        if name in ("Linf", "K"):
+            par[name] = r_number(value)
+        elif name == "Lprime_tprime":
+            kwargs["Lprime_tprime"] = r_number(value)
+        elif name == "catch_columns" and value != "NA":
+            kwargs["catch_columns"] = [int(v) for v in value.split()]
+        elif name == "reg_int":
+            kwargs["reg_int"] = tuple(int(v) for v in value.split())
+    return par, kwargs
+
+
+def r_values(folder: Path) -> list[tuple[str, float]]:
+    return [(name, r_number(value)) for name, value in read_rows(folder / "result.csv")]
+
+
+@pytest.mark.parametrize("case", ZBH_CASES, ids=[c["case"] for c in ZBH_CASES])
+def test_z_beverton_holt_matches_r(case: dict[str, str]) -> None:
+    folder = OUTPUT / "zbevertonholt" / case["case"]
+    data, is_age = read_data(folder)
+    par, kwargs = param_inputs(folder)
+
+    def run() -> Any:
+        if is_age:
+            return z_beverton_holt_age(data, **kwargs)
+        return z_beverton_holt(data, par, **kwargs)
+
+    r_message = r_error(folder)
+    if r_message is not None:
+        with pytest.raises(ParrotfishError) as raised:
+            run()
+        assert raises_as_r(raised.value, r_message), f"R: {r_message}; Python: {raised.value}"
+        return
+    result = run()
+    r = r_values(folder)
+    assert list(result) == [name for name, _ in r]
+    count = CloseCount()
+    for name, value in r:
+        count.check(name, result[name], value)
+    count.assert_ok()
+
+
+@pytest.mark.parametrize("case", PW_CASES, ids=[c["case"] for c in PW_CASES])
+def test_powell_wetherall_matches_r(case: dict[str, str]) -> None:
+    folder = OUTPUT / "powellwetherall" / case["case"]
+    data, is_age = read_data(folder)
+    assert not is_age
+    par, kwargs = param_inputs(folder)
+    assert par == {}
+    r_message = r_error(folder)
+    if r_message is not None:
+        with pytest.raises(ParrotfishError) as raised:
+            powell_wetherall(data, **kwargs)
+        assert raises_as_r(raised.value, r_message), f"R: {r_message}; Python: {raised.value}"
+        return
+    result = powell_wetherall(data, **kwargs)
+    count = CloseCount()
+    points = read_rows(folder / "points.csv")
+    assert len(result["Lprime"]) == len(result["Lmean_Lprime"]) == len(points)
+    for i, (lprime, lmean_lprime) in enumerate(points):
+        count.check(f"Lprime[{i}]", result["Lprime"][i], r_number(lprime))
+        count.check(f"Lmean_Lprime[{i}]", result["Lmean_Lprime"][i], r_number(lmean_lprime))
+    values = {
+        "Linf_est": result["Linf_est"],
+        "se_Linf": result["se_Linf"],
+        "confidenceInt_Linf_lo": result["confidenceInt_Linf"][0],
+        "confidenceInt_Linf_up": result["confidenceInt_Linf"][1],
+        "ZK": result["ZK"],
+        "se_ZK": result["se_ZK"],
+        "confidenceInt_ZK_lo": result["confidenceInt_ZK"][0],
+        "confidenceInt_ZK_up": result["confidenceInt_ZK"][1],
+    }
+    r = r_values(folder)
+    assert [name for name, _ in r] == list(values)
+    for name, value in r:
+        count.check(name, values[name], value)
+    count.assert_ok()
