@@ -15,6 +15,7 @@ import {
   catchCurveAge,
   catchCurveBoot,
   drawSeed,
+  elefanGrid,
   elefanGa,
   elefanGaBoot,
   elefanRsa,
@@ -213,6 +214,8 @@ const rsaOptions: ElefanRsaOptions = {
 };
 const rsa: RsaFit = elefanRsa(lfq, rsaOptions);
 elefanRsa(lfq);
+const kRange: Float64Array = elefanGrid(0.1, 4, 30, true);
+elefanRsa(lfq, { linfRange: elefanGrid(7, 20, 30), kRange });
 elefanRsa(lfq, { linfFix: 20, progress: (p) => console.log(p.row, p.column, p.Linf, p.K, p.tAnchor, p.ESP) });
 const grid: Matrix = rsa.scoreMat;
 const [bestRow, bestColumn]: [number, number] = rsa.best;

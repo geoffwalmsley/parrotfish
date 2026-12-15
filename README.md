@@ -189,11 +189,11 @@ annealing) work the same way, progress, stopping and Ctrl-C included:
 
 ```python
 import numpy as np
-from parrotfish.elefan import fit_rsa, fit_sa
+from parrotfish.elefan import fit_rsa, fit_sa, grid
 
 alba = parrotfish.LfqData.from_csv("reference/output/elefan/elefan_example_optimise/input.csv")
-rsa = fit_rsa(alba, linf_range=np.linspace(10, 20, 10),
-              k_range=np.exp(np.linspace(np.log(0.1), np.log(2), 20)))
+rsa = fit_rsa(alba, linf_range=grid(10, 20, 10),      # R's seq(10, 20, length.out = 10)
+              k_range=grid(0.1, 2, 20, log=True))     # exp(seq(log(0.1), log(2), length.out = 20))
 print(rsa["Linf"], rsa["K"], rsa["Rn_max"])   # 11.1111111111111 1.06 0.324, as TropFishR
 rsa["score_mat"]                              # the response surface: a row per K, a column per Linf
 

@@ -5,7 +5,8 @@
 //!   `EXACT`, but `K` of the default `K_range`, from `exp()`, `CLOSE`; `t_anchor` and `ESP`
 //!   `CLOSE`), `score_mat` (its dimnames `EXACT`, its scores
 //!   `CLOSE`), and the estimates (`Linf`, `K`, `ncohort` and `agemax` `EXACT`; `t_anchor`,
-//!   `phiL`, `Rn_max` and `ASP` `CLOSE`).
+//!   `phiL`, `Rn_max` and `ASP` `CLOSE`); and `elefan::grid` against the `Linf_range` and
+//!   `K_range` of a case written as "from, to, steps" (`EXACT`, #128).
 //! - `optimise` and `ascharacter`: `EXACT`, bit for bit: every point `optimize()` evaluates and
 //!   its result; every string and every number read back.
 
@@ -15,7 +16,7 @@ use std::path::Path;
 
 use chrono::NaiveDate;
 use parrotfish_core::elefan::{
-    CrossBin, ElefanEvaluation, ElefanOptions, RestructureOptions, TAnchorMethod, elefan_with,
+    CrossBin, ElefanEvaluation, ElefanOptions, RestructureOptions, TAnchorMethod, elefan_with, grid,
 };
 use parrotfish_core::rformat::{as_character, as_numeric};
 use parrotfish_core::{Error, LfqData, roptim};
@@ -47,6 +48,36 @@ fn numbers(map: &HashMap<String, Vec<String>>, name: &str) -> Result<Option<Vec<
     map.get(name)
         .map(|v| v.iter().map(|s| parse_r_number(s)).collect())
         .transpose()
+}
+
+/// A cases file's `Linf_range` or `K_range` written as "from, to, steps":
+/// `seq([from =] a, [to =] b, length.out = n)`, or `exp(seq(... log(a), ... log(b), length.out =
+/// n))` on a log scale. Anything else (`c(...)`, `round(...)`) is `None`.
+fn grid_expr(expr: &str) -> Option<(f64, f64, u32, bool)> {
+    let e: String = expr.chars().filter(|c| !c.is_whitespace()).collect();
+    let (inner, log) = match e.strip_prefix("exp(seq(") {
+        Some(rest) => (rest.strip_suffix("))")?, true),
+        None => (e.strip_prefix("seq(")?.strip_suffix(')')?, false),
+    };
+    let parts: Vec<&str> = inner.split(',').collect();
+    let [from, to, n] = parts[..] else {
+        return None;
+    };
+    let end = |part: &str, name: &str| -> Option<f64> {
+        let v = part.strip_prefix(name).unwrap_or(part);
+        let v = if log {
+            v.strip_prefix("log(")?.strip_suffix(')')?
+        } else {
+            v
+        };
+        v.parse().ok()
+    };
+    Some((
+        end(from, "from=")?,
+        end(to, "to=")?,
+        n.strip_prefix("length.out=")?.parse().ok()?,
+        log,
+    ))
 }
 
 fn logical(case: &Case, column: &str) -> Result<bool, String> {
@@ -262,6 +293,23 @@ pub(crate) fn check_elefan(case: &Case, dir: &Path) -> Result<Checked, String> {
     let fit = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
     let mut problems = Vec::new();
 
+    // elefan::grid (#128): a grid the case writes as "from, to, steps" is R's, bit for bit
+    let mut grid_values = 0;
+    for (column, r_values) in [
+        ("Linf_range", &options.linf_range),
+        ("K_range", &options.k_range),
+    ] {
+        let (Some((from, to, n, log)), Some(r_values)) = (grid_expr(case.get(column)), r_values)
+        else {
+            continue;
+        };
+        let x = grid(from, to, n, log).map_err(|e| format!("{column}: grid: {e}"))?;
+        if x.len() != r_values.len() || x.iter().zip(r_values).any(|(a, b)| !identical(*a, *b)) {
+            problems.push(format!("{column}: grid {x:?} vs R {r_values:?}"));
+        }
+        grid_values += x.len();
+    }
+
     // evals.csv: Linf,K,t_anchor,agemax,ESP per call of lfqFitCurves
     let rows = read_column(&dir.join("evals.csv"))?;
     if rows.len() != evals.len() {
@@ -402,6 +450,11 @@ pub(crate) fn check_elefan(case: &Case, dir: &Path) -> Result<Checked, String> {
         .max(score_mat.max_abs)
         .max(estimates.max_abs)
         .max(default_k.max_abs);
+    let grid_line = if grid_values == 0 {
+        String::new()
+    } else {
+        format!(", grid {grid_values}/{grid_values} identical")
+    };
     let default_k = if default_k.values == 0 {
         String::new()
     } else {
@@ -412,7 +465,7 @@ pub(crate) fn check_elefan(case: &Case, dir: &Path) -> Result<Checked, String> {
     };
     Ok(Checked {
         line: format!(
-            "{} x {} grid, {} fits: t_anchor and ESP {}/{} identical, score_mat {}/{} and names identical{default_k}, par Linf {} K {} t_anchor {} (max |diff| {max_abs:.1e}){warnings}",
+            "{} x {} grid, {} fits: t_anchor and ESP {}/{} identical, score_mat {}/{} and names identical{default_k}{grid_line}, par Linf {} K {} t_anchor {} (max |diff| {max_abs:.1e}){warnings}",
             fit.linfs.len(),
             fit.ks.len(),
             evals.len(),
@@ -424,7 +477,7 @@ pub(crate) fn check_elefan(case: &Case, dir: &Path) -> Result<Checked, String> {
             par.k,
             par.t_anchor,
         ),
-        identical: exact + close_identical + names,
-        values: exact + close_values + names,
+        identical: exact + close_identical + names + grid_values,
+        values: exact + close_values + names + grid_values,
     })
 }

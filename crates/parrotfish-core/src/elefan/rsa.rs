@@ -200,13 +200,42 @@ pub struct ElefanProgress {
 }
 
 /// R's default `K_range`: `exp(seq(log(0.1), log(10), length.out = 100))`, 100 values from 0.1
-/// to 10, evenly spaced on a log scale.
+/// to 10, evenly spaced on a log scale (`grid(0.1, 10.0, 100, true)`).
 pub fn default_k_range() -> Vec<f64> {
+    grid(0.1, 10.0, 100, true).expect("finite, positive ends")
+}
+
+/// A `Linf_range` or `K_range` as `ELEFAN`'s default (`R/ELEFAN.R`, line 202), its examples and
+/// the vignette write them: R's `seq(from, to, length.out = length_out)` (`seq.default` for
+/// doubles), or with `log`, `exp(seq(log(from), log(to), length.out = length_out))`, evenly
+/// spaced on a log scale. Bit for bit R's values, for a grid typed as "from, to, steps".
+///
+/// `length_out` 1 gives `from`, 0 nothing (R's `c(from, to)[seq_len(length.out)]`).
+///
+/// # Errors
+///
+/// [`Error::SeqNotFinite`] when `from` or `to` (with `log`, its log: an end of 0 or below) is
+/// not finite, as R's `seq()` stops.
+pub fn grid(from: f64, to: f64, length_out: u32, log: bool) -> Result<Vec<f64>> {
     // log() of a scalar is C's log; exp() of the vector is R's (rnum::exp)
-    rnum::seq_length_out(rnum::c_log(0.1), rnum::c_log(10.0), 100)
-        .into_iter()
-        .map(rnum::exp)
-        .collect()
+    let (a, b) = if log {
+        (rnum::c_log(from), rnum::c_log(to))
+    } else {
+        (from, to)
+    };
+    // seq.default: "'from' must be a finite number", then the same for 'to' (NaN too)
+    if !a.is_finite() {
+        return Err(Error::SeqNotFinite("from"));
+    }
+    if !b.is_finite() {
+        return Err(Error::SeqNotFinite("to"));
+    }
+    let x = rnum::seq_length_out(a, b, length_out);
+    Ok(if log {
+        x.into_iter().map(rnum::exp).collect()
+    } else {
+        x
+    })
 }
 
 /// TropFishR's `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax,
@@ -790,6 +819,48 @@ mod tests {
         assert_eq!(seq_by(-3e7, 1.0, 0.01), Err(CohortSeqError::TooMany));
         assert_eq!(seq_by(0.0, 0.0, 0.01).unwrap(), [0.0]);
         assert_eq!(seq_by(5.0, 5.0, 0.01).unwrap(), [5.0]);
+    }
+
+    #[test]
+    fn grid_is_rs_seq() {
+        // R: seq(7, 20, length.out = 30)[c(1, 2, 30)]
+        let x = grid(7.0, 20.0, 30, false).unwrap();
+        assert_eq!(x.len(), 30);
+        assert_eq!((x[0], x[1], x[29]), (7.0, 7.0 + 1.0 * (13.0 / 29.0), 20.0));
+        // R: seq(5, 5, length.out = 3) is rep.int(5, 3); length.out 1 and 2 are c(from, to)[...]
+        assert_eq!(grid(5.0, 5.0, 3, false).unwrap(), [5.0; 3]);
+        assert_eq!(grid(3.0, 9.0, 1, false).unwrap(), [3.0]);
+        assert_eq!(grid(3.0, 9.0, 2, false).unwrap(), [3.0, 9.0]);
+        assert_eq!(grid(3.0, 9.0, 0, false).unwrap(), Vec::<f64>::new());
+        assert_eq!(grid(2.0, 0.5, 3, false).unwrap(), [2.0, 1.25, 0.5]);
+        // del overflows: seq.default works on from/4 and to/4
+        let x = grid(-f64::MAX, f64::MAX, 3, false).unwrap();
+        assert_eq!(x, [-f64::MAX, 0.0, f64::MAX]);
+        // the log scale is the default K_range's arithmetic
+        assert_eq!(grid(0.1, 10.0, 100, true).unwrap(), default_k_range());
+        assert_eq!(
+            grid(0.1, 4.0, 1, true).unwrap(),
+            [rnum::exp(rnum::c_log(0.1))]
+        );
+    }
+
+    #[test]
+    fn grid_stops_as_seq_does() {
+        assert_eq!(
+            grid(f64::NAN, 1.0, 3, false),
+            Err(Error::SeqNotFinite("from"))
+        );
+        assert_eq!(
+            grid(1.0, f64::INFINITY, 3, false),
+            Err(Error::SeqNotFinite("to"))
+        );
+        // log(0) is -Inf, log(-1) NaN: seq() stops on them
+        assert_eq!(grid(0.0, 1.0, 3, true), Err(Error::SeqNotFinite("from")));
+        assert_eq!(grid(0.1, -1.0, 3, true), Err(Error::SeqNotFinite("to")));
+        assert_eq!(
+            Error::SeqNotFinite("from").to_string(),
+            "'from' must be a finite number"
+        );
     }
 
     #[test]

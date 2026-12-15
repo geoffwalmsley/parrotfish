@@ -1341,6 +1341,7 @@ export type ParrotfishErrorKind =
   | "InvalidCrossGrid"
   | "EmptyElefanGrid"
   | "NoElefanScore"
+  | "SeqNotFinite"
   | "InconsistentBounds"
   | "InfiniteBound"
   | "NonFiniteStart"

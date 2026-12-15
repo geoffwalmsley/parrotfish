@@ -33,7 +33,7 @@ pub use ga::{
 pub use restructure::{RestructureOptions, Restructured, lfq_restructure};
 pub use rsa::{
     CrossBin, ElefanEvaluation, ElefanFit, ElefanOptions, ElefanPar, ElefanProgress, ElefanRun,
-    TAnchorMethod, default_k_range, elefan, elefan_with, elefan_with_progress,
+    TAnchorMethod, default_k_range, elefan, elefan_with, elefan_with_progress, grid,
 };
 pub use sa::{
     ElefanSa, ElefanSaOptions, ElefanSaRun, SaHooks, SaParams, SaProgress, SaStop, elefan_sa,

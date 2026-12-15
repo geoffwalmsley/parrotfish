@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from parrotfish import LfqData, ParrotfishError
-from parrotfish.elefan import RsaProgress, fit_rsa
+from parrotfish.elefan import RsaProgress, fit_rsa, grid
 
 REFERENCE = Path(__file__).resolve().parents[3] / "reference"
 OUTPUT = REFERENCE / "output" / "elefan"
@@ -177,3 +177,38 @@ def test_fit_rsa_matches_r(case: dict[str, str]) -> None:
         assert_identical(p["score"], fit["score_mat"][cell], "progress score")
         assert_identical(p["ESP"], fit["esp_mat"][cell], "progress ESP")
         assert_identical(p["t_anchor"], fit["t_anchor_mat"][cell], "progress t_anchor")
+
+
+def grid_expr(expr: str) -> tuple[float, float, int, bool] | None:
+    """A case's Linf_range or K_range written as "from, to, steps", as grid's arguments."""
+    e = re.sub(r"\s", "", expr)
+    m = re.fullmatch(
+        r"exp\(seq\((?:from=)?log\(([^()]+)\),(?:to=)?log\(([^()]+)\),length\.out=(\d+)\)\)", e
+    ) or re.fullmatch(r"seq\((?:from=)?([^(),]+),(?:to=)?([^(),]+),length\.out=(\d+)\)", e)
+    if m is None:
+        return None
+    return float(m[1]), float(m[2]), int(m[3]), e.startswith("exp(")
+
+
+def test_grid_gives_rs_linf_range_and_k_range() -> None:
+    """parrotfish.elefan.grid against R's Linf_range and K_range, bit for bit (#128)."""
+    n = 0
+    for case in CASES:
+        args = read_named(OUTPUT / case["case"] / "args.csv")
+        for name in ("Linf_range", "K_range"):
+            spec = grid_expr(case[name])
+            if spec is None or name not in args:
+                continue
+            from_, to, length_out, log = spec
+            x = grid(from_, to, length_out, log=log)
+            r = np.array([r_number(v) for v in args[name]])
+            assert x.dtype == np.float64
+            assert np.array_equal(x, r), f"{case['case']} {name}"
+            n += len(x)
+    assert n >= 160
+    np.testing.assert_array_equal(grid(3, 9, 2), [3, 9])
+    assert grid(3, 9, 0).shape == (0,)
+    with pytest.raises(ParrotfishError, match="'from' must be a finite number"):
+        grid(0, 4, 30, log=True)
+    with pytest.raises(ValueError, match="length_out"):
+        grid(1, 2, -1)

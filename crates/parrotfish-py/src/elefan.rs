@@ -25,6 +25,54 @@ use crate::{core_error, invalid};
 pub(crate) mod boot;
 pub(crate) mod sa_boot;
 
+/// A ``linf_range`` or ``k_range`` as ELEFAN's default, its examples and the vignette write them:
+/// R's ``seq(from, to, length.out = length_out)``, or with ``log``, ``exp(seq(log(from), log(to),
+/// length.out = length_out))``, evenly spaced on a log scale; ported in
+/// ``parrotfish_core::elefan::grid``.
+///
+/// Bit for bit R's values (numpy's ``linspace`` and ``geomspace`` are not), so that
+/// :func:`fit_rsa` scores the cells R scores.
+///
+/// Parameters
+/// ----------
+/// from_ : float
+///     R's ``from``, the first value.
+/// to : float
+///     The last value.
+/// length_out : int
+///     How many values; 1 gives ``from_``, 0 none.
+/// log : bool
+///     Evenly spaced on a log scale (``exp(seq(log(from), log(to), ...))``).
+///
+/// Returns
+/// -------
+/// numpy.ndarray
+///     The values, float64.
+///
+/// Raises
+/// ------
+/// ParrotfishError
+///     As R's ``seq()`` stops: an end that is not finite (on a log scale, an end of 0 or below).
+/// ValueError
+///     If ``length_out`` is negative.
+#[pyfunction]
+#[pyo3(signature = (from_, to, length_out, *, log = false))]
+pub(crate) fn grid<'py>(
+    py: Python<'py>,
+    from_: f64,
+    to: f64,
+    length_out: i64,
+    log: bool,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let n = u32::try_from(length_out).map_err(|_| {
+        invalid(format!(
+            "length_out must be a whole number of at least 0, got {length_out}"
+        ))
+    })?;
+    let x = parrotfish_core::elefan::grid(from_, to, n, log).map_err(core_error)?;
+    Ok(PyArray1::from_vec(py, x))
+}
+
 /// Restructures length-frequency data: TropFishR's ``lfqRestructure(lfq, MA, addl.sqrt)``.
 ///
 /// Scores each sample's counts against a moving average, following Gayanilo (1997): positive
