@@ -2,12 +2,13 @@
 //! the pinned commit), without its `boot` argument.
 //!
 //! Each estimate is rounded to 3 decimals with R's `round()` (`rnum::round`). TropFishR is
-//! byte-compiled, so the scalar `exp()` and `log()` are C's ([`f64::exp`], [`f64::ln`]); `log10()`
+//! byte-compiled, so the scalar `exp()` and `log()` are C's (`rnum::c_exp`, `c_log`); `log10()`
 //! is C's too (R's `logbase`), and `^` is R's (`rnum::pow`). The R behaviours reproduced on
 //! purpose are listed in TECHNICAL.md, "M_empirical".
 
 use crate::error::{Error, Result};
 use crate::rnum;
+use crate::rnum::CMath;
 
 /// A method of [`m_empirical`]: R's `method` argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -258,7 +259,7 @@ pub fn m_empirical(inputs: &EmpiricalInputs, method: &[EmpiricalMethod]) -> Resu
     if has(Me::AlversonCarney) {
         // Lines 177-182: round((3 * K_l)/(exp(K_l * (0.38 * tmax)) - 1), 3)
         let (k_l, tmax) = (given(i.k_l), given(i.tmax));
-        let m = round3((3.0 * k_l) / ((k_l * (0.38 * tmax)).exp() - 1.0));
+        let m = round3((3.0 * k_l) / ((k_l * (0.38 * tmax)).c_exp() - 1.0));
         set("Alverson and Carney (1975)", Some(m));
     }
     if has(Me::GundersonDygert) {
@@ -276,7 +277,7 @@ pub fn m_empirical(inputs: &EmpiricalInputs, method: &[EmpiricalMethod]) -> Resu
         );
         set(
             "Hoenig (1983) - Fish Equation",
-            Some(round3((1.46 - 1.01 * tmax.ln()).exp())),
+            Some(round3((1.46 - 1.01 * tmax.c_log()).c_exp())),
         );
     }
     if has(Me::Lorenzen) {
@@ -290,7 +291,7 @@ pub fn m_empirical(inputs: &EmpiricalInputs, method: &[EmpiricalMethod]) -> Resu
         let (linf, k_l, temp) = (given(i.linf), given(i.k_l), given(i.temp));
         let mut m = round3(rnum::pow(
             10.0,
-            -0.0066 - 0.279 * linf.log10() + 0.6543 * k_l.log10() + 0.4634 * temp.log10(),
+            -0.0066 - 0.279 * linf.c_log10() + 0.6543 * k_l.c_log10() + 0.4634 * temp.c_log10(),
         ));
         if i.schooling {
             m *= 0.8;
@@ -303,7 +304,7 @@ pub fn m_empirical(inputs: &EmpiricalInputs, method: &[EmpiricalMethod]) -> Resu
         let (winf, k_w, temp) = (given(i.winf), given(i.k_w), given(i.temp));
         let mut m = round3(rnum::pow(
             10.0,
-            -0.2107 - 0.0824 * winf.log10() + 0.6757 * k_w.log10() + 0.4627 * temp.log10(),
+            -0.2107 - 0.0824 * winf.c_log10() + 0.6757 * k_w.c_log10() + 0.4627 * temp.c_log10(),
         ));
         if i.schooling {
             m *= 0.8;
@@ -323,7 +324,7 @@ pub fn m_empirical(inputs: &EmpiricalInputs, method: &[EmpiricalMethod]) -> Resu
     if has(Me::Roff) {
         // Lines 239-244: round((3 * K_l)/(exp(K_l * tm50) - 1), 3)
         let (k_l, tm50) = (given(i.k_l), given(i.tm50));
-        let m = round3((3.0 * k_l) / ((k_l * tm50).exp() - 1.0));
+        let m = round3((3.0 * k_l) / ((k_l * tm50).c_exp() - 1.0));
         set("Roff (1984)", Some(m));
     }
     if has(Me::ThenTmax) {
@@ -343,10 +344,18 @@ pub fn m_empirical(inputs: &EmpiricalInputs, method: &[EmpiricalMethod]) -> Resu
         // R's own (rnum::exp); of a single body length, C's.
         let (linf, k_l) = (given(i.linf), given(i.k_l));
         let bl = i.bl.clone().expect("checked at the start of m_empirical");
-        let exp: fn(f64) -> f64 = if bl.len() == 1 { f64::exp } else { rnum::exp };
+        let exp: fn(f64) -> f64 = if bl.len() == 1 {
+            rnum::c_exp
+        } else {
+            rnum::exp
+        };
         let ml = bl
             .iter()
-            .map(|&b| round3(exp(0.55 - 1.61 * b.ln() + 1.44 * linf.ln() + k_l.ln())))
+            .map(|&b| {
+                round3(exp(0.55 - 1.61 * b.c_log()
+                    + 1.44 * linf.c_log()
+                    + k_l.c_log()))
+            })
             .collect();
         return Ok(EmpiricalM::SizeDependent { bl, ml });
     }

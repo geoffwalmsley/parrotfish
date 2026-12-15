@@ -752,6 +752,7 @@ fn seq_by(from: f64, to: f64, by: f64) -> std::result::Result<Vec<f64>, CohortSe
 #[allow(clippy::float_cmp)] // exact values are meant
 mod tests {
     use super::*;
+    use crate::rnum::CMath;
 
     fn mock() -> LfqData {
         LfqData::from_csv_str(
@@ -766,8 +767,8 @@ mod tests {
         let k = default_k_range();
         assert_eq!(k.len(), 100);
         // R: exp(seq(log(0.1), log(10), length.out = 100))[c(1, 2, 50, 100)]
-        assert_eq!(k[0], 0.1_f64.ln().exp());
-        assert_eq!(k[99], 10_f64.ln().exp());
+        assert_eq!(k[0], 0.1_f64.c_log().c_exp());
+        assert_eq!(k[99], 10_f64.c_log().c_exp());
         assert!((k[1] - 0.104_761_575_278_966_4).abs() < 1e-15);
     }
 
@@ -829,7 +830,7 @@ mod tests {
         assert_eq!(fit.par.k, r_number(["0.8", "1.23"][ki]));
         assert_eq!(
             fit.par.phi_l,
-            fit.par.k.log10() + 2.0 * fit.par.linf.log10()
+            fit.par.k.c_log10() + 2.0 * fit.par.linf.c_log10()
         );
         // Linf outer, K inner, the final fit last
         let order: Vec<_> = cells.iter().flatten().copied().collect();

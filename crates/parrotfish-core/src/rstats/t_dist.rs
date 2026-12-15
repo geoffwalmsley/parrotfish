@@ -8,6 +8,7 @@
     clippy::assign_op_pattern,         // R's order of operations
 )]
 
+use crate::rnum::CMath;
 use std::f64::consts::{FRAC_1_PI, FRAC_PI_2, LN_2, PI, SQRT_2};
 
 use super::gamma::{bd0, lbeta, stirlerr};
@@ -50,8 +51,10 @@ pub fn pt(x: f64, n: f64, lower_tail: bool, log_p: bool) -> f64 {
     let val = if nx > 1e100 {
         // <==>  x*x > 1e100 * n: danger of underflow. So use Abramowitz & Stegun 26.5.4
         // pbeta(z, a, b) ~ z^a(1-z)^b / aB(a,b) ~ z^a / aB(a,b), with z = 1/nx, a = n/2, b = 1/2
-        let lval = -0.5 * n * (2.0 * x.abs().ln() - n.ln()) - lbeta(0.5 * n, 0.5) - (0.5 * n).ln();
-        if log_p { lval } else { lval.exp() }
+        let lval = -0.5 * n * (2.0 * x.abs().c_log() - n.c_log())
+            - lbeta(0.5 * n, 0.5)
+            - (0.5 * n).c_log();
+        if log_p { lval } else { lval.c_exp() }
     } else if n > x * x {
         pbeta(x * x / (n + x * x), 0.5, n / 2.0, false, log_p)
     } else {
@@ -63,7 +66,7 @@ pub fn pt(x: f64, n: f64, lower_tail: bool, log_p: bool) -> f64 {
 
     if log_p {
         if lower_tail {
-            (-0.5 * val.exp()).ln_1p()
+            (-0.5 * val.c_exp()).c_log1p()
         } else {
             val - LN_2 // = log(.5* pbeta(....))
         }
@@ -106,13 +109,13 @@ pub fn qt(p: f64, ndf: f64, lower_tail: bool, log_p: bool) -> f64 {
         return qnorm(p, lower_tail, log_p);
     }
 
-    let mut big_p = if log_p { p.exp() } else { p }; // R_D_qIv(p): if exp(p) underflows, we fix below
+    let mut big_p = if log_p { p.c_exp() } else { p }; // R_D_qIv(p): if exp(p) underflows, we fix below
 
     let neg = (!lower_tail || big_p < 0.5) && (lower_tail || big_p > 0.5);
     let is_neg_lower = lower_tail == neg; // both TRUE or FALSE == !xor
     big_p = if neg {
         2.0 * if log_p {
-            if lower_tail { big_p } else { -p.exp_m1() }
+            if lower_tail { big_p } else { -p.c_expm1() }
         } else if lower_tail {
             p // R_D_Lval(p)
         } else {
@@ -120,7 +123,7 @@ pub fn qt(p: f64, ndf: f64, lower_tail: bool, log_p: bool) -> f64 {
         }
     } else {
         2.0 * if log_p {
-            if lower_tail { -p.exp_m1() } else { big_p }
+            if lower_tail { -p.c_expm1() } else { big_p }
         } else if lower_tail {
             0.5 - p + 0.5 // R_D_Cval(p)
         } else {
@@ -146,9 +149,9 @@ pub fn qt(p: f64, ndf: f64, lower_tail: bool, log_p: bool) -> f64 {
         } else if log_p {
             // P << 1, q = 1/sqrt(P) = ...
             if is_neg_lower {
-                (-p / 2.0).exp() / SQRT_2
+                (-p / 2.0).c_exp() / SQRT_2
             } else {
-                1.0 / (-p.exp_m1()).sqrt()
+                1.0 / (-p.c_expm1()).sqrt()
             }
         } else {
             f64::INFINITY
@@ -162,9 +165,9 @@ pub fn qt(p: f64, ndf: f64, lower_tail: bool, log_p: bool) -> f64 {
         } else if log_p {
             // P = 0, but maybe = 2*exp(p) !  1/tan(e) ~ 1/e
             if is_neg_lower {
-                FRAC_1_PI * (-p).exp()
+                FRAC_1_PI * (-p).c_exp()
             } else {
-                -1.0 / (PI * p.exp_m1())
+                -1.0 / (PI * p.c_expm1())
             }
         } else {
             f64::INFINITY
@@ -242,21 +245,21 @@ fn qt_hill(p: f64, ndf: f64, big_p: f64, lower_tail: bool, log_p: bool, is_neg_l
     let p_ok1 = big_p > f64::MIN_POSITIVE || !log_p;
     let mut p_ok = p_ok1; // when true (after check below), use "normal scale": log_p=FALSE
     if p_ok1 {
-        y = (d * big_p).powf(2.0 / ndf);
+        y = (d * big_p).c_pow(2.0 / ndf);
         p_ok = y >= f64::EPSILON;
     }
     if !p_ok {
         // log.p && P very.small  ||  (d*P)^(2/df) =: y < eps_c
         // log_P2 = is_neg_lower ? R_D_log(p) : R_D_LExp(p) == log(P / 2)
         log_p2 = if is_neg_lower {
-            if log_p { p } else { p.ln() }
+            if log_p { p } else { p.c_log() }
         } else if log_p {
             r_log1_exp(p)
         } else {
-            (-p).ln_1p()
+            (-p).c_log1p()
         };
-        x = (d.ln() + LN_2 + log_p2) / ndf;
-        y = (2.0 * x).exp();
+        x = (d.c_log() + LN_2 + log_p2) / ndf;
+        y = (2.0 * x).c_exp();
     }
 
     let mut q;
@@ -274,11 +277,11 @@ fn qt_hill(p: f64, ndf: f64, big_p: f64, lower_tail: bool, log_p: bool, is_neg_l
         }
         c = (((0.05 * d * x - 5.0) * x - 7.0) * x - 2.0) * x + b + c;
         y = (((((0.4 * y + 6.3) * y + 36.0) * y + 94.5) / c - y - 3.0) / b + 1.0) * x;
-        y = (a * y * y).exp_m1();
+        y = (a * y * y).c_expm1();
         q = (ndf * y).sqrt();
     } else if !p_ok && x < -LN_2 * f64::from(f64::MANTISSA_DIGITS) {
         // 0.5* log(DBL_EPSILON): y above might have underflown
-        q = ndf.sqrt() * (-x).exp();
+        q = ndf.sqrt() * (-x).c_exp();
     } else {
         // re-use 'y' from above
         y = ((1.0 / (((ndf + 6.0) / (ndf * y) - 0.089 * d - 0.822) * (ndf + 2.0) * 3.0)
@@ -333,9 +336,9 @@ fn qt_hill(p: f64, ndf: f64, big_p: f64, lower_tail: bool, log_p: bool, is_neg_l
 /// `dpq.h`'s `R_Log1_Exp(x)`: `log(1 - exp(x))`.
 fn r_log1_exp(x: f64) -> f64 {
     if x > -LN_2 {
-        (-x.exp_m1()).ln()
+        (-x.c_expm1()).c_log()
     } else {
-        (-x.exp()).ln_1p()
+        (-x.c_exp()).c_log1p()
     }
 }
 
@@ -360,22 +363,22 @@ fn dt(x: f64, n: f64) -> f64 {
     if lrg_x2n {
         // large x^2/n :
         ax = x.abs();
-        l_x2n = ax.ln() - n.ln() / 2.0; // = log(x2n)/2 = 1/2 * log(x^2 / n)
+        l_x2n = ax.c_log() - n.c_log() / 2.0; // = log(x2n)/2 = 1/2 * log(x^2 / n)
         u = n * l_x2n; //  log(1 + x2n) * n/2 =  n * log(1 + x2n)/2
     } else if x2n > 0.2 {
-        l_x2n = (1.0 + x2n).ln() / 2.0;
+        l_x2n = (1.0 + x2n).c_log() / 2.0;
         u = n * l_x2n;
     } else {
-        l_x2n = x2n.ln_1p() / 2.0;
+        l_x2n = x2n.c_log1p() / 2.0;
         u = -bd0(n / 2.0, (n + x * x) / 2.0) + x * x / 2.0;
     }
     // else :  if(lrg_x2n) : sqrt(1 + 1/x2n) ='= sqrt(1) = 1
     let i_sqrt = if lrg_x2n {
         n.sqrt() / ax
     } else {
-        (-l_x2n).exp()
+        (-l_x2n).c_exp()
     };
-    (t - u).exp() * M_1_SQRT_2PI * i_sqrt
+    (t - u).c_exp() * M_1_SQRT_2PI * i_sqrt
 }
 
 /// R's `Rtanpi(x)` (`cospi.c`): `tan(pi x)`, exact at multiples of 1/4. glibc 2.39, in the R
@@ -403,7 +406,7 @@ fn tanpi(x: f64) -> f64 {
     } else if x == -0.25 {
         -1.0
     } else {
-        (PI * x).tan()
+        (PI * x).c_tan()
     }
 }
 

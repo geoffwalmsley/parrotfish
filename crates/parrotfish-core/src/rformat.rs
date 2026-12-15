@@ -23,6 +23,7 @@
 //! on every platform, wasm32 included. (R on aarch64 macOS, whose `long double` is `double`, does
 //! not round twice; R on aarch64 Linux uses 128-bit `long double`.)
 
+use crate::rnum::CMath;
 use std::cmp::Ordering;
 
 /// R's `as.character(x)` for a double: up to 15 significant digits, trailing zeros dropped,
@@ -252,7 +253,7 @@ fn scientific(x: f64) -> (bool, i32, i32, bool) {
     let r = x.abs();
     // kp = (int) floor(log10(r)) - R_print.digits + 1
     #[allow(clippy::cast_possible_truncation)] // |log10| <= 324
-    let mut kp = r.log10().floor() as i32 - DIGITS + 1;
+    let mut kp = r.c_log10().floor() as i32 - DIGITS + 1;
     let mut r_prec = Ld::from_f64(r);
     // use exact scaling factor in long double precision, if possible
     if kp.abs() <= KP_MAX {

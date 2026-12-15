@@ -1,0 +1,15 @@
+# The C library's maths functions, as R calls them, go through rnum's c_* (glibc's rounding on
+# every target; TECHNICAL.md, "Maths library"). f64's own methods call the platform's C library
+# (Apple's libm on macOS) or a port of musl's (wasm32), which round otherwise.
+disallowed-methods = [
+    { path = "f64::exp", reason = "R's exp() is C's exp: use rnum::c_exp, or rnum::exp for a vector" },
+    { path = "f64::ln", reason = "R's log() is C's log: use rnum::c_log" },
+    { path = "f64::log10", reason = "use rnum::c_log10" },
+    { path = "f64::log2", reason = "use rnum::c_log2" },
+    { path = "f64::ln_1p", reason = "C's log1p: use rnum::c_log1p" },
+    { path = "f64::exp_m1", reason = "C's expm1: use rnum::c_expm1" },
+    { path = "f64::sin", reason = "use rnum::c_sin, or rnum::sin for a vector" },
+    { path = "f64::cos", reason = "use rnum::c_cos" },
+    { path = "f64::tan", reason = "use rnum::c_tan" },
+    { path = "f64::powf", reason = "R's ^ is R_POW: use rnum::pow, or rnum::c_pow for C's pow" },
+]

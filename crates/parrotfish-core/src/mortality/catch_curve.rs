@@ -24,6 +24,7 @@
 //! (`identify()`) and the plot. The R behaviours reproduced on purpose are listed in
 //! TECHNICAL.md, "catchCurve".
 
+use crate::rnum::CMath;
 use ndarray::{Array2, ArrayView2, Axis};
 
 use crate::error::{Error, Result};
@@ -376,13 +377,13 @@ fn catch_curve_classes(
         })
         .collect();
     // ln_Linf_L <- log(Linf - lowerLengths)
-    let ln_linf_l: Vec<f64> = lower.iter().map(|&l| (linf - l).ln()).collect();
+    let ln_linf_l: Vec<f64> = lower.iter().map(|&l| (linf - l).c_log()).collect();
     // t_midL <- VBGF(param = list(Linf, K, t0, C, ts), L = midLengths)
     let t_mid_l = age_at_length(&vbgf, midl)?;
 
     let (xvar, yvar) = if options.cumulative {
         // lnC <- log(catch)
-        let ln_c: Vec<f64> = catch.iter().map(|c| c.ln()).collect();
+        let ln_c: Vec<f64> = catch.iter().map(|c| c.c_log()).collect();
         (ln_linf_l, ln_c)
     } else {
         // lnC_dt <- log(catch / dt); lnC_dt[which(!is.finite(lnC_dt))] <- NA
@@ -390,7 +391,7 @@ fn catch_curve_classes(
             .iter()
             .zip(&dt)
             .map(|(c, d)| {
-                let y = (c / d).ln();
+                let y = (c / d).c_log();
                 if y.is_finite() { y } else { f64::NAN }
             })
             .collect();
@@ -735,9 +736,13 @@ pub fn catch_curve_age(
     };
     // y: lnC <- log(catch), or lnC_dt <- log(catch / dt), infinite values kept
     let yvar: Vec<f64> = if options.cumulative || constant_dt {
-        catch.iter().map(|c| c.ln()).collect()
+        catch.iter().map(|c| c.c_log()).collect()
     } else {
-        catch.iter().zip(&dt).map(|(c, d)| (c / d).ln()).collect()
+        catch
+            .iter()
+            .zip(&dt)
+            .map(|(c, d)| (c / d).c_log())
+            .collect()
     };
 
     let (cutters, lines) = regression_lines(&xvar, &yvar, options, None)?;
@@ -918,7 +923,7 @@ fn selection_ogive(
         .unzip();
     let len = t_ogive.len().max(zs.len());
     // exp() of a single value is C's, of several R's
-    let exp: fn(f64) -> f64 = if len == 1 { f64::exp } else { rnum::exp };
+    let exp: fn(f64) -> f64 = if len == 1 { rnum::c_exp } else { rnum::exp };
     let sobs: Vec<f64> = (0..len)
         .map(|i| {
             let zt = zs[i % zs.len()] * t_ogive[i % t_ogive.len()];
@@ -939,7 +944,7 @@ fn selection_ogive(
     let ln_1_s_1: Vec<f64> = sobs
         .iter()
         .map(|s| {
-            let v = ((1.0 / s) - 1.0).ln();
+            let v = ((1.0 / s) - 1.0).c_log();
             if v.is_finite() { v } else { f64::NAN }
         })
         .collect();
@@ -954,18 +959,22 @@ fn selection_ogive(
     let t1 = fit.summary_coefficient(1);
     let t2 = fit.summary_coefficient(2).abs();
     // Sest <- 1/(1+exp(T1 - T2*xvar))
-    let exp: fn(f64) -> f64 = if xvar.len() == 1 { f64::exp } else { rnum::exp };
+    let exp: fn(f64) -> f64 = if xvar.len() == 1 {
+        rnum::c_exp
+    } else {
+        rnum::exp
+    };
     let sest: Vec<f64> = xvar
         .iter()
         .map(|&x| 1.0 / (1.0 + exp(t1 - t2 * x)))
         .collect();
     let t50 = t1 / t2;
-    let t75 = (t1 + 3.0_f64.ln()) / t2;
-    let t95 = (t1 - ((1.0 / 0.95) - 1.0_f64).ln()) / t2;
+    let t75 = (t1 + 3.0_f64.c_log()) / t2;
+    let t95 = (t1 - ((1.0 / 0.95) - 1.0_f64).c_log()) / t2;
     // if(!is.null(Linf) & !is.null(K)): L50 <- Linf*(1-exp(-K*(t50-t0))), ..., a scalar: C's
     // exp; for age data Linf is NULL, and the result has no L50, L75 or L95
     let length_at = |t: f64| {
-        growth.map(|&CatchCurveGrowth { linf, k, t0, .. }| linf * (1.0 - (-k * (t - t0)).exp()))
+        growth.map(|&CatchCurveGrowth { linf, k, t0, .. }| linf * (1.0 - (-k * (t - t0)).c_exp()))
     };
     Ok(SelectionOgive {
         intercept: lines.last().map_or(f64::NAN, |l| l.intercept),
@@ -998,9 +1007,9 @@ mod tests {
         let catch = ml
             .iter()
             .map(|&l| {
-                let t_low = -(1.0 - (l - 1.0) / linf).ln() / k;
-                let t_up = -(1.0 - (l + 1.0) / linf).ln() / k;
-                1e5 * ((-z * t_low).exp() - (-z * t_up).exp())
+                let t_low = -(1.0 - (l - 1.0) / linf).c_log() / k;
+                let t_up = -(1.0 - (l + 1.0) / linf).c_log() / k;
+                1e5 * ((-z * t_low).c_exp() - (-z * t_up).c_exp())
             })
             .collect();
         (ml, catch)
@@ -1451,7 +1460,7 @@ mod tests {
         let res = catch_curve_age(ages, Catch::Frame(m.view()), &opts).unwrap();
         assert_eq!(res.x[..7], [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5]);
         assert!(res.x[7].is_nan() && res.y[7].is_nan());
-        assert_eq!(res.y[0], 599.0_f64.ln());
+        assert_eq!(res.y[0], 599.0_f64.c_log());
         let line = &res.lines[0];
         assert_eq!(line.fm, Some(line.z - 0.2));
         assert!(res.ogive.is_none());
@@ -1467,8 +1476,8 @@ mod tests {
         };
         let res = catch_curve_age(ages, Catch::Frame(m.view()), &cumulative).unwrap();
         assert_eq!(res.x[..3], [0.0, 1.0, 2.0]);
-        assert_eq!(res.y[7], 6.0_f64.ln());
-        assert_eq!(res.y[6], 7.0_f64.ln());
+        assert_eq!(res.y[7], 6.0_f64.c_log());
+        assert_eq!(res.y[6], 7.0_f64.c_log());
         assert_eq!(res.lines[0].z, res.lines[0].slope.abs());
     }
 
@@ -1481,7 +1490,7 @@ mod tests {
         let catch = m.select(Axis(0), &[0, 1, 2, 3]);
         let res = catch_curve_age(ages, Catch::Matrix(catch.view()), &lines(&[(0, 1)])).unwrap();
         assert_eq!(res.x, [0.0, 2.0, 3.0, 4.0]);
-        assert_eq!(res.y[..2], [599.0_f64.ln(), 860.0_f64.ln()]);
+        assert_eq!(res.y[..2], [599.0_f64.c_log(), 860.0_f64.c_log()]);
         assert!(res.y[2].is_nan() && res.y[3].is_nan());
         // a cohort longer than the ages: rep() stops
         let ages = AgeClasses::Numeric(&[0.0]);
@@ -1502,10 +1511,13 @@ mod tests {
         // a data frame: rev() reverses the columns, so each column is summed downwards, and the
         // diagonal of that is 1, 10 + 20, 100 + 200 + 300
         let res = catch_curve_age(ages, Catch::Frame(m.view()), &opts).unwrap();
-        assert_eq!(res.y, [1.0_f64.ln(), 30.0_f64.ln(), 600.0_f64.ln()]);
+        assert_eq!(
+            res.y,
+            [1.0_f64.c_log(), 30.0_f64.c_log(), 600.0_f64.c_log()]
+        );
         // a matrix: rev() flattens it, so the cohort is the sum of everything, then NA
         let res = catch_curve_age(ages, Catch::Matrix(m.view()), &opts).unwrap();
-        assert_eq!(res.y[0], 666.0_f64.ln());
+        assert_eq!(res.y[0], 666.0_f64.c_log());
         assert!(res.y[1].is_nan() && res.y[2].is_nan());
         assert!(res.lines[0].z.is_nan());
     }

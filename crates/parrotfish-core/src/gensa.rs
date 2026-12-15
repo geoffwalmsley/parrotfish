@@ -923,6 +923,7 @@ fn d_mod(x: f64, y: f64) -> f64 {
 #[allow(clippy::float_cmp)] // the runs are reproducible bit for bit
 mod tests {
     use super::*;
+    use crate::rnum::CMath;
 
     #[test]
     fn ran2_draws_in_the_unit_interval() {
@@ -1035,7 +1036,7 @@ mod tests {
     #[test]
     fn a_stepped_run_is_gensa_bit_for_bit() {
         // a re-annealing schedule (tem.restart) and local searches within 400 steps
-        let f = |x: &[f64]| Ok((x[0] - 0.3).powi(2) + (x[1] + 1.2).powi(2) + (3.0 * x[0]).sin());
+        let f = |x: &[f64]| Ok((x[0] - 0.3).powi(2) + (x[1] + 1.2).powi(2) + (3.0 * x[0]).c_sin());
         let c = GenSaControl {
             maxit: 400,
             temperature: 50.0,

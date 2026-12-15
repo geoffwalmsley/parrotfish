@@ -1,5 +1,6 @@
-//! glibc 2.39's `sin` (`sysdeps/ieee754/dbl-64/s_sin.c`, IBM Accurate Mathematical Library),
-//! as its x86_64 FMA build (`__sin_fma`) computes it, with the constants of `usncs.h`.
+//! glibc 2.39's `sin` and `cos` (`sysdeps/ieee754/dbl-64/s_sin.c`, IBM Accurate Mathematical
+//! Library), as their x86_64 FMA builds (`__sin_fma`, `__cos_fma`) compute them, with the
+//! constants of `usncs.h`.
 //!
 //! Ported from the GNU C Library: Copyright (C) 2001-2024 Free Software Foundation, Inc. (IBM
 //! Accurate Mathematical Library, written by International Business Machines Corp.) Licensed under
@@ -149,6 +150,37 @@ pub(crate) fn sin(x: f64) -> f64 {
         // 105414350 < |x| < 2^1024
         let (n, a, da) = branred(x);
         do_sincos(a, da, n)
+    } else {
+        // |x| > 2^1024: NaN
+        x / x
+    }
+}
+
+/// glibc's `cos(x)` (`__cos` of `s_sin.c`; `__cos_fma` on x86_64 with FMA). Its disassembly fuses
+/// the same operations of `do_sin`, `do_cos` and `reduce_sincos` as `__sin_fma`'s.
+pub(crate) fn cos(x: f64) -> f64 {
+    // the high word of x, without its sign
+    let k = ((x.to_bits() >> 32) as u32) & 0x7fffffff;
+    if k < 0x3e400000 {
+        // |x|<2^-27 => cos(x)=1
+        1.0
+    } else if k < 0x3feb6000 {
+        // 2^-27 < |x| < 0.855469
+        do_cos(x, 0.0)
+    } else if k < 0x400368fd {
+        // 0.855469  <|x|<2.426265
+        let y = HP0 - x.abs();
+        let a = y + HP1;
+        let da = (y - a) + HP1;
+        do_sin(a, da)
+    } else if k < 0x419921fb {
+        // 2.426265<|x|< 105414350
+        let (n, a, da) = reduce_sincos(x);
+        do_sincos(a, da, n + 1)
+    } else if k < 0x7ff00000 {
+        // 105414350 <|x| <2^1024
+        let (n, a, da) = branred(x);
+        do_sincos(a, da, n + 1)
     } else {
         // |x| > 2^1024: NaN
         x / x

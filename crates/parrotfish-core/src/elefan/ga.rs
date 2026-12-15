@@ -452,6 +452,7 @@ impl ElefanGaRun {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::float_cmp)]
+    use crate::rnum::CMath;
 
     use std::ops::ControlFlow;
 
@@ -535,7 +536,7 @@ mod tests {
         assert_eq!(r.rn_max, r.ga.summary.last().unwrap().max);
         assert!((r.lower[0]..=r.upper[0]).contains(&r.par.linf));
         assert_eq!((r.par.c, r.par.ts), (0.0, 0.0));
-        assert_eq!(r.phi_l, r.par.k.log10() + 2.0 * r.par.linf.log10());
+        assert_eq!(r.phi_l, r.par.k.c_log10() + 2.0 * r.par.linf.c_log10());
         // the same seed gives the same run
         let again = elefan_ga(&lfq, &o, 2024, &mut NoMonitor).unwrap();
         assert_eq!(again, r);

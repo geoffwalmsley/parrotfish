@@ -36,6 +36,7 @@
 //! # Ok::<(), parrotfish_core::Error>(())
 //! ```
 
+use crate::rnum::CMath;
 use std::collections::HashSet;
 
 use crate::error::{Error, Result};
@@ -225,7 +226,7 @@ impl RRng {
         if dn == 0 {
             return 0;
         }
-        let bits = (dn as f64).log2().ceil() as u32;
+        let bits = (dn as f64).c_log2().ceil() as u32;
         loop {
             let dv = self.rbits(bits);
             if dv < dn {

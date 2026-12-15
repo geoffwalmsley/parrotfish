@@ -1879,9 +1879,9 @@ fn port_matches_tropfishr() {
     for line in provenance.lines() {
         writeln!(summary, "# R reference: {line}").unwrap();
     }
-    // C's exp, log, sin, pow and log10 are glibc's on every platform: the system's on x86_64
-    // Linux with FMA and AVX2, the port (parrotfish_core's glibc module) elsewhere. Other
-    // functions (cos, tan, log1p, expm1, ...) come from the platform's maths library.
+    // C's maths functions (exp, log, sin, cos, tan, pow, log10, log2, log1p and expm1) are
+    // glibc's on every platform: the system's on x86_64 Linux with FMA and AVX2, the port
+    // (parrotfish_core's glibc module) elsewhere.
     let target_env = if cfg!(target_env = "gnu") {
         "-gnu"
     } else if cfg!(target_env = "musl") {
@@ -1898,7 +1898,7 @@ fn port_matches_tropfishr() {
     let system = false;
     writeln!(
         summary,
-        "# Rust: {}-{}{target_env} (C's exp, log, sin, pow and log10: {})",
+        "# Rust: {}-{}{target_env} (C's maths functions: {})",
         std::env::consts::ARCH,
         std::env::consts::OS,
         if system {

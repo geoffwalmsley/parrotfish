@@ -1,4 +1,6 @@
-use super::{exp, log, log10, pow, sin};
+#![allow(clippy::disallowed_methods)] // the tests compare the port with the platform's C library
+
+use super::{cos, exp, expm1, log, log1p, log2, log10, pow, sin, tan};
 
 #[test]
 fn special_values_are_glibcs() {
@@ -33,6 +35,34 @@ fn special_values_are_glibcs() {
     assert_eq!(pow(2.0, f64::NEG_INFINITY), 0.0);
     assert_eq!(pow(10.0, 400.0), f64::INFINITY);
     assert_eq!(pow(10.0, -400.0), 0.0);
+    assert_eq!(cos(0.0), 1.0);
+    assert!(cos(f64::INFINITY).is_nan());
+    assert!(cos(f64::NAN).is_nan());
+    assert_eq!(tan(0.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(tan(-0.0).to_bits(), (-0.0f64).to_bits());
+    assert!(tan(f64::NEG_INFINITY).is_nan());
+    assert!(tan(f64::NAN).is_nan());
+    assert_eq!(expm1(0.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(expm1(-0.0).to_bits(), (-0.0f64).to_bits());
+    assert_eq!(expm1(f64::INFINITY), f64::INFINITY);
+    assert_eq!(expm1(f64::NEG_INFINITY), -1.0);
+    assert_eq!(expm1(-100.0), -1.0);
+    assert_eq!(expm1(710.0), f64::INFINITY);
+    assert!(expm1(f64::NAN).is_nan());
+    assert_eq!(log1p(0.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(log1p(-0.0).to_bits(), (-0.0f64).to_bits());
+    assert_eq!(log1p(-1.0), f64::NEG_INFINITY);
+    assert!(log1p(-2.0).is_nan());
+    assert_eq!(log1p(f64::INFINITY), f64::INFINITY);
+    assert!(log1p(f64::NAN).is_nan());
+    assert_eq!(log2(1.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(log2(1024.0), 10.0);
+    assert_eq!(log2(0.5), -1.0);
+    assert_eq!(log2(5e-324), -1074.0);
+    assert_eq!(log2(0.0), f64::NEG_INFINITY);
+    assert_eq!(log2(f64::INFINITY), f64::INFINITY);
+    assert!(log2(-1.0).is_nan());
+    assert!(log2(f64::NAN).is_nan());
 }
 
 #[test]
@@ -54,6 +84,30 @@ fn values_are_close_to_the_true_ones() {
         );
         let p = pow(x, 0.37);
         assert!((p - x.powf(0.37)).abs() <= 3e-16 * p, "pow({x}, 0.37)");
+        assert!(
+            (log2(x) - x.log2()).abs() <= 2e-16 * x.log2().abs(),
+            "log2({x})"
+        );
+        for v in [x, -x] {
+            let c = cos(v);
+            assert!((c - v.cos()).abs() <= 2e-16, "cos({v}): {c} {}", v.cos());
+            let t = tan(v);
+            assert!(
+                (t - v.tan()).abs() <= 5e-16 * t.abs(),
+                "tan({v}): {t} {}",
+                v.tan()
+            );
+            let e = expm1(v / 1e298);
+            assert!(
+                (e - (v / 1e298).exp_m1()).abs() <= 2e-16 * e.abs(),
+                "expm1({v})"
+            );
+        }
+        let l = log1p(x / 1e300);
+        assert!(
+            (l - (x / 1e300).ln_1p()).abs() <= 2e-16 * l.abs(),
+            "log1p({x})"
+        );
         x *= 1.37;
     }
 }
@@ -161,6 +215,59 @@ fn arguments(n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<(f64, f64)>) {
     (e, l, s, p)
 }
 
+/// Arguments over every path of the functions of #103: `(tan's, expm1's, log1p's, log2's)`
+/// (`cos` takes `sin`'s, from [`arguments`]).
+#[allow(clippy::type_complexity)]
+fn more_arguments(n: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut g = Inputs(0x103);
+    let mut t: Vec<f64> = SPECIAL.to_vec();
+    for _ in 0..n {
+        t.push(f64::from_bits(g.bits()));
+        t.push(g.log_uniform(1e-10, 0.0608, true)); // (I) and (II)
+        t.push(g.uniform(-0.787, 0.787)); // (III)
+        t.push(g.uniform(-25.0, 25.0)); // algorithm i
+        t.push(g.log_uniform(25.0, 1e8, true)); // algorithm ii
+        t.push(g.log_uniform(1e8, 1e308, true)); // __branred
+        let k = g.uniform(-1e5, 1e5).round();
+        t.push(k * FRAC_PI_2 + g.uniform(-0.07, 0.07)); // tan and -cot of small reduced arguments
+        t.push(PI * g.uniform(-0.5, 0.5)); // R's tanpi
+    }
+    let mut e: Vec<f64> = SPECIAL.to_vec();
+    for _ in 0..n {
+        e.push(f64::from_bits(g.bits()));
+        e.push(g.uniform(-50.0, 50.0));
+        e.push(g.uniform(-1.1, 1.1)); // k = 0, k = +-1
+        e.push(g.log_uniform(1e-20, 0.35, true)); // k = 0, and |x| < 2^-54
+        e.push(g.uniform(700.0, 709.8)); // near overflow
+        e.push(g.uniform(-40.0, -37.0)); // near -56 ln2
+    }
+    let mut l: Vec<f64> = SPECIAL.to_vec();
+    for _ in 0..n {
+        l.push(f64::from_bits(g.bits()));
+        l.push(g.uniform(-1.0, 0.5)); // k = 0, and x < -0.2929
+        l.push(g.log_uniform(1e-20, 1e-3, true)); // |x| < 2^-29 and above
+        l.push(g.log_uniform(0.4, 1e300, false)); // u = 1 + x, and u = x above 2^53
+        // |f| < 2^-20 after normalising: 2^k (1 + d) - 1, d = 0 included
+        let k = g.uniform(1.0, 60.0).round();
+        let d = if g.bits() & 7 == 0 {
+            0.0
+        } else {
+            g.log_uniform(1e-17, 1e-6, true)
+        };
+        l.push(pow(2.0, k) * (1.0 + d) - 1.0);
+    }
+    let mut l2: Vec<f64> = SPECIAL.to_vec();
+    for _ in 0..n {
+        l2.push(f64::from_bits(g.bits()));
+        l2.push(g.log_uniform(1e-300, 1e300, false));
+        l2.push(g.uniform(0.957, 1.045)); // log2's path near 1
+        l2.push(f64::from_bits(g.bits() >> 12)); // subnormal
+        l2.push(1.0 + g.log_uniform(1e-17, 1e-3, true));
+    }
+    (t, e, l, l2)
+}
+
 /// The number of arguments of each kind in the tests below.
 const N: usize = 40_000;
 
@@ -173,6 +280,26 @@ fn digest() -> u64 {
         .chain(l.iter().flat_map(|&x| [log(x), log10(x)]))
         .chain(s.iter().map(|&x| sin(x)))
         .chain(p.iter().map(|&(x, y)| pow(x, y)));
+    fnv(results)
+}
+
+/// FNV-1a of the bits of every result of the functions of #103 on [`more_arguments`] and, for
+/// `cos`, `sin`'s [`arguments`] (NaNs as one value).
+fn more_digest() -> u64 {
+    let (_, _, s, _) = arguments(N);
+    let (t, e, l, l2) = more_arguments(N);
+    let results = s
+        .iter()
+        .map(|&x| cos(x))
+        .chain(t.iter().map(|&x| tan(x)))
+        .chain(e.iter().map(|&x| expm1(x)))
+        .chain(l.iter().map(|&x| log1p(x)))
+        .chain(l2.iter().map(|&x| log2(x)));
+    fnv(results)
+}
+
+/// FNV-1a of the bits of `results`, NaNs as one value.
+fn fnv(results: impl Iterator<Item = f64>) -> u64 {
     let mut h = 0xcbf29ce484222325_u64;
     for r in results {
         let bits = if r.is_nan() {
@@ -192,9 +319,18 @@ fn digest() -> u64 {
 /// the 1.3 million values as glibc does.
 const GLIBC_DIGEST: u64 = 0xcb19a6e35a753b51;
 
+/// [`GLIBC_DIGEST`] of the functions of #103: glibc's results of [`more_digest`].
+const MORE_GLIBC_DIGEST: u64 = 0xc98e4584b9b56f4b;
+
 #[test]
 fn port_gives_glibcs_results_on_this_platform() {
     assert_eq!(digest(), GLIBC_DIGEST, "digest {:#018x}", digest());
+    assert_eq!(
+        more_digest(),
+        MORE_GLIBC_DIGEST,
+        "digest {:#018x}",
+        more_digest()
+    );
 }
 
 /// On x86_64 Linux with FMA and AVX2 (CI's runner, and the R reference image under Docker),
@@ -223,6 +359,22 @@ fn port_is_bit_identical_to_the_system_glibc() {
     }
     for &(x, y) in &p {
         assert!(same(pow(x, y), black_box(x).powf(y)), "pow({x:e}, {y:e})");
+    }
+    for &x in &s {
+        assert!(same(cos(x), black_box(x).cos()), "cos({x:e})");
+    }
+    let (t, e, l, l2) = more_arguments(N);
+    for &x in &t {
+        assert!(same(tan(x), black_box(x).tan()), "tan({x:e})");
+    }
+    for &x in &e {
+        assert!(same(expm1(x), black_box(x).exp_m1()), "expm1({x:e})");
+    }
+    for &x in &l {
+        assert!(same(log1p(x), black_box(x).ln_1p()), "log1p({x:e})");
+    }
+    for &x in &l2 {
+        assert!(same(log2(x), black_box(x).log2()), "log2({x:e})");
     }
 }
 

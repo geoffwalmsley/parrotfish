@@ -492,6 +492,7 @@ where
 mod tests {
     use super::*;
     use crate::error::Result;
+    use crate::rnum::CMath;
 
     /// Runs `optimize` on `f`, recording the points evaluated.
     fn run(
@@ -518,7 +519,7 @@ mod tests {
 
     #[test]
     fn default_tol_is_eps_to_the_quarter() {
-        assert_eq!(DEFAULT_TOL, f64::EPSILON.powf(0.25));
+        assert_eq!(DEFAULT_TOL, f64::EPSILON.c_pow(0.25));
         assert_eq!(DEFAULT_TOL, 2_f64.powi(-13));
     }
 

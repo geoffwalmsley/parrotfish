@@ -317,7 +317,7 @@ impl FitCurvesData {
         } = *par;
         // agemax <- ceiling((1/-par$K)*log(1-((par$Linf*0.95)/par$Linf))): (Linf*0.95)/Linf is
         // not always 0.95. R's log() of a scalar is C's log for x > 0, -Inf at 0 and NaN below,
-        // as f64::ln.
+        // as `c_log`.
         let agemax = options
             .agemax
             .unwrap_or_else(|| ((1.0 / -k) * rnum::c_log(1.0 - (linf * 0.95) / linf)).ceil());
@@ -887,6 +887,7 @@ impl SeqByOne {
 mod tests {
     use super::*;
     use crate::elefan::{RestructureOptions, lfq_restructure};
+    use crate::rnum::CMath;
 
     /// `reference/input/mock.csv`, worked by hand in TECHNICAL.md ("lfqRestructure" and
     /// "lfqFitCurves").
@@ -961,7 +962,7 @@ length,2024-01-15,2024-02-15,2024-03-15
         // ESP = 17/52 + 0 + 257/442 + 12/221 = 851/884; ASP = 1735/884.
         assert!((fit.esp - 851.0 / 884.0).abs() <= 1e-15);
         assert!((fit.fasp - 851.0 / 1735.0).abs() <= 1e-15);
-        assert!((fit.fesp - 10_f64.powf(851.0 / 1735.0) / 10.0).abs() <= 1e-15);
+        assert!((fit.fesp - 10_f64.c_pow(851.0 / 1735.0) / 10.0).abs() <= 1e-15);
         assert_eq!(fit.rn_max(), fit.fesp);
         assert_eq!(fit.ncohort(), 4);
     }
