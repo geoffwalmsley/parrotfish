@@ -27,6 +27,7 @@
     clippy::cast_sign_loss
 )]
 
+use crate::rnum::CMath;
 use std::f64::consts::FRAC_PI_4;
 
 /// `fft_factor(n, ...)`'s factors `nfac[0..m_fac]` and the number of square factors `kt`, for
@@ -211,9 +212,9 @@ fn fft_work(z: &mut [f64], nseg: usize, n: usize, nspn: usize, inverse: bool) {
         match label {
             Label::Start => {
                 dr = (8.0 * f64::from(jc)) / f64::from(kspan);
-                cd = (0.5 * dr * rad).sin();
+                cd = (0.5 * dr * rad).c_sin();
                 cd = 2.0 * cd * cd;
-                sd = (dr * rad).sin();
+                sd = (dr * rad).c_sin();
                 kk = 1;
                 i += 1;
                 if nfac[i - 1] == 2 {
@@ -301,8 +302,8 @@ fn fft_work(z: &mut [f64], nseg: usize, n: usize, nspn: usize, inverse: bool) {
                 }
                 // s1 = ((kk-1)/jc)*dr*rad: an integer division first
                 s1 = f64::from((kk - 1) / jc) * dr * rad;
-                c1 = s1.cos();
-                s1 = s1.sin();
+                c1 = s1.c_cos();
+                s1 = s1.c_sin();
                 mm = (k1 / 2).min(mm + klim);
                 label = Label::L80;
             }
@@ -397,8 +398,8 @@ fn fft_work(z: &mut [f64], nseg: usize, n: usize, nspn: usize, inverse: bool) {
             }
             Label::L200 => {
                 s1 = f64::from((kk - 1) / jc) * dr * rad;
-                c1 = s1.cos();
-                s1 = s1.sin();
+                c1 = s1.c_cos();
+                s1 = s1.c_sin();
                 mm = kspan.min(mm + klim);
                 label = Label::L140;
             }

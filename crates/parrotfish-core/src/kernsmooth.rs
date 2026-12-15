@@ -10,6 +10,7 @@
 //! line, with their names, and R's arithmetic: `fft()` is R's ([`crate::rstats::fft`]), so the
 //! functional estimates are R's to the last bit where the maths library rounds as glibc's.
 
+use crate::rnum::CMath;
 use std::f64::consts::PI;
 
 use crate::rlinalg::{Matrix, var};
@@ -118,7 +119,7 @@ pub(crate) fn bkfe(
 
     // Now combine weights and counts to obtain estimate; we need P >= 2L+1L, M: L <= M.
     // P <- 2^(ceiling(log(M+L+1L)/log(2)))
-    let p_exp = ((m as f64 + l + 1.0).ln() / 2.0_f64.ln()).ceil();
+    let p_exp = ((m as f64 + l + 1.0).c_log() / 2.0_f64.c_log()).ceil();
     let p = rnum::pow(2.0, p_exp);
     let pu = p as usize;
     // kappam <- c(kappam, rep(0, P-2L*L-1L), rev(kappam[-1L]))

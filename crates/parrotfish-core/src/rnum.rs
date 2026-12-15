@@ -116,7 +116,7 @@ pub fn mean(xs: &[f64]) -> f64 {
 /// `1 + x` is not always the double nearest `exp(x)`: `exp(-2^-26)` is `1 - 2^-26 + 2^-53`,
 /// one unit in the last place above `1 - 2^-26`. Byte-compiled R code (TropFishR's
 /// functions) calls C's `exp` directly for a length-1 argument (`FastMath1` in R's `eval.c`),
-/// without this shortcut: use [`f64::exp`] there.
+/// without this shortcut: use [`c_exp`] there.
 #[inline]
 pub(crate) fn exp(x: f64) -> f64 {
     // math1_ari: if (x == arg) y = res, with arg = 0, res = 1
@@ -135,7 +135,7 @@ pub(crate) fn exp(x: f64) -> f64 {
 /// +0 at +0 and -0, `x` where `|x| <= sqrt(3 DBL_EPSILON)`, and C's `sin(x)` elsewhere.
 ///
 /// Byte-compiled R code calls C's `sin` directly for a length-1 argument (`math1funs` in R's
-/// `eval.c`), which keeps the sign of -0: use [`f64::sin`] there.
+/// `eval.c`), which keeps the sign of -0: use [`c_sin`] there.
 #[inline]
 pub(crate) fn sin(x: f64) -> f64 {
     // math1_ari: if (x == arg) y = res, with arg = 0, res = 0 (so sin(-0) is +0)
@@ -170,7 +170,7 @@ pub(crate) fn sin_r_and_c(x: f64) -> (f64, f64) {
 ///
 /// Small integer powers are multiplied out: `x * x` for `y = 2`, `x * x * x` for `y = 3` and
 /// `x * x * x * x` for `y = 4` where `-11 <= x <= 11`, which can differ from C's `pow` in the
-/// last bit. Otherwise C's `pow` for finite arguments ([`f64::powf`]; R uses `powl` only on
+/// last bit. Otherwise C's `pow` for finite arguments ([`c_pow`]; R uses `powl` only on
 /// 64-bit Windows), and R's own rules for zero, NaN and infinite ones, which differ from IEEE
 /// `pow` in places: `(-1) ^ Inf` is NaN (IEEE: 1), `(-Inf) ^ 0.5` is NaN (IEEE: Inf).
 #[allow(clippy::float_cmp)] // R_pow compares its arguments exactly
@@ -268,6 +268,7 @@ const fn system_libm_is_rs() -> bool {
 /// `exp10(y)`, which can round differently, and `fESP = 10^(ESP/ASP)/10` differed from R's in a
 /// release build (#14). The port is plain Rust, which LLVM does not rewrite.
 #[allow(clippy::float_cmp)] // y == 1 exactly
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
 #[inline]
 pub(crate) fn c_pow(x: f64, y: f64) -> f64 {
     if y == 1.0 {
@@ -283,6 +284,7 @@ pub(crate) fn c_pow(x: f64, y: f64) -> f64 {
 /// C's `exp(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]). R calls it for
 /// a length-1 argument in byte-compiled code (TropFishR's functions), and through [`exp`] for a
 /// vector.
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
 #[inline]
 pub(crate) fn c_exp(x: f64) -> f64 {
     if system_libm_is_rs() {
@@ -293,6 +295,7 @@ pub(crate) fn c_exp(x: f64) -> f64 {
 }
 
 /// C's `log(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
 #[inline]
 pub(crate) fn c_log(x: f64) -> f64 {
     if system_libm_is_rs() {
@@ -304,6 +307,7 @@ pub(crate) fn c_log(x: f64) -> f64 {
 
 /// C's `sin(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]). R calls it for
 /// a length-1 argument in byte-compiled code, and through [`sin`] for a vector.
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
 #[inline]
 pub(crate) fn c_sin(x: f64) -> f64 {
     if system_libm_is_rs() {
@@ -314,12 +318,141 @@ pub(crate) fn c_sin(x: f64) -> f64 {
 }
 
 /// C's `log10(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
 #[inline]
 pub(crate) fn c_log10(x: f64) -> f64 {
     if system_libm_is_rs() {
         x.log10()
     } else {
         crate::glibc::log10(x)
+    }
+}
+
+/// C's `cos(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
+#[inline]
+pub(crate) fn c_cos(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.cos()
+    } else {
+        crate::glibc::cos(x)
+    }
+}
+
+/// C's `tan(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
+#[inline]
+pub(crate) fn c_tan(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.tan()
+    } else {
+        crate::glibc::tan(x)
+    }
+}
+
+/// C's `expm1(x)`, `exp(x) - 1`, as R's reference platform rounds it: glibc's
+/// ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
+#[inline]
+pub(crate) fn c_expm1(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.exp_m1()
+    } else {
+        crate::glibc::expm1(x)
+    }
+}
+
+/// C's `log1p(x)`, `log(1 + x)`, as R's reference platform rounds it: glibc's
+/// ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
+#[inline]
+pub(crate) fn c_log1p(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.ln_1p()
+    } else {
+        crate::glibc::log1p(x)
+    }
+}
+
+/// C's `log2(x)` as R's reference platform rounds it: glibc's ([`crate::glibc`]).
+#[allow(clippy::disallowed_methods)] // the system C library, where it is glibc's FMA build
+#[inline]
+pub(crate) fn c_log2(x: f64) -> f64 {
+    if system_libm_is_rs() {
+        x.log2()
+    } else {
+        crate::glibc::log2(x)
+    }
+}
+
+/// The C library's maths functions as methods of `f64`, so that a ported expression reads as
+/// the C or R it ports (`(-x.c_exp()).c_log1p()` for `log1p(-exp(x))`): each method is the
+/// `c_*` function of the same name, glibc's rounding on every target. Use these, not `f64`'s
+/// own `exp`, `ln`, ..., which call the platform's C library (clippy's `disallowed-methods`,
+/// in the crate's `clippy.toml`).
+pub(crate) trait CMath {
+    /// [`c_exp`].
+    fn c_exp(self) -> f64;
+    /// [`c_log`] (`f64::ln`).
+    fn c_log(self) -> f64;
+    /// [`c_log10`].
+    fn c_log10(self) -> f64;
+    /// [`c_log2`].
+    fn c_log2(self) -> f64;
+    /// [`c_log1p`] (`f64::ln_1p`).
+    fn c_log1p(self) -> f64;
+    /// [`c_expm1`] (`f64::exp_m1`).
+    fn c_expm1(self) -> f64;
+    /// [`c_sin`].
+    fn c_sin(self) -> f64;
+    /// [`c_cos`].
+    fn c_cos(self) -> f64;
+    /// [`c_tan`].
+    fn c_tan(self) -> f64;
+    /// [`c_pow`] (`f64::powf`).
+    fn c_pow(self, y: f64) -> f64;
+}
+
+impl CMath for f64 {
+    #[inline]
+    fn c_exp(self) -> f64 {
+        c_exp(self)
+    }
+    #[inline]
+    fn c_log(self) -> f64 {
+        c_log(self)
+    }
+    #[inline]
+    fn c_log10(self) -> f64 {
+        c_log10(self)
+    }
+    #[inline]
+    fn c_log2(self) -> f64 {
+        c_log2(self)
+    }
+    #[inline]
+    fn c_log1p(self) -> f64 {
+        c_log1p(self)
+    }
+    #[inline]
+    fn c_expm1(self) -> f64 {
+        c_expm1(self)
+    }
+    #[inline]
+    fn c_sin(self) -> f64 {
+        c_sin(self)
+    }
+    #[inline]
+    fn c_cos(self) -> f64 {
+        c_cos(self)
+    }
+    #[inline]
+    fn c_tan(self) -> f64 {
+        c_tan(self)
+    }
+    #[inline]
+    fn c_pow(self, y: f64) -> f64 {
+        c_pow(self, y)
     }
 }
 
@@ -466,6 +599,7 @@ pub(crate) fn as_numeric_as_character(x: f64) -> f64 {
 
 #[cfg(test)]
 #[allow(clippy::float_cmp)] // exact values are meant: these check bit-for-bit results
+#[allow(clippy::disallowed_methods)] // they compare C's functions with the platform's
 mod tests {
     #[test]
     fn prod_na_rm_skips_nan_and_rounds_once() {

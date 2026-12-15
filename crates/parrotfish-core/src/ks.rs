@@ -24,6 +24,7 @@ use crate::rlinalg::{
     Matrix, backsolve_t, chol, chol2inv, det, matmul, matrix_sqrt, sym_eigen, var,
 };
 use crate::rnum;
+use crate::rnum::CMath;
 use crate::roptim::{BfgsControl, optim_bfgs};
 use crate::rstats::fft::{complex_mul, fft_array, fft_pow2, fft_real};
 use crate::rstats::gamma::gammafn;
@@ -465,15 +466,15 @@ fn dmvnorm(x: &Matrix, mean: &[f64], sigma: &Matrix) -> Vec<f64> {
         }
     }
     let tmp = backsolve_t(&dec, &centred);
-    let log_det = rnum::sum((0..p).map(|i| dec.get(i, i).ln()));
+    let log_det = rnum::sum((0..p).map(|i| dec.get(i, i).c_log()));
     #[allow(clippy::cast_precision_loss)]
-    let c = 0.5 * p as f64 * (2.0 * std::f64::consts::PI).ln();
+    let c = 0.5 * p as f64 * (2.0 * std::f64::consts::PI).c_log();
     let single = x.nrow == 1;
     (0..x.nrow)
         .map(|col| {
             let rss = rnum::sum(tmp.column(col).iter().map(|&v| v * v));
             let l = -log_det - c - 0.5 * rss;
-            if single { l.exp() } else { rnum::exp(l) }
+            if single { l.c_exp() } else { rnum::exp(l) }
         })
         .collect()
 }
@@ -758,7 +759,7 @@ fn symconv_1d(keval: &[f64], gcounts: &[f64]) -> Vec<f64> {
     let l = rnum::round(nk as f64 / 2.0, 0.0) + 1.0;
     let lu = l as usize;
     // P <- 2^(ceiling(log2(M + N)))
-    let p = rnum::pow(2.0, ((m + nk) as f64).log2().ceil());
+    let p = rnum::pow(2.0, ((m + nk) as f64).c_log2().ceil());
     let pu = p as usize;
     // keval.zeropad[1:N] <- keval; gcounts.zeropad[L:(L+M-1)] <- gcounts
     let mut kz = vec![0.0; pu];
@@ -1142,7 +1143,7 @@ fn symconv_nd(keval: &[f64], nn: [usize; 3], gcounts: &[f64], mm: [usize; 3]) ->
     // L <- round(dim(keval)/2)+1
     let l: [usize; 3] = nn.map(|n| (rnum::round(n as f64 / 2.0, 0.0) + 1.0) as usize);
     // P <- 2^(ceiling(log2(M + N)))
-    let pf: [f64; 3] = [0, 1, 2].map(|i| rnum::pow(2.0, ((mm[i] + nn[i]) as f64).log2().ceil()));
+    let pf: [f64; 3] = [0, 1, 2].map(|i| rnum::pow(2.0, ((mm[i] + nn[i]) as f64).c_log2().ceil()));
     let p: [usize; 3] = pf.map(|v| v as usize);
     let total = p[0] * p[1] * p[2];
     let at = |i: usize, j: usize, k: usize| i + p[0] * (j + p[1] * k);
@@ -1271,7 +1272,7 @@ mod tests {
         // d^4/dx^4 phi(0) = 3 phi(0) for one variable; in d = 3 dimensions with identity
         // variance, the (1,1,1,1) derivative is 3 (2 pi)^(-3/2) and (1,1,2,2) is (2 pi)^(-3/2)
         let v = dmvnorm_deriv_at_zero(&Matrix::identity(3), 4).unwrap();
-        let phi0 = (2.0 * std::f64::consts::PI).powf(-1.5);
+        let phi0 = (2.0 * std::f64::consts::PI).c_pow(-1.5);
         assert!((v[0] - 3.0 * phi0).abs() < 1e-15);
         // index of (1,1,2,2): digits (0,0,1,1) in base 3 = 0*27 + 0*9 + 1*3 + 1 = 4
         assert!((v[4] - phi0).abs() < 1e-15);
@@ -1297,7 +1298,7 @@ mod tests {
         for (k, v) in x.data.iter_mut().enumerate() {
             #[allow(clippy::cast_precision_loss)]
             let k = k as f64;
-            *v = (k * 0.618_033_988_75).fract() + (k * 0.1).sin();
+            *v = (k * 0.618_033_988_75).fract() + (k * 0.1).c_sin();
         }
         assert_eq!(hpi_kde_at_data(&x), Err(KsFailure::R(BINNED_D4.into())));
     }

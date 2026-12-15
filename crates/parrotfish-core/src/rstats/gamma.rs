@@ -13,6 +13,7 @@
     clippy::unreadable_literal,
 )]
 
+use crate::rnum::CMath;
 use std::f64::consts::PI;
 
 /// `M_LN_SQRT_2PI`: log(sqrt(2 pi)).
@@ -98,7 +99,7 @@ fn sinpi(x: f64) -> f64 {
     if x == -0.5 {
         return -1.0;
     }
-    (PI * x).sin()
+    (PI * x).c_sin()
 }
 
 /// R's `gammafn(x)` (`gamma.c`): the gamma function; NaN at 0 and the negative integers.
@@ -217,7 +218,7 @@ pub(crate) fn gammafn(x: f64) -> f64 {
         } else {
             // normal case: R's `(2*y == (int)2*y) ? stirlerr(y) : lgammacor(y)` casts the 2,
             // not 2*y, so it compares 2*y with itself and always takes stirlerr(y).
-            value = ((y - 0.5) * y.ln() - y + M_LN_SQRT_2PI + stirlerr(y)).exp();
+            value = ((y - 0.5) * y.c_log() - y + M_LN_SQRT_2PI + stirlerr(y)).c_exp();
         }
         if x > 0.0 {
             return value;
@@ -245,7 +246,7 @@ pub(crate) fn lgammafn(x: f64) -> f64 {
     }
     let y = x.abs();
     if y < 1e-306 {
-        return -y.ln(); // denormalized range, R change
+        return -y.c_log(); // denormalized range, R change
     }
     if y <= 10.0 {
         return crate::rnum::c_log(gammafn(x).abs());
@@ -257,11 +258,11 @@ pub(crate) fn lgammafn(x: f64) -> f64 {
     if x > 0.0 {
         // i.e. y = x > 10
         if x > 1e17 {
-            return x * (x.ln() - 1.0);
+            return x * (x.c_log() - 1.0);
         } else if x > 4934720.0 {
-            return M_LN_SQRT_2PI + (x - 0.5) * x.ln() - x;
+            return M_LN_SQRT_2PI + (x - 0.5) * x.c_log() - x;
         }
-        return M_LN_SQRT_2PI + (x - 0.5) * x.ln() - x + lgammacor(x);
+        return M_LN_SQRT_2PI + (x - 0.5) * x.c_log() - x + lgammacor(x);
     }
     // else: x < -10; y = -x > 10
     let sinpiy = sinpi(y).abs();
@@ -270,7 +271,7 @@ pub(crate) fn lgammafn(x: f64) -> f64 {
         return f64::NAN;
     }
     // (R warns when x is near a negative integer)
-    M_LN_SQRT_PID2 + (x - 0.5) * y.ln() - x - sinpiy.ln() - lgammacor(y)
+    M_LN_SQRT_PID2 + (x - 0.5) * y.c_log() - x - sinpiy.c_log() - lgammacor(y)
 }
 
 /// R's `lbeta(a, b)` (`lbeta.c`): `log(beta(a, b))`.
@@ -298,22 +299,22 @@ pub(crate) fn lbeta(a: f64, b: f64) -> f64 {
     if p >= 10.0 {
         // p and q are big.
         let corr = lgammacor(p) + lgammacor(q) - lgammacor(p + q);
-        q.ln() * -0.5
+        q.c_log() * -0.5
             + M_LN_SQRT_2PI
             + corr
-            + (p - 0.5) * (p / (p + q)).ln()
-            + q * (-p / (p + q)).ln_1p()
+            + (p - 0.5) * (p / (p + q)).c_log()
+            + q * (-p / (p + q)).c_log1p()
     } else if q >= 10.0 {
         // p is small, but q is big.
         let corr = lgammacor(q) - lgammacor(p + q);
-        lgammafn(p) + corr + p - p * (p + q).ln() + (q - 0.5) * (-p / (p + q)).ln_1p()
+        lgammafn(p) + corr + p - p * (p + q).c_log() + (q - 0.5) * (-p / (p + q)).c_log1p()
     } else {
         // p and q are small: p <= q < 10.
         // R change for very small args
         if p < 1e-306 {
             return libm_lgamma(p) + (libm_lgamma(q) - libm_lgamma(p + q));
         }
-        (gammafn(p) * (gammafn(q) / gammafn(p + q))).ln()
+        (gammafn(p) * (gammafn(q) / gammafn(p + q))).c_log()
     }
 }
 
@@ -365,7 +366,7 @@ fn log1pmx(x: f64) -> f64 {
     const MIN_LOG1_VALUE: f64 = -0.79149064;
     #[allow(clippy::manual_range_contains)] // as in R's C, NaN takes the series
     if x > 1.0 || x < MIN_LOG1_VALUE {
-        return x.ln_1p() - x;
+        return x.c_log1p() - x;
     }
     // -.791 <=  x <= 1  -- expand in  [x/(2+x)]^2 =: y
     let r = x / (2.0 + x);
@@ -526,7 +527,7 @@ pub(crate) fn libm_lgamma(x: f64) -> f64 {
     }
     if ix < 0x3b90_0000 {
         // |x|<2**-70, return -log(|x|)
-        return -x.ln();
+        return -x.c_log();
     }
 
     let r;
@@ -539,7 +540,7 @@ pub(crate) fn libm_lgamma(x: f64) -> f64 {
         let mut rr;
         if ix <= 0x3fec_cccc {
             // lgamma(x) = lgamma(x+1)-log(x)
-            rr = -x.ln();
+            rr = -x.c_log();
             if ix >= 0x3FE7_6944 {
                 y = 1.0 - x;
                 i = 0;
@@ -612,19 +613,19 @@ pub(crate) fn libm_lgamma(x: f64) -> f64 {
         }
         if i >= 3 {
             z *= y + 2.0;
-            rr += z.ln();
+            rr += z.c_log();
         }
         r = rr;
     } else if ix < 0x4390_0000 {
         // 8.0 <= x < 2**58
-        let t = x.ln();
+        let t = x.c_log();
         let z = 1.0 / x;
         let y = z * z;
         let w = W0 + z * (W1 + y * (W2 + y * (W3 + y * (W4 + y * (W5 + y * W6)))));
         r = (x - 0.5) * (t - 1.0) + w;
     } else {
         // 2**58 <= x <= inf
-        r = x * (x.ln() - 1.0);
+        r = x * (x.c_log() - 1.0);
     }
     r
 }
@@ -700,12 +701,12 @@ pub(crate) fn stirlerr(n: f64) -> f64 {
         if n <= 5.25 {
             if n >= 1.0 {
                 // "MM2"; slightly more accurate than direct form
-                let l_n = n.ln();
+                let l_n = n.c_log();
                 // ldexp(u, -1) == u/2
                 return libm_lgamma(n) + n * (1.0 - l_n) + (l_n - M_LN_2PI) / 2.0;
             }
             // n < 1
-            return lgamma1p(n) - (n + 0.5) * n.ln() + n - M_LN_SQRT_2PI;
+            return lgamma1p(n) - (n + 0.5) * n.c_log() + n - M_LN_SQRT_2PI;
         }
         // else  5.25 < n <= 23.5
         let nn = n * n;
@@ -885,9 +886,9 @@ pub(crate) fn bd0(x: f64, np: f64) -> f64 {
     }
     // else:  | x - np |  is not too small
     let lg_x_n = if (x / np).is_finite() {
-        (x / np).ln()
+        (x / np).c_log()
     } else {
-        x.ln() - np.ln()
+        x.c_log() - np.c_log()
     };
     if x > np {
         x * (lg_x_n - 1.0) + np
@@ -911,12 +912,12 @@ mod tests {
         assert!((s - exact).abs() < 1e-14);
         // not a multiple of 1/2: lgamma (n >= 1) and lgamma1p (n < 1); stirlerr(1.25) and
         // stirlerr(0.3) from their definition
-        let def = |n: f64| libm_lgamma(n + 1.0) - (n + 0.5) * n.ln() + n - M_LN_SQRT_2PI;
+        let def = |n: f64| libm_lgamma(n + 1.0) - (n + 0.5) * n.c_log() + n - M_LN_SQRT_2PI;
         assert!((stirlerr(1.25) - def(1.25)).abs() < 1e-15);
         assert!((stirlerr(0.3) - def(0.3)).abs() < 1e-15);
         // bd0(x, x) = 0; bd0(1, 2) = log(1/2) + 2 - 1
         assert_eq!(bd0(3.0, 3.0), 0.0);
-        assert!((bd0(1.0, 2.0) - (0.5f64.ln() + 1.0)).abs() < 1e-15);
+        assert!((bd0(1.0, 2.0) - (0.5f64.c_log() + 1.0)).abs() < 1e-15);
         assert!(bd0(f64::INFINITY, 2.0).is_nan());
     }
 
@@ -927,23 +928,25 @@ mod tests {
         assert!((gammafn(0.5) - PI.sqrt()).abs() < 1e-15);
         assert_eq!(gammafn(12.0), 39_916_800.0);
         assert!(gammafn(0.0).is_nan() && gammafn(-2.0).is_nan());
-        assert!((lgammafn(0.5) - PI.sqrt().ln()).abs() < 1e-15);
+        assert!((lgammafn(0.5) - PI.sqrt().c_log()).abs() < 1e-15);
         // lgamma(1.5) = log(sqrt(pi) / 2); lgamma(3.5) = log(15 sqrt(pi) / 8)
-        assert!((lgammafn(1.5) - (PI.sqrt() / 2.0).ln()).abs() < 1e-15);
-        assert!((lgammafn(3.5) - (15.0 * PI.sqrt() / 8.0).ln()).abs() < 1e-14);
-        assert!((lgammafn(30.0) - (1..30).map(f64::from).map(f64::ln).sum::<f64>()).abs() < 1e-12);
+        assert!((lgammafn(1.5) - (PI.sqrt() / 2.0).c_log()).abs() < 1e-15);
+        assert!((lgammafn(3.5) - (15.0 * PI.sqrt() / 8.0).c_log()).abs() < 1e-14);
+        assert!(
+            (lgammafn(30.0) - (1..30).map(f64::from).map(f64::c_log).sum::<f64>()).abs() < 1e-12
+        );
         // lgamma1p(a) = lgamma(a + 1)
         assert!((lgamma1p(0.25) - lgammafn(1.25)).abs() < 1e-15);
         // glibc's lgamma: lgamma(1) = lgamma(2) = 0, lgamma(1/2) = log(sqrt(pi)), lgamma(4) = log 6
         assert_eq!(libm_lgamma(1.0), 0.0);
         assert_eq!(libm_lgamma(2.0), 0.0);
-        assert!((libm_lgamma(0.5) - PI.sqrt().ln()).abs() < 1e-15);
-        assert!((libm_lgamma(4.0) - 6f64.ln()).abs() < 1e-15);
+        assert!((libm_lgamma(0.5) - PI.sqrt().c_log()).abs() < 1e-15);
+        assert!((libm_lgamma(4.0) - 6f64.c_log()).abs() < 1e-15);
         assert!((libm_lgamma(20.0) - lgammafn(20.0)).abs() < 1e-13);
-        assert_eq!(libm_lgamma(1e-300), -(1e-300f64).ln());
+        assert_eq!(libm_lgamma(1e-300), -(1e-300f64).c_log());
         // lbeta(a, b) = log(gamma(a) gamma(b) / gamma(a + b)): B(1/2, 1/2) = pi, B(2, 3) = 1/12
-        assert!((lbeta(0.5, 0.5) - PI.ln()).abs() < 1e-15);
-        assert!((lbeta(2.0, 3.0) + 12f64.ln()).abs() < 1e-15);
+        assert!((lbeta(0.5, 0.5) - PI.c_log()).abs() < 1e-15);
+        assert!((lbeta(2.0, 3.0) + 12f64.c_log()).abs() < 1e-15);
         assert_eq!(lbeta(0.0, 3.0), f64::INFINITY);
     }
 
@@ -952,7 +955,7 @@ mod tests {
         // R's (2*y == (int)2*y) casts the 2 only, so it is always true: gammafn(10.3) takes
         // stirlerr(10.3), not lgammacor(10.3)
         let y: f64 = 10.3;
-        let with_stirlerr = ((y - 0.5) * y.ln() - y + M_LN_SQRT_2PI + stirlerr(y)).exp();
+        let with_stirlerr = ((y - 0.5) * y.c_log() - y + M_LN_SQRT_2PI + stirlerr(y)).c_exp();
         assert_eq!(gammafn(y), with_stirlerr);
     }
 }

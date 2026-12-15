@@ -1,6 +1,7 @@
-//! The C library's `exp`, `log`, `pow`, `sin` and `log10` as R's reference platform computes
-//! them: glibc 2.39's libm (Ubuntu 24.04, x86_64), ported to Rust so that every target rounds
-//! them as R does (#68; TECHNICAL.md, "Maths library").
+//! The C library's `exp`, `log`, `pow`, `sin`, `log10` (#68), `cos`, `tan`, `expm1`, `log1p` and
+//! `log2` (#103) as R's reference platform computes them: glibc 2.39's libm (Ubuntu 24.04,
+//! x86_64), ported to Rust so that every target rounds them as R does (TECHNICAL.md, "Maths
+//! library").
 //!
 //! On x86_64, glibc picks each function's variant when it loads (an IFUNC): the reference
 //! image, and any x86_64 machine with FMA and AVX2, runs the `-fma` builds of `e_exp.c`,
@@ -11,6 +12,8 @@
 //! port follows those FMA builds operation for operation: each [`f64::mul_add`] stands for a
 //! `vfmadd`/`vfnmadd`/`vfmsub` of the disassembled `libm.so.6` (2.39-0ubuntu8, the R reference
 //! image's), and every other operation for one of the C source's, in the C source's order.
+//! The same holds for `cos` (`__cos_fma`, `s_sin.c`), `tan` (`s_tan.c`), `expm1` (`s_expm1.c`),
+//! `log1p` (`s_log1p.c`) and `log2` (`e_log2.c`), whose FMA builds IFUNC picks too.
 //! `__branred` and `log10` are not multiarch: they are plain SSE2 builds without fused
 //! operations (`log10` calls the FMA `log`).
 //!
@@ -26,15 +29,15 @@
 //! # Licence
 //!
 //! Ported from the GNU C Library 2.39, `sysdeps/ieee754/dbl-64/`: `e_exp.c`, `e_exp_data.c`,
-//! `e_log.c`, `e_log_data.c`, `e_pow.c` and `e_pow_log_data.c` (Copyright (C) 2018-2024 Free
-//! Software Foundation, Inc.), `s_sin.c`,
-//! `sincostab.c`, `branred.c`, `branred.h` and `usncs.h` (IBM Accurate Mathematical Library,
-//! written by International Business Machines Corp.; Copyright (C) 2001-2024 Free Software
-//! Foundation, Inc.), and `e_log10.c` (Copyright (C) 1993 by Sun Microsystems, Inc.; "Permission
-//! to use, copy, modify, and distribute this software is freely granted, provided that this
-//! notice is preserved."). The GNU C Library is free software, licensed under the GNU Lesser
-//! General Public License, version 2.1 or later, which allows it to be combined into this
-//! GPL-3.0 work (LGPL-2.1, section 3).
+//! `e_log.c`, `e_log_data.c`, `e_pow.c`, `e_pow_log_data.c`, `e_log2.c` and `e_log2_data.c`
+//! (Copyright (C) 2018-2024 Free Software Foundation, Inc.), `s_sin.c`, `sincostab.c`,
+//! `branred.c`, `branred.h`, `usncs.h`, `s_tan.c`, `utan.h`, `utan.tbl` and `dla.h` (IBM
+//! Accurate Mathematical Library, written by International Business Machines Corp.; Copyright
+//! (C) 2001-2024 Free Software Foundation, Inc.), and `e_log10.c`, `s_expm1.c` and `s_log1p.c`
+//! (Copyright (C) 1993 by Sun Microsystems, Inc.; "Permission to use, copy, modify, and
+//! distribute this software is freely granted, provided that this notice is preserved."). The
+//! GNU C Library is free software, licensed under the GNU Lesser General Public License, version
+//! 2.1 or later, which allows it to be combined into this GPL-3.0 work (LGPL-2.1, section 3).
 
 #![allow(
     clippy::unreadable_literal,  // glibc's bit patterns, digit for digit
@@ -52,19 +55,29 @@
 mod branred;
 mod exp;
 mod exp_data;
+mod expm1;
 mod log;
 mod log10;
+mod log1p;
+mod log2;
+mod log2_data;
 mod log_data;
 mod pow;
 mod pow_log_data;
 mod sin;
 mod sincostab;
+mod tan;
+mod utan_tbl;
 
 pub(crate) use exp::exp;
+pub(crate) use expm1::expm1;
 pub(crate) use log::log;
+pub(crate) use log1p::log1p;
+pub(crate) use log2::log2;
 pub(crate) use log10::log10;
 pub(crate) use pow::pow;
-pub(crate) use sin::sin;
+pub(crate) use sin::{cos, sin};
+pub(crate) use tan::tan;
 
 /// The top 12 bits of a double: its sign and exponent (`top12` of `e_exp.c` and `e_pow.c`).
 #[inline]

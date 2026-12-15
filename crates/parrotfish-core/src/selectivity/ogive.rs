@@ -230,6 +230,7 @@ fn mesh(mesh_sizes: &[f64], i: usize) -> f64 {
 #[allow(clippy::float_cmp)] // exact values are meant
 mod tests {
     use super::*;
+    use crate::rnum::CMath;
 
     fn trawl(l50: f64, l75: f64) -> SelectivityParams {
         SelectivityParams {
@@ -371,14 +372,14 @@ mod tests {
     fn lognormal_curve_by_hand() {
         // mu = log(20), sigma = 0.5, meshSizes = c(1, 1): at Lt = exp(mu) the square is 0,
         // so the selection is (1/20) exp(log(20) - 0.125) = exp(-0.125)
-        let mu = 20.0_f64.ln();
+        let mu = 20.0_f64.c_log();
         let s = gillnet(SelectionCurve::Lognormal, mu, 0.5, &[1.0, 1.0]);
         let sel = select_ogive(&s, &[20.0], None).unwrap();
-        assert_near(&sel, &[(-0.125_f64).exp()], 1e-15);
+        assert_near(&sel, &[(-0.125_f64).c_exp()], 1e-15);
         // the mode of the second mesh size: log(m2/m1) shifts mu
         let s = gillnet(SelectionCurve::Lognormal, mu, 0.5, &[1.0, 2.0]);
         let sel = select_ogive(&s, &[40.0], None).unwrap();
-        assert_near(&sel, &[(-0.125_f64).exp()], 1e-15);
+        assert_near(&sel, &[(-0.125_f64).c_exp()], 1e-15);
         // one mesh size: meshSizes[2] is NA
         let s = gillnet(SelectionCurve::Lognormal, mu, 0.5, &[1.0]);
         assert!(select_ogive(&s, &[20.0], None).unwrap()[0].is_nan());
@@ -394,7 +395,7 @@ mod tests {
         // mode at 60 * 0.2 = 12, sigma 1.5: 1 at the mode, exp(-1/2) one sigma away
         let s = gillnet(SelectionCurve::NormalFixed, 0.2, 1.5, &[60.0, 80.0]);
         let sel = select_ogive(&s, &[12.0, 13.5, 10.5], None).unwrap();
-        assert_near(&sel, &[1.0, (-0.5_f64).exp(), (-0.5_f64).exp()], 1e-15);
+        assert_near(&sel, &[1.0, (-0.5_f64).c_exp(), (-0.5_f64).c_exp()], 1e-15);
         // the gillnet curves ignore Lc
         assert_eq!(
             select_ogive(&s, &[12.0, 13.5], Some(40.0)).unwrap(),

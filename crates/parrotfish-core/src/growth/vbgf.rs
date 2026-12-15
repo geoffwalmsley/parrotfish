@@ -201,6 +201,7 @@ impl Vbgf {
 #[allow(clippy::float_cmp)] // exact values are meant: these check bit-for-bit results
 mod tests {
     use super::*;
+    use crate::rnum::CMath;
 
     const EPS_26: f64 = 1.0 / 67_108_864.0; // 2^-26
 
@@ -233,7 +234,7 @@ mod tests {
         let t = [0.0, 0.5, 1.0, 2.0, 5.0, 10.0];
         let expected: Vec<f64> = t
             .iter()
-            .map(|&t: &f64| 80.0 * (1.0 - (-(0.5 * (t + 0.2))).exp()))
+            .map(|&t: &f64| 80.0 * (1.0 - (-(0.5 * (t + 0.2))).c_exp()))
             .collect();
         assert_eq!(length_at_age(&par, &t).unwrap(), expected);
         // With C = 0 given, ts makes no difference.

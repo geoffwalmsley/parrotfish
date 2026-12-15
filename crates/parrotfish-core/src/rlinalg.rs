@@ -19,6 +19,7 @@
 #![allow(clippy::needless_range_loop, clippy::float_cmp)]
 
 use crate::rnum;
+use crate::rnum::CMath;
 
 /// A matrix of doubles, stored by column (R's layout).
 #[derive(Debug, Clone, PartialEq)]
@@ -440,7 +441,7 @@ pub(crate) fn det(x: &Matrix) -> f64 {
         let mut modulus = 0.0;
         for i in 0..n {
             let dii = a[i * (n + 1)];
-            modulus += dii.abs().ln();
+            modulus += dii.abs().c_log();
             if dii < 0.0 {
                 sign = -sign;
             }

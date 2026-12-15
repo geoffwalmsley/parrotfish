@@ -20,6 +20,7 @@
     clippy::assign_op_pattern,        // `a = b * a` is not `a *= b` when b is a product
 )]
 
+use crate::rnum::CMath;
 use std::f64::consts::LN_2;
 
 /// `M_LN_SQRT_2PI`: log(sqrt(2 pi)).
@@ -57,9 +58,9 @@ fn d1(log_p: bool) -> f64 {
 /// `toms708.c`'s own `R_Log1_Exp(x)`: `log(1 - exp(x))`, through its `rexpm1`.
 fn r_log1_exp(x: f64) -> f64 {
     if x > -LN_2 {
-        (-rexpm1(x)).ln()
+        (-rexpm1(x)).c_log()
     } else {
-        (-x.exp()).ln_1p()
+        (-x.c_exp()).c_log1p()
     }
 }
 
@@ -178,11 +179,11 @@ pub(crate) fn bratio(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> (f64, f64, 
         // procedure for a and b < 0.001 * eps: w = a/(a+b) and w1 = b/(a+b)
         if log_p {
             if a_lt_b {
-                w = (-a / (a + b)).ln_1p();
-                w1 = (a / (a + b)).ln();
+                w = (-a / (a + b)).c_log1p();
+                w1 = (a / (a + b)).c_log();
             } else {
-                w = (b / (a + b)).ln();
-                w1 = (-b / (a + b)).ln_1p();
+                w = (b / (a + b)).c_log();
+                w1 = (-b / (a + b)).c_log1p();
             }
         } else {
             w = b / (a + b);
@@ -229,7 +230,7 @@ pub(crate) fn bratio(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> (f64, f64, 
                 } else if x0 >= 0.29 {
                     // was 0.3, PR#13786
                     jump = Some(Step::W1Bpser);
-                } else if x0 < 0.1 && (x0 * b0).powf(a0) <= 0.7 {
+                } else if x0 < 0.1 && (x0 * b0).c_pow(a0) <= 0.7 {
                     jump = Some(Step::WBpser);
                 } else if b0 > 15.0 {
                     w1 = 0.0;
@@ -237,7 +238,7 @@ pub(crate) fn bratio(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> (f64, f64, 
                 }
             } else {
                 //  a, b <= 1
-                if a0 >= min(0.2, b0) || x0.powf(a0) <= 0.9 {
+                if a0 >= min(0.2, b0) || x0.c_pow(a0) <= 0.9 {
                     jump = Some(Step::WBpser);
                 } else if x0 >= 0.3 {
                     jump = Some(Step::W1Bpser);
@@ -379,8 +380,8 @@ pub(crate) fn bratio(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> (f64, f64, 
             }
             Step::EndFromW => {
                 if log_p {
-                    w1 = (-w).ln_1p();
-                    w = w.ln();
+                    w1 = (-w).c_log1p();
+                    w = w.c_log();
                 } else {
                     w1 = 0.5 - w + 0.5;
                 }
@@ -388,8 +389,8 @@ pub(crate) fn bratio(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> (f64, f64, 
             }
             Step::EndFromW1 => {
                 if log_p {
-                    w = (-w1).ln_1p();
-                    w1 = w1.ln();
+                    w = (-w1).c_log1p();
+                    w1 = w1.c_log();
                 } else {
                     w = 0.5 - w1 + 0.5;
                 }
@@ -400,8 +401,8 @@ pub(crate) fn bratio(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> (f64, f64, 
                 if log_p {
                     w = r_log1_exp(w1);
                 } else {
-                    w = -w1.exp_m1();
-                    w1 = w1.exp();
+                    w = -w1.c_expm1();
+                    w1 = w1.c_exp();
                 }
                 step = Step::End;
             }
@@ -420,21 +421,21 @@ fn fpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
     let mut ans;
     // SET  ans := x^a :
     if log_p {
-        ans = a * x.ln();
+        ans = a * x.c_log();
     } else if a > eps * 0.001 {
-        let t = a * x.ln();
+        let t = a * x.c_log();
         if t < exparg(1) {
             // exp(t) would underflow
             return 0.0;
         }
-        ans = t.exp();
+        ans = t.c_exp();
     } else {
         ans = 1.0;
     }
 
     // NOTE THAT 1/B(A,B) = B
     if log_p {
-        ans += b.ln() - a.ln();
+        ans += b.c_log() - a.c_log();
     } else {
         ans *= b / a;
     }
@@ -454,7 +455,7 @@ fn fpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
     }
 
     if log_p {
-        ans += (a * s).ln_1p();
+        ans += (a * s).c_log1p();
     } else {
         ans *= a * s + 1.0;
     }
@@ -468,10 +469,10 @@ fn apser(a: f64, b: f64, x: f64, eps: f64) -> f64 {
 
     let mut t = x - bx;
     let c = if b * eps <= 0.02 {
-        x.ln() + psi(b) + G + t
+        x.c_log() + psi(b) + G + t
     } else {
         // b > 2e13 : psi(b) ~= log(b)
-        bx.ln() + G + t
+        bx.c_log() + G + t
     };
 
     let tol = eps * 5.0 * c.abs();
@@ -500,17 +501,17 @@ fn bpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
     let a0 = min(a, b);
     if a0 >= 1.0 {
         //  ------	 1 <= a0 <= b0  ------
-        let z = a * x.ln() - betaln(a, b);
-        ans = if log_p { z - a.ln() } else { z.exp() / a };
+        let z = a * x.c_log() - betaln(a, b);
+        ans = if log_p { z - a.c_log() } else { z.c_exp() / a };
     } else {
         let mut b0 = max(a, b);
         if b0 < 8.0 {
             if b0 <= 1.0 {
                 //	------  a0 < 1  and  a0 <= b0 <= 1  ------
                 if log_p {
-                    ans = a * x.ln();
+                    ans = a * x.c_log();
                 } else {
-                    ans = x.powf(a);
+                    ans = x.c_pow(a);
                     if ans == 0.0 {
                         // once underflow, always underflow ..
                         return ans;
@@ -526,7 +527,7 @@ fn bpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
                 c = (gam1(a) + 1.0) * (gam1(b) + 1.0) / z;
 
                 if log_p {
-                    ans += (c * (b / apb)).ln();
+                    ans += (c * (b / apb)).c_log();
                 } else {
                     ans *= c * (b / apb);
                 }
@@ -540,10 +541,10 @@ fn bpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
                         b0 += -1.0;
                         c *= b0 / (a0 + b0);
                     }
-                    u += c.ln();
+                    u += c.c_log();
                 }
 
-                let z = a * x.ln() - u;
+                let z = a * x.c_log() - u;
                 b0 += -1.0; // => b0 in (0, 7)
                 let apb = a0 + b0;
                 let t = if apb > 1.0 {
@@ -554,20 +555,20 @@ fn bpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
                 };
 
                 if log_p {
-                    ans = z + (a0 / a).ln() + gam1(b0).ln_1p() - t.ln();
+                    ans = z + (a0 / a).c_log() + gam1(b0).c_log1p() - t.c_log();
                 } else {
-                    ans = z.exp() * (a0 / a) * (gam1(b0) + 1.0) / t;
+                    ans = z.c_exp() * (a0 / a) * (gam1(b0) + 1.0) / t;
                 }
             }
         } else {
             // 		------  a0 < 1 < 8 <= b0  ------
             let u = gamln1(a0) + algdiv(a0, b0);
-            let z = a * x.ln() - u;
+            let z = a * x.c_log() - u;
 
             if log_p {
-                ans = z + (a0 / a).ln();
+                ans = z + (a0 / a).c_log();
             } else {
-                ans = a0 / a * z.exp();
+                ans = a0 / a * z.c_exp();
             }
         }
     }
@@ -594,7 +595,7 @@ fn bpser(a: f64, b: f64, x: f64, eps: f64, log_p: bool) -> f64 {
     // (R warns if the series did not converge, |w| > tol, and the result seems to matter)
     if log_p {
         if a * sum > -1.0 {
-            ans += (a * sum).ln_1p();
+            ans += (a * sum).c_log1p();
         } else {
             // (R warns: underflow to -Inf)
             ans = f64::NEG_INFINITY;
@@ -622,7 +623,7 @@ fn bup(a: f64, b: f64, x: f64, y: f64, n: i32, eps: f64, give_log: bool) -> f64 
             m = k;
         }
         mu = m;
-        d = (-f64::from(mu)).exp(); // = exp(-709) = 1.216780751..e-308  nowadays
+        d = (-f64::from(mu)).c_exp(); // = exp(-709) = 1.216780751..e-308  nowadays
     } else {
         mu = 0;
         d = 1.0;
@@ -630,7 +631,7 @@ fn bup(a: f64, b: f64, x: f64, y: f64, n: i32, eps: f64, give_log: bool) -> f64 
 
     // L10:
     let mut ret_val = if give_log {
-        brcmp1(mu, a, b, x, y, true) - a.ln()
+        brcmp1(mu, a, b, x, y, true) - a.c_log()
     } else {
         brcmp1(mu, a, b, x, y, false) / a
     };
@@ -675,7 +676,7 @@ fn bup(a: f64, b: f64, x: f64, y: f64, n: i32, eps: f64, give_log: bool) -> f64 
 
     // L50: TERMINATE THE PROCEDURE
     if give_log {
-        ret_val += w.ln();
+        ret_val += w.c_log();
     } else {
         ret_val *= w;
     }
@@ -758,7 +759,7 @@ fn bfrac(a: f64, b: f64, x: f64, y: f64, lambda: f64, eps: f64, log_p: bool) -> 
             break;
         }
     }
-    if log_p { brc + r.ln() } else { brc * r }
+    if log_p { brc + r.c_log() } else { brc * r }
 }
 
 /// `brcomp`: `x^a y^b / Beta(a, b)`.
@@ -772,20 +773,20 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
     if a0 < 8.0 {
         let (lnx, lny);
         if x <= 0.375 {
-            lnx = x.ln();
+            lnx = x.c_log();
             lny = alnrel(-x);
         } else if y > 0.375 {
-            lnx = x.ln();
-            lny = y.ln();
+            lnx = x.c_log();
+            lny = y.c_log();
         } else {
             lnx = alnrel(-y);
-            lny = y.ln();
+            lny = y.c_log();
         }
 
         let mut z = a * lnx + b * lny;
         if a0 >= 1.0 {
             z -= betaln(a, b);
-            return if log_p { z } else { z.exp() }; // R_D_exp(z)
+            return if log_p { z } else { z.c_exp() }; // R_D_exp(z)
         }
         // PROCEDURE FOR a < 1 OR b < 1
         let mut b0 = max(a, b);
@@ -793,14 +794,14 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
             // L80:
             let u = gamln1(a0) + algdiv(a0, b0);
             return if log_p {
-                a0.ln() + (z - u)
+                a0.c_log() + (z - u)
             } else {
-                a0 * (z - u).exp()
+                a0 * (z - u).c_exp()
             };
         }
         if b0 <= 1.0 {
             // algorithm for max(a,b) = b0 <= 1
-            let e_z = if log_p { z } else { z.exp() }; // R_D_exp(z)
+            let e_z = if log_p { z } else { z.c_exp() }; // R_D_exp(z)
             if !log_p && e_z == 0.0 {
                 // exp() underflow
                 return 0.0;
@@ -814,7 +815,7 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
             };
             let c = (gam1(a) + 1.0) * (gam1(b) + 1.0) / z;
             return if log_p {
-                e_z + (a0 * c).ln() - (a0 / b0).ln_1p()
+                e_z + (a0 * c).c_log() - (a0 / b0).c_log1p()
             } else {
                 e_z * (a0 * c) / (a0 / b0 + 1.0)
             };
@@ -829,7 +830,7 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
                 b0 += -1.0;
                 c *= b0 / (a0 + b0);
             }
-            u = c.ln() + u;
+            u = c.c_log() + u;
         }
         z -= u;
         b0 += -1.0;
@@ -842,9 +843,9 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
         };
 
         if log_p {
-            a0.ln() + z + gam1(b0).ln_1p() - t.ln()
+            a0.c_log() + z + gam1(b0).c_log1p() - t.c_log()
         } else {
-            a0 * z.exp() * (gam1(b0) + 1.0) / t
+            a0 * z.c_exp() * (gam1(b0) + 1.0) / t
         }
     } else {
         // PROCEDURE FOR a >= 8 AND b >= 8
@@ -867,7 +868,7 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
 
         let mut e = -lambda / a;
         let u = if e.abs() > 0.6 {
-            e - (x / x0).ln()
+            e - (x / x0).c_log()
         } else {
             rlog1(e)
         };
@@ -876,18 +877,18 @@ fn brcomp(a: f64, b: f64, x: f64, y: f64, log_p: bool) -> f64 {
         let v = if e.abs() <= 0.6 {
             rlog1(e)
         } else {
-            e - (y / y0).ln()
+            e - (y / y0).c_log()
         };
 
         let z = if log_p {
             -(a * u + b * v)
         } else {
-            (-(a * u + b * v)).exp()
+            (-(a * u + b * v)).c_exp()
         };
         if log_p {
-            -M_LN_SQRT_2PI + 0.5 * (b * x0).ln() + z - bcorr(a, b)
+            -M_LN_SQRT_2PI + 0.5 * (b * x0).c_log() + z - bcorr(a, b)
         } else {
-            CONST * (b * x0).sqrt() * z * (-bcorr(a, b)).exp()
+            CONST * (b * x0).sqrt() * z * (-bcorr(a, b)).c_exp()
         }
     }
 }
@@ -900,15 +901,15 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
     if a0 < 8.0 {
         let (lnx, lny);
         if x <= 0.375 {
-            lnx = x.ln();
+            lnx = x.c_log();
             lny = alnrel(-x);
         } else if y > 0.375 {
             // L11:
-            lnx = x.ln();
-            lny = y.ln();
+            lnx = x.c_log();
+            lny = y.c_log();
         } else {
             lnx = alnrel(-y);
-            lny = y.ln();
+            lny = y.c_log();
         }
 
         // L20:
@@ -924,7 +925,7 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
             // L80:                  ALGORITHM FOR b0 >= 8
             let u = gamln1(a0) + algdiv(a0, b0);
             return if give_log {
-                a0.ln() + esum(mu, z - u, true)
+                a0.c_log() + esum(mu, z - u, true)
             } else {
                 a0 * esum(mu, z - u, false)
             };
@@ -944,12 +945,12 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
             };
             // L50:
             let c = if give_log {
-                gam1(a).ln_1p() + gam1(b).ln_1p() - z.ln()
+                gam1(a).c_log1p() + gam1(b).c_log1p() - z.c_log()
             } else {
                 (gam1(a) + 1.0) * (gam1(b) + 1.0) / z
             };
             return if give_log {
-                ans + a0.ln() + c - (a0 / b0).ln_1p()
+                ans + a0.c_log() + c - (a0 / b0).c_log1p()
             } else {
                 ans * (a0 * c) / (a0 / b0 + 1.0)
             };
@@ -965,7 +966,7 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
                 c *= b0 / (a0 + b0);
                 // L61:
             }
-            u += c.ln();
+            u += c.c_log();
         }
         // L70:
         z -= u;
@@ -979,7 +980,7 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
         };
         // L72:
         if give_log {
-            a0.ln() + esum(mu, z, true) + gam1(b0).ln_1p() - t.ln()
+            a0.c_log() + esum(mu, z, true) + gam1(b0).c_log1p() - t.c_log()
         } else {
             a0 * esum(mu, z, false) * (gam1(b0) + 1.0) / t
         }
@@ -1003,13 +1004,13 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
             x0 = h / (h + 1.0); // => lx0 := log(x0) = - log1p(1/h)
             y0 = 1.0 / (h + 1.0);
         }
-        let lx0 = -(b / a).ln_1p(); // in both cases
+        let lx0 = -(b / a).c_log1p(); // in both cases
 
         // L110:
         let mut e = -lambda / a;
         let u = if e.abs() > 0.6 {
             // L111:
-            e - (x / x0).ln()
+            e - (x / x0).c_log()
         } else {
             rlog1(e)
         };
@@ -1018,7 +1019,7 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
         e = lambda / b;
         let v = if e.abs() > 0.6 {
             // L121:
-            e - (y / y0).ln()
+            e - (y / y0).c_log()
         } else {
             rlog1(e)
         };
@@ -1026,9 +1027,9 @@ fn brcmp1(mu: i32, a: f64, b: f64, x: f64, y: f64, give_log: bool) -> f64 {
         // L130:
         let z = esum(mu, -(a * u + b * v), give_log);
         if give_log {
-            CONST.ln() + (b.ln() + lx0) / 2.0 + z - bcorr(a, b)
+            CONST.c_log() + (b.c_log() + lx0) / 2.0 + z - bcorr(a, b)
         } else {
-            CONST * (b * x0).sqrt() * z * (-bcorr(a, b)).exp()
+            CONST * (b * x0).sqrt() * z * (-bcorr(a, b)).c_exp()
         }
     }
 }
@@ -1042,7 +1043,7 @@ fn bgrat(a: f64, b: f64, x: f64, y: f64, w: &mut f64, eps: f64, ierr: &mut i32, 
     let bm1 = b - 0.5 - 0.5;
     // nu = a + (b-1)/2 =: T, in (9.1) of Didonato & Morris(1992), p.362
     let nu = a + bm1 * 0.5;
-    let lnx = if y > 0.375 { x.ln() } else { alnrel(-y) };
+    let lnx = if y > 0.375 { x.c_log() } else { alnrel(-y) };
     let z = -nu * lnx; // z =: u in (9.1) of D.&M.(1992)
 
     if b * z == 0.0 {
@@ -1054,10 +1055,10 @@ fn bgrat(a: f64, b: f64, x: f64, y: f64, w: &mut f64, eps: f64, ierr: &mut i32, 
 
     // COMPUTATION OF THE EXPANSION
     // r := exp(-z) * z^b / gamma(b), as its log, log_r
-    let log_r = b.ln() + gam1(b).ln_1p() + b * z.ln() + nu * lnx;
+    let log_r = b.c_log() + gam1(b).c_log1p() + b * z.c_log() + nu * lnx;
     // u is 'factored out' from the expansion {and multiplied back, at the end}:
-    let log_u = log_r - (algdiv(b, a) + b * nu.ln()); // algdiv(b,a) = log(gamma(a)/gamma(a+b))
-    let u = log_u.exp();
+    let log_u = log_r - (algdiv(b, a) + b * nu.c_log()); // algdiv(b,a) = log(gamma(a)/gamma(a+b))
+    let u = log_u.c_exp();
 
     if log_u == f64::NEG_INFINITY {
         // L_Error:    THE EXPANSION CANNOT BE COMPUTED
@@ -1071,12 +1072,12 @@ fn bgrat(a: f64, b: f64, x: f64, y: f64, w: &mut f64, eps: f64, ierr: &mut i32, 
         if *w == f64::NEG_INFINITY {
             0.0
         } else {
-            (*w - log_u).exp()
+            (*w - log_u).c_exp()
         }
     } else if *w == 0.0 {
         0.0
     } else {
-        (w.ln() - log_u).exp()
+        (w.c_log() - log_u).c_exp()
     };
 
     let q_r = grat_r(b, z, log_r, eps); // = q/r of former grat1(b,z, r, &p, &q)
@@ -1126,10 +1127,10 @@ fn bgrat(a: f64, b: f64, x: f64, y: f64, w: &mut f64, eps: f64, ierr: &mut i32, 
     // ADD THE RESULTS TO W
     if log_w {
         // *w is in log space already:
-        *w = logspace_add(*w, log_u + sum.ln());
+        *w = logspace_add(*w, log_u + sum.c_log());
     } else {
         *w += if u_0 {
-            (log_u + sum.ln()).exp()
+            (log_u + sum.c_log()).c_exp()
         } else {
             u * sum
         };
@@ -1138,7 +1139,7 @@ fn bgrat(a: f64, b: f64, x: f64, y: f64, w: &mut f64, eps: f64, ierr: &mut i32, 
 
 /// R's `logspace_add(logx, logy)` (`pgamma.c`): `log(exp(logx) + exp(logy))`.
 pub(crate) fn logspace_add(logx: f64, logy: f64) -> f64 {
-    fmax2(logx, logy) + (-(logx - logy).abs()).exp().ln_1p()
+    fmax2(logx, logy) + (-(logx - logy).abs()).c_exp().c_log1p()
 }
 
 /// R's `fmax2(x, y)` (`fmax2.c`): NaN if either is, else the larger.
@@ -1156,7 +1157,7 @@ fn grat_r(a: f64, x: f64, log_r: f64, eps: f64) -> f64 {
         // L130:
         if x <= a {
             // L100:
-            (-log_r).exp()
+            (-log_r).c_exp()
         } else {
             // L110:
             0.0
@@ -1166,7 +1167,7 @@ fn grat_r(a: f64, x: f64, log_r: f64, eps: f64) -> f64 {
         // L120:
         if x < 0.25 {
             let p = erf__(x.sqrt());
-            (0.5 - p + 0.5) * (-log_r).exp()
+            (0.5 - p + 0.5) * (-log_r).c_exp()
         } else {
             // 2013-02-27: improvement for "large" x: direct computation of q/r:
             let sx = x.sqrt();
@@ -1189,7 +1190,7 @@ fn grat_r(a: f64, x: f64, log_r: f64, eps: f64) -> f64 {
         }
 
         let j = a * x * ((sum / 6.0 - 0.5 / (a + 2.0)) * x + 1.0 / (a + 1.0));
-        let z = a * x.ln();
+        let z = a * x.c_log();
         let h = gam1(a);
         let g = h + 1.0;
 
@@ -1201,12 +1202,12 @@ fn grat_r(a: f64, x: f64, log_r: f64, eps: f64) -> f64 {
                 // L110:
                 0.0
             } else {
-                q * (-log_r).exp()
+                q * (-log_r).c_exp()
             }
         } else {
-            let p = z.exp() * g * (0.5 - j + 0.5);
+            let p = z.c_exp() * g * (0.5 - j + 0.5);
             // q/r =
-            (0.5 - p + 0.5) * (-log_r).exp()
+            (0.5 - p + 0.5) * (-log_r).c_exp()
         }
     } else {
         // L50: ----  (x >= 1.1)  ---- Continued Fraction Expansion
@@ -1256,7 +1257,7 @@ fn basym(a: f64, b: f64, lambda: f64, eps: f64, log_p: bool) -> f64 {
     if log_p {
         t = -f;
     } else {
-        t = (-f).exp();
+        t = (-f).c_exp();
         if t == 0.0 {
             return 0.0; // once underflow, always underflow ..
         }
@@ -1343,9 +1344,9 @@ fn basym(a: f64, b: f64, lambda: f64, eps: f64, log_p: bool) -> f64 {
     }
 
     if log_p {
-        LN_E0 + t - bcorr(a, b) + sum.ln()
+        LN_E0 + t - bcorr(a, b) + sum.c_log()
     } else {
-        let u = (-bcorr(a, b)).exp();
+        let u = (-bcorr(a, b)).c_exp();
         E0 * t * u * sum
     }
 }
@@ -1371,23 +1372,23 @@ fn esum(mu: i32, x: f64, give_log: bool) -> f64 {
     if x > 0.0 {
         // L10:
         if mu > 0 {
-            return mu_f.exp() * x.exp();
+            return mu_f.c_exp() * x.c_exp();
         }
         w = mu_f + x;
         if w < 0.0 {
-            return mu_f.exp() * x.exp();
+            return mu_f.c_exp() * x.c_exp();
         }
     } else {
         // x <= 0
         if mu < 0 {
-            return mu_f.exp() * x.exp();
+            return mu_f.c_exp() * x.c_exp();
         }
         w = mu_f + x;
         if w > 0.0 {
-            return mu_f.exp() * x.exp();
+            return mu_f.c_exp() * x.c_exp();
         }
     }
-    w.exp()
+    w.c_exp()
 }
 
 /// `rexpm1(x)`: `exp(x) - 1`.
@@ -1403,7 +1404,7 @@ fn rexpm1(x: f64) -> f64 {
         x * (((P2 * x + P1) * x + 1.0) / ((((Q4 * x + Q3) * x + Q2) * x + Q1) * x + 1.0))
     } else {
         // |x| > 0.15 :
-        let w = x.exp();
+        let w = x.c_exp();
         if x > 0.0 {
             w * (0.5 - 1.0 / w + 0.5)
         } else {
@@ -1422,7 +1423,7 @@ fn alnrel(a: f64) -> f64 {
     const Q3: f64 = -0.084_510_421_794_556_5;
 
     if a.abs() > 0.375 {
-        return (1.0 + a).ln();
+        return (1.0 + a).c_log();
     }
     // else : |a| <= 0.375
     let t = a / (a + 2.0);
@@ -1444,7 +1445,7 @@ fn rlog1(x: f64) -> f64 {
     if !(-0.39..=0.57).contains(&x) {
         // direct evaluation
         let w = x + 0.5 + 0.5;
-        return x - w.ln();
+        return x - w.c_log();
     }
     let (h, w1);
     if x < -0.18 {
@@ -1536,7 +1537,7 @@ fn erf__(x: f64) -> f64 {
         let bot =
             (((((q[0] * ax + q[1]) * ax + q[2]) * ax + q[3]) * ax + q[4]) * ax + q[5]) * ax + q[6];
         let bot = bot * ax + q[7];
-        let rr = 0.5 - (-x * x).exp() * top / bot + 0.5;
+        let rr = 0.5 - (-x * x).c_exp() * top / bot + 0.5;
         return if x < 0.0 { -rr } else { rr };
     }
 
@@ -1551,7 +1552,7 @@ fn erf__(x: f64) -> f64 {
     let top = (((r[0] * t + r[1]) * t + r[2]) * t + r[3]) * t + r[4];
     let bot = (((s[0] * t + s[1]) * t + s[2]) * t + s[3]) * t + 1.0;
     t = (ERF_C - top / (x2 * bot)) / ax;
-    let rr = 0.5 - (-x2).exp() * t + 0.5;
+    let rr = 0.5 - (-x2).c_exp() * t + 0.5;
     if x < 0.0 { -rr } else { rr }
 }
 
@@ -1568,7 +1569,7 @@ fn erfc1(ind: i32, x: f64) -> f64 {
         let bot = ((b[0] * t + b[1]) * t + b[2]) * t + 1.0;
         ret_val = 0.5 - x * (top / bot) + 0.5;
         if ind != 0 {
-            ret_val *= t.exp();
+            ret_val *= t.c_exp();
         }
         return ret_val;
     }
@@ -1588,7 +1589,7 @@ fn erfc1(ind: i32, x: f64) -> f64 {
             // L50:            	LIMIT VALUE FOR "LARGE" NEGATIVE X
             ret_val = 2.0;
             if ind != 0 {
-                ret_val = (x * x).exp() * 2.0;
+                ret_val = (x * x).c_exp() * 2.0;
             }
             return ret_val;
         }
@@ -1608,14 +1609,14 @@ fn erfc1(ind: i32, x: f64) -> f64 {
     // L40:                 FINAL ASSEMBLY
     if ind != 0 {
         if x < 0.0 {
-            ret_val = (x * x).exp() * 2.0 - ret_val;
+            ret_val = (x * x).c_exp() * 2.0 - ret_val;
         }
     } else {
         // L41:  ind == 0 :
         let w = x * x;
         let t = w;
         let e = w - t;
-        ret_val = (0.5 - e + 0.5) * (-t).exp() * ret_val;
+        ret_val = (0.5 - e + 0.5) * (-t).c_exp() * ret_val;
         if x < 0.0 {
             ret_val = 2.0 - ret_val;
         }
@@ -1825,10 +1826,10 @@ fn psi(x: f64) -> f64 {
                     return 0.0; // L_err
                 }
                 // USE COS/SIN AS A SUBSTITUTE FOR COTAN, AND SIN/COS AS A SUBSTITUTE FOR TAN
-                aug = sgn * (z.cos() / z.sin() * 4.0);
+                aug = sgn * (z.c_cos() / z.c_sin() * 4.0);
             } else {
                 // L140:
-                aug = sgn * (z.sin() / z.cos() * 4.0);
+                aug = sgn * (z.c_sin() / z.c_cos() * 4.0);
             }
         }
         x = 1.0 - x;
@@ -1859,7 +1860,7 @@ fn psi(x: f64) -> f64 {
         }
         aug = upper / (den + Q2[3]) - 0.5 / x + aug;
     }
-    aug + x.ln()
+    aug + x.c_log()
 }
 
 /// `betaln(a0, b0)`: `ln(beta(a0, b0))`.
@@ -1899,7 +1900,7 @@ fn betaln(a0: f64, b0: f64) -> f64 {
                 let h = a / b;
                 w *= h / (h + 1.0);
             }
-            w = w.ln();
+            w = w.c_log();
 
             if b >= 8.0 {
                 return w + gamln(a) + algdiv(a, b);
@@ -1914,17 +1915,17 @@ fn betaln(a0: f64, b0: f64) -> f64 {
             a += -1.0;
             w *= a / (a / b + 1.0);
         }
-        return w.ln() - f64::from(n) * b.ln() + (gamln(a) + algdiv(a, b));
+        return w.c_log() - f64::from(n) * b.c_log() + (gamln(a) + algdiv(a, b));
     }
     // L60:			A >= 8
     let w = bcorr(a, b);
     let h = a / b;
-    let u = -(a - 0.5) * (h / (h + 1.0)).ln();
+    let u = -(a - 0.5) * (h / (h + 1.0)).c_log();
     let v = b * alnrel(h);
     if u > v {
-        b.ln() * -0.5 + E + w - v - u
+        b.c_log() * -0.5 + E + w - v - u
     } else {
-        b.ln() * -0.5 + E + w - u - v
+        b.c_log() * -0.5 + E + w - u - v
     }
 }
 
@@ -1937,7 +1938,7 @@ fn betaln_l40(a: f64, b: f64, w: f64) -> f64 {
         b += -1.0;
         z *= b / (a + b);
     }
-    w + z.ln() + (gamln(a) + (gamln(b) - gsumln(a, b)))
+    w + z.c_log() + (gamln(a) + (gamln(b) - gsumln(a, b)))
 }
 
 /// `gsumln(a, b)`: `ln(gamma(a + b))` for `1 <= a, b <= 2`.
@@ -1950,7 +1951,7 @@ fn gsumln(a: f64, b: f64) -> f64 {
         return gamln1(x) + alnrel(x);
     }
     // else x > 1.25 :
-    gamln1(x - 1.0) + (x * (x + 1.0)).ln()
+    gamln1(x - 1.0) + (x * (x + 1.0)).c_log()
 }
 
 /// The coefficients of `bcorr`, `algdiv` and `gamln`.
@@ -2023,7 +2024,7 @@ fn algdiv(a: f64, b: f64) -> f64 {
 
     // COMBINE THE RESULTS
     let u = d * alnrel(a / b);
-    let v = a * (b.ln() - 1.0);
+    let v = a * (b.c_log() - 1.0);
     if u > v { w - v - u } else { w - u - v }
 }
 
@@ -2034,7 +2035,7 @@ fn gamln(a: f64) -> f64 {
     let (c0, c1, c2, c3, c4, c5) = (DEL_C0, DEL_C1, DEL_C2, DEL_C3, DEL_C4, DEL_C5);
 
     if a <= 0.8 {
-        gamln1(a) - a.ln() // ln(G(a+1)) - ln(a) == ln(G(a+1)/a) = ln(G(a))
+        gamln1(a) - a.c_log() // ln(G(a+1)) - ln(a) == ln(G(a+1)/a) = ln(G(a))
     } else if a <= 2.25 {
         gamln1(a - 0.5 - 0.5)
     } else if a < 10.0 {
@@ -2045,12 +2046,12 @@ fn gamln(a: f64) -> f64 {
             t += -1.0;
             w *= t;
         }
-        gamln1(t - 1.0) + w.ln()
+        gamln1(t - 1.0) + w.c_log()
     } else {
         // a >= 10
         let t = 1.0 / (a * a);
         let w = (((((c5 * t + c4) * t + c3) * t + c2) * t + c1) * t + c0) / a;
-        D + w + (a - 0.5) * (a.ln() - 1.0)
+        D + w + (a - 0.5) * (a.c_log() - 1.0)
     }
 }
 
@@ -2148,14 +2149,16 @@ mod tests {
     fn helpers_match_their_definitions() {
         // rexpm1 = exp(x) - 1, alnrel = log(1 + x), rlog1 = x - log(1 + x), to TOMS 708's ~14 digits
         for x in [-0.5, -0.1, 1e-5, 0.1, 0.14, 0.5] {
-            assert!((rexpm1(x) - x.exp_m1()).abs() <= 1e-14 * x.abs());
-            assert!((alnrel(x) - x.ln_1p()).abs() <= 1e-14 * x.abs());
-            assert!((rlog1(x) - (x - x.ln_1p())).abs() <= 1e-15 + 1e-12 * (x - x.ln_1p()).abs());
+            assert!((rexpm1(x) - x.c_expm1()).abs() <= 1e-14 * x.abs());
+            assert!((alnrel(x) - x.c_log1p()).abs() <= 1e-14 * x.abs());
+            assert!(
+                (rlog1(x) - (x - x.c_log1p())).abs() <= 1e-15 + 1e-12 * (x - x.c_log1p()).abs()
+            );
         }
         // gam1(a) = 1/gamma(a + 1) - 1; gamln1(a) = ln(gamma(1 + a)); 1/gamma(1.5) = 2/sqrt(pi)
         assert_eq!(gam1(0.0), 0.0);
         assert!((gam1(0.5) - (2.0 / M_SQRT_PI - 1.0)).abs() < 1e-15);
-        assert!((gamln1(0.5) - (M_SQRT_PI / 2.0).ln()).abs() < 1e-15);
+        assert!((gamln1(0.5) - (M_SQRT_PI / 2.0).c_log()).abs() < 1e-15);
         // psi(1) = -Euler's constant
         assert!((psi(1.0) + 0.577_215_664_901_532_9).abs() < 1e-14);
         // exparg: 1024 and -1022 times 0.69314718055995 * 0.99999 (R's comment says

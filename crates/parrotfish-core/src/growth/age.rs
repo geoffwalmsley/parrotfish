@@ -205,6 +205,7 @@ fn seq_by_thousandth(from: f64, to: f64) -> std::result::Result<Vec<f64>, Lookup
 #[allow(clippy::float_cmp)] // exact values are meant
 mod tests {
     use super::*;
+    use crate::rnum::CMath;
 
     fn seasonal(c: f64) -> VbgfParams {
         VbgfParams {
@@ -220,9 +221,9 @@ mod tests {
             ..VbgfParams::new(80.0, 0.5)
         };
         let t = age_at_length(&par, &[0.0, 40.0, 80.0, 85.0, -8.0]).unwrap();
-        assert_eq!(t[0], -0.2 - (1.0f64).ln() / 0.5);
+        assert_eq!(t[0], -0.2 - (1.0f64).c_log() / 0.5);
         // 40 = Linf/2: t0 + log(2)/K
-        assert_eq!(t[1], -0.2 - (0.5f64).ln() / 0.5);
+        assert_eq!(t[1], -0.2 - (0.5f64).c_log() / 0.5);
         assert_eq!(t[2], f64::INFINITY);
         assert!(t[3].is_nan());
         assert!(t[4] < -0.2);

@@ -394,6 +394,7 @@ pub fn unwrap_circular(v: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::float_cmp)]
+    use crate::rnum::CMath;
 
     use super::*;
 
@@ -408,8 +409,8 @@ mod tests {
                 #[allow(clippy::cast_precision_loss)]
                 let x = i as f64;
                 GrowthParams::new(
-                    100.0 + (x * 0.37).sin() * 5.0,
-                    0.5 + (x * 0.91).cos() * 0.1,
+                    100.0 + (x * 0.37).c_sin() * 5.0,
+                    0.5 + (x * 0.91).c_cos() * 0.1,
                     (0.3 + x * 0.013) % 1.0,
                 )
             })
