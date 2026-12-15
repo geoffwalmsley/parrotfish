@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// `s_list.csv`: the curve's name, and the parameters in the list.
-fn read_s_list(dir: &Path) -> Result<(String, SelectivityParams), String> {
+pub fn read_s_list(dir: &Path) -> Result<(String, SelectivityParams), String> {
     let mut name = None;
     let mut s = SelectivityParams::new(SelectionCurve::KnifeEdge);
     let scalar = |v: &str| parse_r_number(v);

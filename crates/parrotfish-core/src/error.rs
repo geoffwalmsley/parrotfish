@@ -832,6 +832,74 @@ pub enum Error {
     /// needed".
     #[error("a missing value where VPA needs TRUE or FALSE")]
     VpaMissingCondition,
+
+    // ---- predict_mod (ypr) -------------------------------------------------------------------
+    /// `LW_unit` is neither `"kg"` nor `"g"` ([`LwUnit`](crate::vpa::LwUnit)'s `FromStr`). R:
+    /// `match.arg` stops with "'arg' should be one of “kg”, “g”" (`lwUnitA`, `R/VPA.R`).
+    #[error("LW_unit must be \"kg\" or \"g\", got \"{0}\"")]
+    UnknownLwUnit(String),
+
+    /// `predict_mod(type = "ypr")` with `FM_relative = TRUE`. R: "ypr does not work with
+    /// relative changes in FM, please provide absolute values.".
+    #[error("ypr does not work with relative changes in FM, please provide absolute values.")]
+    YprRelativeFishingMortality,
+
+    /// `predict_mod(type = "ypr")` without `tr` and `Lr`. R: "Either the age or the length at
+    /// recruitment (tr or Lr) has to be provided in param!".
+    #[error("Either the age or the length at recruitment (tr or Lr) has to be provided in param!")]
+    MissingRecruitment,
+
+    /// `predict_mod(type = "ypr")` with no age at first capture for a run: no `tc`, `Lc`,
+    /// `tc_change` or `Lc_change` (or `Lc` without `Linf`, which leaves `tc` unknown) for
+    /// knife-edge selection. R computes with `NULL` and stops building the run's data frame
+    /// ("replacement has 0 rows").
+    #[error("run {}: no age at first capture (tc, or Lc with Linf)", .run + 1)]
+    MissingFirstCapture {
+        /// The 0-based run (Lc or tc value).
+        run: usize,
+    },
+
+    /// `predict_mod(type = "ypr")` lacks a parameter it needs for part of its result. R
+    /// computes with `NULL` and stops (`seq()`, `ifelse()` or `data.frame()` of a vector of
+    /// length 0), or, for the selection ogive without `Linf` but with `Winf`, takes the
+    /// lengths for weights (TECHNICAL.md, "Input validation").
+    #[error("{needed_for} cannot be computed without {parameter}")]
+    YprMissingParameter {
+        /// The parameters, by their R names (`"Linf"`, `"Winf and tr"`).
+        parameter: &'static str,
+        /// What needs them.
+        needed_for: &'static str,
+    },
+
+    /// `ypr_sel` with fewer than 3 length classes. R stops ("replacement has length zero").
+    #[error("ypr_sel needs at least 3 length classes, got {0}")]
+    TooFewLengthClasses(usize),
+
+    /// `predict_mod(type = "ypr")`'s length classes for the selection ogive, `seq(Lmin, Linf *
+    /// 0.98, Lincr)`, cannot be laid out: `Lmin`, `Linf` or `Lincr` not finite, `Lincr` not
+    /// positive, `Lmin` above `Linf * 0.98`, or too many classes. R: `seq()` stops.
+    #[error("no length classes from Lmin = {lmin} to Linf * 0.98 = {to} by Lincr = {lincr}")]
+    InvalidOgiveLengths {
+        /// `Lmin`.
+        lmin: f64,
+        /// `Linf * 0.98`.
+        to: f64,
+        /// `Lincr`.
+        lincr: f64,
+    },
+
+    /// `predict_mod(type = "ypr")` cannot find a reference point of a run: every yield per
+    /// recruit (`Fmax`), every derivative up to `Fmax` (`F01`) or every biomass percentage
+    /// (`F05`) is missing (NaN), as when `FM_change` is empty or NA (a single `E_change` is
+    /// not used). R stops ("argument of length 0", "arguments imply differing number of rows",
+    /// "replacement has 0 rows").
+    #[error("run {}: {point} cannot be found, its values are all missing", .run + 1)]
+    YprNoReferencePoint {
+        /// The 0-based run.
+        run: usize,
+        /// `"Fmax"`, `"F01"` or `"F05"`.
+        point: &'static str,
+    },
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

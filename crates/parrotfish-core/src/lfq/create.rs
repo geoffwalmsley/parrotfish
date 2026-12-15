@@ -275,7 +275,7 @@ fn bin_breaks(lmin: f64, max_length: f64, bin_size: f64, empty: bool) -> Result<
 /// as.integer((to - from)/by + 1e-10)`, the overshoot of that fuzz cut back to `to` by
 /// `pmin(x, to)`.
 #[allow(clippy::float_cmp)] // seq.default compares exactly
-pub(super) fn seq_by(from: f64, to: f64, by: f64) -> Result<Vec<f64>> {
+pub(crate) fn seq_by(from: f64, to: f64, by: f64) -> Result<Vec<f64>> {
     let del = to - from;
     // if (del == 0 && to == 0) return(to)
     if del == 0.0 && to == 0.0 {

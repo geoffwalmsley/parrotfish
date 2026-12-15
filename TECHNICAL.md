@@ -44,6 +44,7 @@ results or behaviour.
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6290/6291 on aarch64 macOS (the other within 8.9e-16; `maxDen` of 1 of the 42 summaries from R's resamples, see "Kernel density") |
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
 | `VPA` (without `landings` and `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, R's warnings and messages (not `landings`, #109; `boot`, #110; the plot) | 89/89 reference cases (5602 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
+| `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (not `type = "ThompBell"`, #120 and #122; `boot`, #124; the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R on aarch64 macOS |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
 The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
@@ -133,8 +134,11 @@ crates/
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; bootLfq; bootUniSummary from boot.rs)
     src/selectivity/          selection curves
       ogive.rs                select_ogive, SelectivityParams, SelectionCurve (select_ogive.R)
-    src/vpa.rs                vpa_age, vpa_length (VPA.R, with checkTerminal and lwUnitA): VPA and cohort analysis
+    src/vpa.rs                vpa_age, vpa_length, LwUnit (VPA.R, with checkTerminal and lwUnitA): VPA and cohort analysis
     src/vpa/tests.rs          its unit tests
+    src/prediction/           prediction models
+      predict_mod.rs          predict_mod_ypr, YprParams, YprOptions, Ypr (predict_mod.R, type = "ypr")
+      ypr.rs                  ypr, ypr_sel (ypr.R, ypr_sel.R; crate-private)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
     tests/parity/elefan_ga.rs the elefan_ga family's comparison
@@ -150,6 +154,7 @@ crates/
     tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
     tests/parity/powell_wetherall.rs  the powellwetherall family's comparison
     tests/parity/vpa.rs       the vpa family's comparison
+    tests/parity/prediction.rs  the predictmod_ypr family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -238,8 +243,8 @@ docs/design/                  the design boards: static HTML per screen, light a
 .claude/skills/               port-from-r, update-technical-docs, ticket, build-to-design
 ```
 
-Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan`, `mortality` and
-`selectivity`, `vpa` now; yield per recruit and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
+Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan`, `mortality`,
+`selectivity`, `vpa` and `prediction` now; Thompson and Bell and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
@@ -3699,7 +3704,7 @@ median, `CI`, `h` and the grid `CLOSE`; the density `KDE` ("Tolerance tiers").
 
 `select_ogive(&SelectivityParams, lt, lc)` ports `select_ogive(s_list, Lt, Lc = NA)`
 (`R/select_ogive.R`, lines 74-133 at the pinned commit): the fraction of each length retained by
-the gear, which `predict_mod` and `ypr` apply to every length (not ported yet).
+the gear, which `predict_mod` and `ypr_sel` apply to every length (see "predict_mod (ypr)").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -3887,6 +3892,118 @@ inputs it used, every output, its warnings and what it prints. Every output is `
 warnings, printed messages and errors `EXACT`, word for word and in order. Every value (5602)
 is bit-identical to R on x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI) and on aarch64
 macOS (measured 2026-12-15).
+
+## predict_mod (ypr)
+
+`predict_mod_ypr(&YprParams, &YprOptions)` ports `predict_mod(param, type = "ypr", ...)`
+(`R/predict_mod.R`, lines 335-605 at the pinned commit) with its helpers `ypr` (`R/ypr.R`,
+knife-edge selection), `ypr_sel` (`R/ypr_sel.R`, a selection ogive) and `lwUnitA` (`R/VPA.R`):
+Beverton and Holt's yield and biomass per recruit for each fishing mortality and each length or
+age at first capture, the reference points of each, and the state at the current exploitation.
+Thompson and Bell (`type = "ThompBell"`) is not ported yet (#120, #121, #122), nor `boot`
+(`predict_mod_boot`, #124), the plot, the progress bar and the printed messages.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$Linf`, `Winf`, `K`, `t0`, `M`, `a`, `b`, `tr`, `Lr`, `tc`, `Lc`, `midLengths` | `YprParams` (`k`, `m`: `f64`; the others `Option`) | `None` is an element missing from the list (`NULL`), NaN one that is `NA` |
+| `FM_change`, `E_change` | `YprOptions::fm_change`, `e_change` (`Option<Vec<f64>>`) | `None` (or a single NA) is R's default `NA` |
+| `Lc_change`, `tc_change` | `lc_change`, `tc_change` | |
+| `s_list` | `s_list: Option<SelectivityParams>` | `None` is `NA`, or a list of one element (`length(s_list) == 1`) |
+| `curr.E`, `curr.Lc`, `Lmin`, `Lincr` | `curr_e`, `curr_lc`, `lmin`, `lincr` (`Option<f64>`) | |
+| `LW_unit` | `lw_unit: LwUnit` (`Kg`, `G`; `from_str` of R's names) | VPA's type (`vpa::LwUnit`, re-exported as `prediction::LwUnit`): one Rust type for `lwUnitA` |
+| `FM_relative` | `fm_relative: bool` | R stops for `TRUE` |
+| `FM_change`, `Lc`, `tc` | `Ypr::fm_change`, `lc`, `tc` | |
+| `list_Lc_runs` | `Ypr::runs: Vec<YprRun>` (`fm`, `e`, `ty`, `ly`, `wy`, `y_r_rel`, `b_r_rel`, `y_r`, `b_r`, `b_r_percent`) | A column R leaves out is `None` |
+| `df_Es` | `Ypr::ref_points: Vec<YprRefPoints>` (`lc`, `tc`, `f01`, `fmax`, `f05`, `e01`, `emax`, `e05`) | |
+| `currents` | `Ypr::currents: Option<YprCurrents>` | |
+
+The steps, with their lines in `predict_mod.R`:
+
+1. Line 335, `lwUnitA`: `a / 1000` for `LW_unit = "g"`; `match.arg` stops for another unit.
+   Line 341: `FM_relative` stops.
+2. Lines 344-351: `t0` defaults to 0; `Winf <- a * Linf^b` when `Linf`, `a` and `b` are all
+   in `param`, whatever `Winf` says.
+3. Lines 358-372: `FM_change <- seq(0, 10, 0.1)` when neither it nor `E_change` is given;
+   else, when only `E_change` is and it has other than one value, `E_change[E_change <= 0.9]`
+   and `FM_change <- (E_change * M) / (1 - E_change)`.
+4. Lines 375-381: `tr` or `Lr` (R stops without either); with `Linf`, the other from `VBGF`.
+5. Lines 385-400: `tc` and `Lc` from `param`, and with `Linf` each from the other by `VBGF`,
+   and `tc_change` and `Lc_change` likewise; `tc <- c(tc, tc_change)`, `Lc <- c(Lc,
+   Lc_change)`. A run per `Lc`, or per `tc` when `Lc` is empty (line 422).
+6. Lines 431-446, without `s_list`: `ypr(param, FM_change)` with knife-edge selection at the
+   run's `tc`.
+7. Lines 448-487, with `s_list`: the length classes `as.numeric(as.character(midLengths))`,
+   else `seq(Lmin, Linf * 0.98, Lincr)` (`Lmin` 1, `Lincr` 2 by default); `P <-
+   select_ogive(s_list, Lt, Lc = Lci)`; `ypr_sel(param, FM_change, Lt, P)`; `Y_R` and `B_R`
+   the relative values times `Winf * exp(M * (tr - t0))`, from the left.
+8. Lines 496-504: the virgin biomass `B_R[FM_change == 0]`, else at `min(FM_change)`; `B_R.percent
+   <- round((B_R / Bv_R) * 100, digits = 1)` (`rnum::round`).
+9. Lines 507-531: `Ty`, `Ly` and `Wy`, each left out when R's is `numeric(0)`.
+10. Lines 537-552: `Nmax <- which.max(Y_R.rel)`, `N01` the derivative nearest a tenth of the
+    first up to `Nmax`, `N05` the biomass percentage nearest 50; `F01`, `Fmax`, `F05` and the
+    `E` at them.
+11. Lines 574-604: with `curr.E` and `curr.Lc`, `curr.tc <- VBGF(L = curr.Lc)`, `curr.F <- (M
+    * curr.E)/(1 - curr.E)`, and `ypr` (knife edge, for no `s_list` or a `"knife_edge"` one)
+    or `ypr_sel` with the ogive moved to `curr.Lc`.
+
+`ypr` (lines 109-154 of `ypr.R`) computes `S = exp(-K (tc - t0))` (knife edge) or `exp(-K (t -
+t0))` at given ages, `Z`, the biomass `br`, the yield `yr = br F`, the relative yield `ryr`,
+the relative biomass `rbr = Ox/Ol` and its derivative, recycling a scalar against a vector as R
+does. `ypr_sel` (lines 103-211 of `ypr_sel.R`) takes the ages of the class bounds (`VBGF(L =
+)`), the reduction factor of each class `r = S2^x / S1^x`, its running product `G` and their
+derivatives, and `ypr` at the lower and upper bounds, then cumulates `P (G[i-1] Y_1[i] - G[i]
+Y_2[i])` over the classes.
+
+### R behaviour reproduced on purpose
+
+1. **`Lc` is never taken from `s_list`** (lines 389-390): `"L50" %in% s_list` tests the list's
+   values, not its names, so a run needs `tc`, `Lc` or their changes in `param` and the
+   arguments (`ypr_no_tc_lc`; `lc_is_never_taken_from_s_list`).
+2. **A single `E_change` is not used** (`length(E_change) != 1`, line 369): `FM_change` stays NA,
+   every yield is NA and `which.max` finds nothing (`ypr_e_change_single`). Above 0.9 is dropped,
+   an NA kept (`E_change[NA]` is NA), and `FM_change` wins over `E_change`
+   (`ypr_e_change_cut`, `ypr_fm_and_e_change`).
+3. **Any `s_list` of more than one element runs the ogive, a `"knife_edge"` one too, but the
+   currents take `ypr` for it** (lines 432, 449, 585-591): `ypr_s_list_knife_edge`. An `s_list`
+   of one element is knife edge (`ypr_s_list_length_one`).
+4. **`tc[i]` past the end of `tc` is NA, of an empty `tc` `NULL`** (lines 425-426): with both
+   `Lc_change` and `tc_change`, the runs follow `Lc` and a shorter `tc` gives NA ages (NA `Ty`,
+   `Ly`, `Wy` with the ogive, `ypr_tc_shorter_ogive`; an NA yield with the knife edge, which
+   stops R, `ypr_tc_shorter_knife`).
+5. **The virgin biomass is the biomass at each `FM` of 0, else at each equal to the smallest
+   `FM`** (lines 496-501): two zeros give two values, which `B_R / Bv_R` recycles
+   (`ypr_fm_two_zeros`), and an NA `FM` compares NA, which adds an NA (`ypr_fm_na`, where R warns
+   "longer object length is not a multiple of shorter object length").
+6. **What R computes from `NULL` is left out** (lines 519-531): without `Winf` there are no
+   `Wy`, `Y_R`, `B_R`, `B_R.percent` or `F05` (`ypr_no_winf`, `ypr_no_winf_ogive`), without `tr`
+   (`Lr` and no `Linf`) no `Y_R` or `B_R` (`ypr_lr_no_linf`), without `Linf` no `Ly`; R stops
+   where a data frame gets an empty column (the currents without `Winf`,
+   `ypr_no_winf_currents`).
+7. **`ypr` with `t` whose first age is NA is the knife edge** (`is.na(t[1])`, `ypr.R` lines
+   115-116): `ypr_sel` then reads its one value per fishing mortality and NA beyond.
+8. **`ypr_sel` skips what is missing**: `G[x1] <- prod(G[x1-1], r[x1], na.rm = TRUE)` multiplies
+   in double, a missing factor counting as 1; `G.dev` sums `r.dev[x2b] * prod(r[1:x2a][-x2b],
+   na.rm = TRUE)` with `sum(na.rm = TRUE)`, each `prod()` of a vector in long double
+   (`rnum::prod_na_rm`); the relative yield is `cum_Y_R.rel[length(nonNA)]`, which is the last
+   non-missing value, since a cumulated sum stays NaN once it is; the relative biomass the last
+   non-missing `rbr` of the lower bounds. Classes past `Linf` have NaN ages and factors (R warns
+   "NaNs produced", `ypr_ogive_past_linf`).
+9. **The ogive's lengths are written to 15 significant digits** (`as.numeric(as.character(
+   midLengths))`, lines 450-455; `ypr_midlengths_ascharacter`).
+10. **`param`'s `Lc` and `tc` come first in R's result** (`c(res, list(..., Lc, tc))`, line
+    567): `res$Lc` finds `param$Lc`. The reference runner writes `predict_mod`'s own, the last
+    of each name, which `Ypr::lc` and `tc` are (`ypr_tc_in_param`, `ypr_lc_in_param`).
+11. **`exp()` of one value is C's, of several R's**, as for `VBGF` (`Lc_change` from one
+    `tc_change`, `ypr_tc_change_single`; from several, `ypr_tc_change_vector`); `log()` is C's,
+    `^` R's (`rnum::pow`).
+
+### Parity
+
+Measured on the 49 cases (50159 values: `FM_change`, `Lc`, `tc`, every column of every run,
+`df_Es` and `currents`), all within `CLOSE`: every value bit-identical on aarch64 macOS (the
+glibc port), measured 2026-12-15 at TropFishR f64e2c1. 10 cases are R's stops. Taking the
+ogive for the currents of a `"knife_edge"` `s_list` fails `ypr_s_list_knife_edge` and
+`ypr_lognormal`.
 
 ## R's statistics (rstats)
 
@@ -4127,7 +4244,7 @@ reference case and records here what changed.
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
 | `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -4268,7 +4385,9 @@ second pass to correct the first (`real_mean`, R's `summary.c`). `parrotfish_cor
 with compensated (double-double) arithmetic, which gives the double nearest the exact result, as
 R's extended accumulator does in almost every case. `colSums()` (R's `do_colsum` in
 `array.c`) also sums each column in long double, and `lfqCreate` and `lfqModify` take
-`rnum::sum` for it.
+`rnum::sum` for it. `prod()` (`rprod` in `summary.c`) multiplies a vector in long double too:
+`rnum::prod_na_rm`, for `ypr_sel`, in double-double, with an infinite partial product
+staying infinite (R's long double can come back from beyond the double range; no case).
 
 Effect: identical to R on x86_64 for all 18 cases. With plain double reductions instead (R's own
 two-pass mean, as R computes on macOS arm64), 64-100% of the scores per case were identical, the
@@ -4664,6 +4783,10 @@ nonsense from:
 | `VPA` of length data without `K` | Computes NA from an empty `K` (`1/NULL`), with `optimise()`'s warnings | `VpaMissingK` |
 | `VPA`'s `analysis_type` or `algorithm` other than R's values, `terminalF` or `terminalE` of several values, `catch_columns` not whole | An undefined `FM_calc` (stops), F = 0 (`algorithm`), `checkTerminal` stops, `[` truncates | Not representable (`AnalysisType`, `Algorithm`, `Option<f64>`, `usize`, 0-based) |
 | `VPA` with no ages or mid-lengths | Stops in `strsplit` or later | `EmptyData` |
+| `predict_mod(type = "ypr")` with `s_list` and no `Linf` | Stops in `seq()` without `midLengths`; with them, `VBGF(L = )` without `Linf` but with `Winf` takes the lengths for weights (`VBGF.R`, line 155) | `YprMissingParameter` ("Linf", for the ogive; no case for the second) |
+| `predict_mod(type = "ypr")` without `K` or `M` | `NULL` gives empty vectors, and R stops building a data frame | Not representable: `f64` |
+| `predict_mod(type = "ypr")`'s `tc`, `Lc` in `param` as vectors, other elements under partial names (`$` matches `res$a` to `age`) | Vectors are concatenated with the changes; partial matching reads another element | Not representable: `Option<f64>` fields |
+| `predict_mod(type = "ypr")`'s `LW_unit` abbreviated (`"k"`) | `match.arg` accepts it | `UnknownLwUnit` |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -4779,6 +4902,14 @@ The ported functions fail where R stops, with reworded messages:
 | `powell_wetherall` (`lm`) | "0 (non-NA) cases", "NA/NaN/Inf in 'y'" | `RegressionNoCases`, `RegressionNotFinite` |
 | `powell_wetherall` (`plot`) | "'x' and 'y' lengths differ" (a whole catch matrix of several columns, or a whole data frame of more columns than rows; R stops after the regression, so `lm`'s stop comes first where it has one) | `CatchColumnsRequired`, before the regression |
 | `powell_wetherall` (`abline`) | "'a' and 'b' must be finite" (one point) | `LineNotFinite` |
+| `predict_mod` (`lwUnitA`) | "'arg' should be one of “kg”, “g”" | `UnknownLwUnit`, from `LwUnit::from_str` |
+| `predict_mod(type = "ypr")` | "ypr does not work with relative changes in FM, please provide absolute values." | `YprRelativeFishingMortality` |
+| `predict_mod(type = "ypr")` | "Either the age or the length at recruitment (tr or Lr) has to be provided in param!" | `MissingRecruitment` |
+| `predict_mod(type = "ypr")` | "replacement has 0 rows" (no `tc` for a knife-edge run: no `tc`, `Lc` or changes, or `Lc` without `Linf`) | `MissingFirstCapture` |
+| `predict_mod(type = "ypr")` | "argument of length 0", "arguments imply differing number of rows", "replacement has 0 rows" (no `Fmax`, `F01` or `F05`: every value NA, as for a single `E_change`) | `YprNoReferencePoint` |
+| `predict_mod(type = "ypr")` | "replacement has length zero" (`curr.Lc` without `Linf`), "arguments imply differing number of rows" (the currents without `Winf` or `tr`) | `YprMissingParameter` |
+| `predict_mod(type = "ypr")` (`ypr_sel`) | "replacement has length zero" (fewer than 3 length classes) | `TooFewLengthClasses` |
+| `predict_mod(type = "ypr")` (`seq`) | "wrong sign in 'by' argument" and `seq()`'s other stops (`Lmin` above `Linf * 0.98`) | `InvalidOgiveLengths` |
 
 `bootSummary` itself does not stop where `bootKde` does: it warns and returns the medians and
 univariate intervals (see "bootSummary", reproduced behaviour 6). Inside the kernel density,
