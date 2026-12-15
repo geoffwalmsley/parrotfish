@@ -1,0 +1,10 @@
+name,value
+catch_columns,4
+catch_unit,NA
+catch_corFac,NA
+terminalF,NA
+terminalE,0.5
+analysis_type,CA
+algorithm,new
+plus_group,FALSE
+LW_unit,kg
