@@ -1,0 +1,1 @@
+by = 'year' requires the dates of the samples (lfq$dates).

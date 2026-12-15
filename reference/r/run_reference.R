@@ -209,11 +209,15 @@
 #   result.csv     Linf_est, se_Linf, confidenceInt_Linf (lo, up), ZK, se_ZK and
 #                  confidenceInt_ZK (lo, up) (name,value)
 #
-# vpa (VPA, without landings and boot; plot off):
+# vpa (VPA, without boot; plot off):
 #   ages.csv       for age data (param$age): a column age for numeric ages, or label for
 #                  character ones (as given, e.g. 7+)
 #   midlengths.csv instead of ages.csv, for length-frequency data
 #   catch.csv      the catch, as for catchcurve (catch, catch1, ..., or frame1, ...)
+#   landings.csv   with landings only: the landings, as for lfqraise; sampleweight.csv the
+#                  sampleWeight, when given; dates.csv the dates (param$dates), when the data
+#                  has them; raise.csv raiseBy (name,value); raising.csv res$raising, as for
+#                  lfqraise
 #   param.csv      the parameters as VPA reads them (lines 278-300: from par if the data has
 #                  it, else from the data; a, b and M from the data if par lacks them): M (a
 #                  vector repeats its name), a (before LW_unit), b, Linf, K; a missing one has no
@@ -239,6 +243,19 @@
 #                  Ly, Wy, Y_R.rel, B_R.rel, Y_R, B_R, B_R.percent, as R has them)
 #   df_Es.csv      df_Es, R's columns
 #   currents.csv   the currents data frame, when R returns one
+#
+# lfqraise (lfqRaise):
+#   midlengths.csv the mid-lengths (length)
+#   dates.csv      the dates (date, YYYY-MM-DD), when lfq has them (of any length)
+#   catch.csv      the catch, as for vpa (catch for a vector, catch1, ... for a matrix, frame1,
+#                  ... for a data frame)
+#   landings.csv   the landings: a column value, or name,value for a named vector;
+#                  sampleweight.csv the sampleWeight, likewise, when given
+#   lw.csv         a and b as lfqRaise takes them (the argument, else lfq$par$a, else lfq$a;
+#                  before LW_unit; name,value, no row when NULL)
+#   options.csv    by and LW_unit (name,value)
+#   raised.csv     the raised catch, as catch.csv (catch for a vector, catch1, ... otherwise)
+#   raising.csv    lfq$raising: sample (or year), landings, sampleWeight, estimated, factor
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -300,6 +317,42 @@ case_dir <- function(family, case) {
   unlink(dir, recursive = TRUE)
   dir.create(dir, recursive = TRUE)
   dir
+}
+
+# A catch vector, matrix or data frame as catch.csv: a header of catch (a vector), catch1, ...
+# (a matrix) or frame1, ... (a data frame), then a row per length or age class.
+write_catch <- function(path, catch) {
+  if (is.matrix(catch) || is.data.frame(catch)) {
+    header <- paste0(if (is.data.frame(catch)) "frame" else "catch", seq_len(ncol(catch)))
+    catch <- as.matrix(catch)
+  } else {
+    stopifnot(is.numeric(catch))
+    catch <- matrix(catch, ncol = 1)
+    header <- "catch"
+  }
+  writeLines(c(paste(header, collapse = ","),
+               vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
+             path)
+}
+
+# A numeric vector, with its names if it has them: a column value, or name,value.
+write_named <- function(path, x) {
+  stopifnot(is.numeric(x) || all(is.na(x)))
+  if (is.null(names(x))) {
+    writeLines(c("value", num(as.numeric(x))), path)
+  } else {
+    stopifnot(!any(grepl(",", names(x))))
+    writeLines(c("name,value", paste(names(x), num(as.numeric(x)), sep = ",")), path)
+  }
+}
+
+# lfqRaise's raising table: sample (or year), landings, sampleWeight, estimated, factor.
+write_raising <- function(path, raising) {
+  stopifnot(identical(names(raising)[-1], c("landings", "sampleWeight", "estimated", "factor")))
+  writeLines(c(paste(names(raising), collapse = ","),
+               paste(raising[[1]], num(raising$landings), num(raising$sampleWeight),
+                     toupper(raising$estimated), num(raising$factor), sep = ",")),
+             path)
 }
 
 # Calls f(), writing its warnings to <dir>/warnings.txt and, if it stops, its message to
@@ -1874,14 +1927,6 @@ run_vpa <- function(case) {
   param <- eval_r(case$source)
   age <- "age" %in% names(param)
   catch <- param$catch
-  if (is.matrix(catch) || is.data.frame(catch)) {
-    header <- paste0(if (is.data.frame(catch)) "frame" else "catch", seq_len(ncol(catch)))
-    catch <- as.matrix(catch)
-  } else {
-    stopifnot(is.numeric(catch))
-    catch <- matrix(catch, ncol = 1)
-    header <- "catch"
-  }
   if (age) {
     stopifnot(!("midLengths" %in% names(param)))
     if (is.character(param$age)) {
@@ -1894,9 +1939,7 @@ run_vpa <- function(case) {
     stopifnot(is.numeric(param$midLengths))
     writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
   }
-  writeLines(c(paste(header, collapse = ","),
-               vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
-             file.path(dir, "catch.csv"))
+  write_catch(file.path(dir, "catch.csv"), catch)
 
   # the parameters as VPA reads them (lines 278-300)
   if ("par" %in% names(param)) {
@@ -1925,12 +1968,26 @@ run_vpa <- function(case) {
     paste0(n, ",", paste(vapply(args[[n]], txt, ""), collapse = " ")), "")),
     file.path(dir, "options.csv"))
 
+  # landings (lines 249-265): only when given, so the cases without them write what they did
+  landings <- arg("landings", NULL)
+  raise_args <- NULL
+  if (!is.null(landings)) {
+    raise_args <- list(landings = landings, sampleWeight = arg("sampleWeight", NULL),
+                       raiseBy = arg("raiseBy", "sample"))
+    write_named(file.path(dir, "landings.csv"), landings)
+    if (!is.null(raise_args$sampleWeight))
+      write_named(file.path(dir, "sampleweight.csv"), raise_args$sampleWeight)
+    if (!is.null(param$dates))
+      writeLines(c("date", format(param$dates, "%Y-%m-%d")), file.path(dir, "dates.csv"))
+    writeLines(c("name,value", paste0("raiseBy,", raise_args$raiseBy)), file.path(dir, "raise.csv"))
+  }
+
   msgs <- character(0)
   res <- call_r(dir, case$case, function() {
     tc <- textConnection(NULL, "w")
     sink(tc)
     on.exit({ sink(); msgs <<- textConnectionValue(tc); close(tc) })
-    do.call(VPA, c(list(param = param, plot = FALSE), args))
+    do.call(VPA, c(list(param = param, plot = FALSE), args, raise_args))
   })
   if (length(msgs) > 0) writeLines(msgs, file.path(dir, "messages.txt"))
   if (is.null(res)) return(invisible())
@@ -1940,7 +1997,10 @@ run_vpa <- function(case) {
             if (!age) c("meanBodyWeight", "meanBiomassTon", "yieldTon"))
   pm <- res$plot_mat
   # VPA returns the input and these, plot_mat their rearrangement
-  stopifnot(setequal(setdiff(names(res), names(param)), c(setdiff(outs, if (age) "catch_numbers"), "plot_mat")))
+  stopifnot(setequal(setdiff(names(res), names(param)),
+                     c(setdiff(outs, if (age) "catch_numbers"), "plot_mat",
+                       if (!is.null(landings)) "raising")))
+  if (!is.null(landings)) write_raising(file.path(dir, "raising.csv"), res$raising)
   if (age) res$catch_numbers <- unname(pm["catch", ])
   stopifnot(
             identical(unname(pm["survivors", ]), res$survivors_L2),
@@ -2016,6 +2076,65 @@ run_predictmod_ypr <- function(case) {
               paste(format(res$df_Es$Fmax, digits = 6), collapse = " ")))
 }
 
+# The lfq data of test-lfqRaise.R: two samples in two years, length classes 10 and 20 cm;
+# W = 0.01 * L^3 kg gives 10 kg and 80 kg per fish.
+lfq_toy <- function() {
+  structure(list(midLengths = c(10, 20),
+                 dates = as.Date(c("2020-06-01", "2021-06-01")),
+                 catch = matrix(c(2, 1,
+                                  4, 0), nrow = 2),
+                 par = list(a = 0.01, b = 3)),
+            class = "lfq")
+}
+
+# The lfq data of VPA's example with landings (and test-lfqRaise.R): synLFQ7 with the growth,
+# mortality and length-weight parameters (a in g), and a plus group below Linf.
+vpa_synlfq7 <- function() {
+  lfq <- synLFQ7
+  lfq$par <- list(Linf = 123, K = 0.2, t0 = 0, M = 0.2, a = 0.015, b = 3)
+  pg <- lfq$midLengths[max(which(lfq$midLengths < lfq$par$Linf))]
+  lfqModify(lfq, plus_group = pg)
+}
+
+# lfqraise: lfqRaise(lfq, ...). source is an R expression giving the lfq list; landings,
+# sampleWeight, a and b R expressions (empty: R's default NULL); by and LW_unit (empty: R's
+# defaults).
+run_lfqraise <- function(case) {
+  dir <- case_dir("lfqraise", case$case)
+  lfq <- eval_r(case$source)
+  arg <- function(name, default) if (nzchar(case[[name]])) eval_r(case[[name]]) else default
+  landings <- eval_r(case$landings)
+  sampleWeight <- arg("sampleWeight", NULL)
+  a <- arg("a", NULL)
+  b <- arg("b", NULL)
+  by <- arg("by", "sample")
+  LW_unit <- arg("LW_unit", "kg")
+
+  stopifnot(is.numeric(lfq$midLengths))
+  writeLines(c("length", num(lfq$midLengths)), file.path(dir, "midlengths.csv"))
+  if (!is.null(lfq$dates))
+    writeLines(c("date", format(lfq$dates, "%Y-%m-%d")), file.path(dir, "dates.csv"))
+  write_catch(file.path(dir, "catch.csv"), lfq$catch)
+  write_named(file.path(dir, "landings.csv"), landings)
+  if (!is.null(sampleWeight)) write_named(file.path(dir, "sampleweight.csv"), sampleWeight)
+  # a and b as lfqRaise takes them: the argument, else lfq$par's, else lfq's
+  la <- if (!is.null(a)) a else if (!is.null(lfq$par$a)) lfq$par$a else lfq$a
+  lb <- if (!is.null(b)) b else if (!is.null(lfq$par$b)) lfq$par$b else lfq$b
+  writeLines(c("name,value", if (!is.null(la)) paste0("a,", num(la)),
+               if (!is.null(lb)) paste0("b,", num(lb))), file.path(dir, "lw.csv"))
+  writeLines(c("name,value", paste0("by,", by), paste0("LW_unit,", LW_unit)),
+             file.path(dir, "options.csv"))
+
+  res <- call_r(dir, case$case, function()
+    lfqRaise(lfq, landings = landings, sampleWeight = sampleWeight, by = by, a = a, b = b,
+             LW_unit = LW_unit))
+  if (is.null(res)) return(invisible())
+  write_catch(file.path(dir, "raised.csv"), res$catch)
+  write_raising(file.path(dir, "raising.csv"), res$raising)
+  cat(sprintf("%-26s %d groups, factor %s\n", case$case, nrow(res$raising),
+              paste(format(res$raising$factor, digits = 6), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2045,7 +2164,8 @@ RUNNERS <- list(
   zbevertonholt = run_zbevertonholt,
   powellwetherall = run_powellwetherall,
   vpa = run_vpa,
-  predictmod_ypr = run_predictmod_ypr
+  predictmod_ypr = run_predictmod_ypr,
+  lfqraise = run_lfqraise
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
