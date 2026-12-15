@@ -224,6 +224,22 @@
 #                  data plot_mat's catch row), FM_calc, Z, survivors_L1, survivors_L2,
 #                  annualMeanNr, natLoss, and for length data meanBodyWeight, meanBiomassTon,
 #                  yieldTon (plot_mat holds these rearranged: checked, not written)
+#
+# predictmod_ypr (predict_mod with type = "ypr": Beverton and Holt's yield per recruit):
+#   param.csv      the elements of param that the ypr model reads (name,value; Linf, Winf, K, t0,
+#                  M, a, b, tr, Lr, tc, Lc, midLengths; a vector's values separated by blanks); an
+#                  element missing from the list has no row
+#   args.csv       the other arguments given (name,value; FM_change, E_change, Lc_change,
+#                  tc_change, curr.E, curr.Lc, Lmin, Lincr, LW_unit, FM_relative; vectors
+#                  separated by blanks), and s_list_length, the length of s_list when given
+#   s_list.csv     s_list, when given, as for selectogive
+#   FM_change.csv, Lc.csv, tc.csv   the result's FM_change, Lc and tc (predict_mod's: the
+#                  result also has param's Lc and tc, first, where $Lc and $tc find them)
+#   runs.csv       list_Lc_runs: the run (1-based), then the data frame's columns (FM, E, Ty,
+#                  Ly, Wy, Y_R.rel, B_R.rel, Y_R, B_R, B_R.percent, as R has them)
+#   df_Es.csv      df_Es, R's columns
+#   currents.csv   the currents data frame, when R returns one
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -1942,6 +1958,64 @@ run_vpa <- function(case) {
               paste(format(res$FM_calc, digits = 4), collapse = " ")))
 }
 
+# predict_mod(type = "ypr"): param is an R expression giving the param list; the other columns
+# are R expressions for the arguments of the same name (curr_E and curr_Lc for curr.E and
+# curr.Lc), empty for R's default.
+run_predictmod_ypr <- function(case) {
+  dir <- case_dir("predictmod_ypr", case$case)
+  param <- eval_r(case$param)
+  stopifnot(is.list(param))
+  value <- function(v) if (is.character(v) || is.logical(v)) paste(v, collapse = " ") else
+    paste(num(v), collapse = " ")
+  read <- c("Linf", "Winf", "K", "t0", "M", "a", "b", "tr", "Lr", "tc", "Lc", "midLengths")
+  p <- param[names(param) %in% read]
+  stopifnot(all(vapply(p, is.numeric, TRUE)))
+  writeLines(c("name,value", paste(names(p), vapply(p, value, ""), sep = ",")),
+             file.path(dir, "param.csv"))
+  args <- list(param = param, type = "ypr")
+  columns <- c(FM_change = "FM_change", E_change = "E_change", Lc_change = "Lc_change",
+               tc_change = "tc_change", curr_E = "curr.E", curr_Lc = "curr.Lc", Lmin = "Lmin",
+               Lincr = "Lincr", LW_unit = "LW_unit", FM_relative = "FM_relative")
+  rows <- character(0)
+  for (column in names(columns)) {
+    if (!nzchar(case[[column]])) next
+    v <- eval_r(case[[column]])
+    args[[columns[[column]]]] <- v
+    rows <- c(rows, paste0(columns[[column]], ",", value(v)))
+  }
+  if (nzchar(case$s_list)) {
+    s_list <- eval_r(case$s_list)
+    stopifnot(is.list(s_list))
+    args$s_list <- s_list
+    rows <- c(rows, paste0("s_list_length,", length(s_list)))
+    writeLines(c("name,value", paste(names(s_list), vapply(s_list, value, ""), sep = ",")),
+               file.path(dir, "s_list.csv"))
+  }
+  writeLines(c("name,value", rows), file.path(dir, "args.csv"))
+
+  res <- call_r(dir, case$case, function() do.call(predict_mod, args))
+  if (is.null(res)) return(invisible())
+  # ret <- c(res, list(FM_change, Lc, tc, ...)) keeps param's Lc and tc first, where res$Lc
+  # finds them: write predict_mod's own, the last of each name
+  last <- function(name) rev(res[names(res) == name])[[1]]
+  writeLines(c("FM_change", num(last("FM_change"))), file.path(dir, "FM_change.csv"))
+  writeLines(c("Lc", num(last("Lc"))), file.path(dir, "Lc.csv"))
+  writeLines(c("tc", num(last("tc"))), file.path(dir, "tc.csv"))
+  write_frame <- function(df, path, first = NULL) {
+    rows <- vapply(seq_len(nrow(df)), function(j) paste(num(unlist(df[j, ])), collapse = ","), "")
+    if (!is.null(first)) rows <- paste(first, rows, sep = ",")
+    c(paste(c(if (!is.null(first)) "run", names(df)), collapse = ","), rows)
+  }
+  runs <- res$list_Lc_runs
+  stopifnot(length(runs) > 0, all(vapply(runs, function(r) identical(names(r), names(runs[[1]])), TRUE)))
+  lines <- unlist(lapply(seq_along(runs), function(i) write_frame(runs[[i]], NULL, i)[-1]))
+  writeLines(c(write_frame(runs[[1]], NULL, 1)[1], lines), file.path(dir, "runs.csv"))
+  writeLines(write_frame(res$df_Es), file.path(dir, "df_Es.csv"))
+  if (!is.null(res$currents)) writeLines(write_frame(res$currents), file.path(dir, "currents.csv"))
+  cat(sprintf("%-26s %d runs of %d FM, Fmax %s\n", case$case, length(runs), length(res$FM_change),
+              paste(format(res$df_Es$Fmax, digits = 6), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1970,7 +2044,8 @@ RUNNERS <- list(
   selectogive = run_selectogive,
   zbevertonholt = run_zbevertonholt,
   powellwetherall = run_powellwetherall,
-  vpa = run_vpa
+  vpa = run_vpa,
+  predictmod_ypr = run_predictmod_ypr
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

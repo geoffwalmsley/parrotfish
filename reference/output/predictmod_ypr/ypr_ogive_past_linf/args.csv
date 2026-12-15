@@ -1,0 +1,6 @@
+name,value
+FM_change,0 0.25 0.5 0.75 1 1.25 1.5 1.75 2 2.25 2.5 2.75 3
+Lc_change,20 30
+curr.E,0.5
+curr.Lc,25
+s_list_length,3

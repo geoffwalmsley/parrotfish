@@ -1,0 +1,1 @@
+Either the age or the length at recruitment (tr or Lr) has to be provided in param!

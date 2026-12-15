@@ -68,6 +68,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
 | `powellwetherall` | [`cases/powellwetherall.csv`](cases/powellwetherall.csv) | `powell_wetherall` (with `reg_int`) | `parrotfish_core::mortality::powell_wetherall` |
 | `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, without `landings` and `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
+| `predictmod_ypr` | [`cases/predictmod_ypr.csv`](cases/predictmod_ypr.csv) | `predict_mod(type = "ypr")` (with `ypr` and `ypr_sel`) | `parrotfish_core::prediction::predict_mod_ypr` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -544,6 +545,33 @@ reversed, past the last class, of two points and of one (where `abline()` stops)
 read through `as.character` (`1e+05`), unsorted and missing, a single class, no catch in the
 largest classes, every `Lprime` alike, an infinite mean, and each way R stops.
 
+### predictmod_ypr
+
+Each case calls `predict_mod(param, type = "ypr", ...)` with the arguments its cells give and
+R's defaults for the rest (`plot = FALSE`).
+
+| Column | Meaning |
+| --- | --- |
+| `param` | An R expression of `param`: a list of growth, mortality and length-weight parameters (`Linf`, `Winf`, `K`, `t0`, `M`, `a`, `b`, `tr`, `Lr`, `tc`, `Lc`, `midLengths`) |
+| `FM_change`, `E_change`, `Lc_change`, `tc_change` | R expressions; an empty cell leaves R's default (`NA`, `NA`, `NULL`, `NULL`) |
+| `s_list` | An R expression of the selection parameters, as in `selectogive`; an empty cell leaves R's default |
+| `curr_E`, `curr_Lc` | R expressions of `curr.E` and `curr.Lc`; an empty cell leaves R's default |
+| `Lmin`, `Lincr` | R expressions; an empty cell leaves R's default (`NA`) |
+| `LW_unit` | The unit of `Winf` (`"g"`, `"kg"`, or another string); an empty cell leaves R's default |
+| `FM_relative` | `TRUE` or `FALSE`; an empty cell leaves R's default (`FALSE`) |
+
+Cases cover the four `@examples` with `type = "ypr"` (threadfin, ponyfish, swordfish and the
+hake's ogive and exploitation rates), `tc` and `Lc` in `param` (which R keeps ahead of the new
+ones), `tr` without `Lr`, `Winf` given and computed from `a` and `b`, a single and several
+`tc_change`, `LW_unit = "g"` (knife edge and ogive) and an unknown unit, a knife-edge `s_list`
+(which takes the ogive branch), an `s_list` of length one, the lognormal, normal-fixed and trawl
+curves, `Lmin` and `Lincr` defaults, an ogive past `Linf`, mid-lengths read through
+`as.character`, `FM_change` without a zero, with two zeros, with an `NA`, unsorted and single, a
+single `E_change` (ignored), `E_change` above 1, both changes, the currents (knife edge, `curr.E`
+alone, without `Linf`), `FM_relative`, missing `tr`/`Lr`, `tc`/`Lc` and `Winf`, `Lc` without
+`Linf`, two length classes, `Lmin` above `Linf`, `tc_change` shorter than the runs, and each way R
+stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -795,6 +823,18 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `options.csv` | The other arguments (`name,value`; `NA` when not given, `catch_columns` as `a b`). The Rust test reads them |
 | `messages.txt` | What `VPA` prints (`writeLines`), when it prints |
 | `results.csv` | `output,i,value`: `classes.num`, `catch.cohort` (age data), `catch_numbers` (for age data `plot_mat`'s `catch` row), `FM_calc`, `Z`, `survivors_L1`, `survivors_L2`, `annualMeanNr`, `natLoss`, and for length data `meanBodyWeight`, `meanBiomassTon`, `yieldTon` (the script checks `plot_mat` holds these) |
+
+`output/predictmod_ypr/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `param.csv` | The elements of `param` the ypr model reads (`name,value`; a vector's values separated by blanks; an element missing from the list has no row). The Rust test reads it |
+| `args.csv` | The other arguments given (`name,value`; `FM_change`, `E_change`, `Lc_change`, `tc_change`, `curr.E`, `curr.Lc`, `Lmin`, `Lincr`, `LW_unit`, `FM_relative`; vectors separated by blanks), and `s_list_length`, the length of `s_list` when given. The Rust test reads it |
+| `s_list.csv` | `s_list`, when given, as in `selectogive`. The Rust test reads it |
+| `FM_change.csv`, `Lc.csv`, `tc.csv` | The result's `FM_change`, `Lc` and `tc`: `predict_mod`'s own, the last element of each name (the result also has `param`'s `Lc` and `tc`, first) |
+| `runs.csv` | `list_Lc_runs`: the run (1-based), then the data frame's columns (`FM`, `E`, `Ty`, `Ly`, `Wy`, `Y_R.rel`, `B_R.rel`, `Y_R`, `B_R`, `B_R.percent`, as R has them) |
+| `df_Es.csv` | `df_Es`: `Lc` or `tc` (or both), then `F01`, `Fmax`, `F05`, `E01`, `Emax`, `E05`, as R has them |
+| `currents.csv` | The `currents` data frame, when R returns one |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
