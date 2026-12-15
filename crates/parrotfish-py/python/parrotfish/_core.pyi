@@ -36,6 +36,7 @@ from parrotfish.mortality import (
     ZBevertonHoltAge,
 )
 from parrotfish.selectivity import SelectivityList
+from parrotfish.vpa import Vpa, VpaPar
 
 __all__ = [
     "LfqData",
@@ -64,6 +65,8 @@ __all__ = [
     "restructure",
     "select_ogive",
     "vbgf",
+    "vpa_age",
+    "vpa_length",
     "z_beverton_holt",
     "z_beverton_holt_age",
 ]
@@ -318,3 +321,31 @@ def powell_wetherall(
 def select_ogive(
     s_list: SelectivityList | Mapping[str, Any], Lt: npt.ArrayLike, Lc: float | None = None
 ) -> npt.NDArray[np.float64]: ...
+def vpa_age(
+    data: Mapping[str, Any],
+    par: VpaPar | Mapping[str, Any],
+    *,
+    catch_columns: int | Sequence[int] | None = None,
+    catch_unit: str | None = None,
+    catch_cor_fac: float | None = None,
+    terminal_F: float | None = None,
+    terminal_E: float | None = None,
+    analysis_type: Literal["VPA", "CA"] = "VPA",
+    algorithm: Literal["new", "old"] = "new",
+    plus_group: bool = True,
+    LW_unit: Literal["kg", "g"] = "kg",
+) -> Vpa: ...
+def vpa_length(
+    data: LfqData | Mapping[str, Any],
+    par: VpaPar | Mapping[str, Any],
+    *,
+    catch_columns: int | Sequence[int] | None = None,
+    catch_unit: str | None = None,
+    catch_cor_fac: float | None = None,
+    terminal_F: float | None = None,
+    terminal_E: float | None = None,
+    analysis_type: Literal["VPA", "CA"] = "VPA",
+    algorithm: Literal["new", "old"] = "new",
+    plus_group: bool = True,
+    LW_unit: Literal["kg", "g"] = "kg",
+) -> Vpa: ...
