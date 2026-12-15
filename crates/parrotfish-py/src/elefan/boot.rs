@@ -249,7 +249,8 @@ fn boot_dict<'py>(py: Python<'py>, boot: &ElefanGaBoot) -> PyResult<Bound<'py, P
 }
 
 /// The summary of bootstrapped growth parameters: TropFishR's internal ``bootSummary(res, CI,
-/// agemax)`` (``R/lfqBoot_internal.R``), which ``ELEFAN_GA_boot`` returns with its fits.
+/// agemax)`` (``R/lfqBoot_internal.R``), which ``ELEFAN_GA_boot`` and ``ELEFAN_SA_boot`` return
+/// with their fits.
 ///
 /// Of the estimates of each resample: ``max_den``, the estimates of the resample where their
 /// multivariate kernel density is highest (``ks::kde`` with the plug-in bandwidth
@@ -261,16 +262,16 @@ fn boot_dict<'py>(py: Python<'py>, boot: &ElefanGaBoot) -> PyResult<Bound<'py, P
 /// Parameters
 /// ----------
 /// boot : dict
-///     The fits, as :func:`fit_ga_boot` returns them (R: ``res``): ``boot_raw``, a dict of a
-///     sequence per estimate, ``Linf``, ``K`` and ``t_anchor``, and ``C`` and ``ts`` (both)
-///     when seasonalised (``phiL`` and ``agemax`` are ignored, as R does; any other key
-///     raises); and ``Rn_max``, a score per resample. Other keys of ``boot`` are ignored. NaN
-///     is R's ``NA``.
+///     The fits, as :func:`fit_ga_boot` or :func:`fit_sa_boot` returns them (R: ``res``):
+///     ``boot_raw``, a dict of a sequence per estimate, ``Linf``, ``K`` and ``t_anchor``, and
+///     ``C`` and ``ts`` (both) when seasonalised (``phiL`` and ``agemax`` are ignored, as R
+///     does; any other key raises); and ``Rn_max``, a score per resample. Other keys of
+///     ``boot`` are ignored. NaN is R's ``NA``.
 /// ci : float, default 95
 ///     The confidence level of the intervals, in percent (R: ``CI``).
 /// agemax : float, optional
-///     The ``agemax`` given to :func:`fit_ga_boot` (R: ``agemax``, which ``ELEFAN_GA_boot``
-///     passes on); ``None`` (R's ``NULL``) derives it from ``K``.
+///     The ``agemax`` given to :func:`fit_ga_boot` or :func:`fit_sa_boot` (R: ``agemax``,
+///     which ``ELEFAN_GA_boot`` and ``ELEFAN_SA_boot`` pass on); ``None`` (R's ``NULL``) derives it from ``K``.
 ///
 /// Returns
 /// -------

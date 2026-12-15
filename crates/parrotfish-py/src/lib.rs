@@ -61,6 +61,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(elefan::fit_rsa, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_sa, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::boot::fit_ga_boot, m)?)?;
+    m.add_function(wrap_pyfunction!(elefan::sa_boot::fit_sa_boot, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::boot::boot_summary, m)?)?;
     Ok(())
 }

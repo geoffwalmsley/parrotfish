@@ -2,8 +2,8 @@
 // js/elefan-protocol.js in a Node.js worker_threads Worker, as the web app drives
 // js/elefan-worker.js in a Web Worker. Progress, the result, the seed, errors, cancelling
 // (terminating the worker) and stopping early (a "stop" message, #59), for elefanGa (through
-// ElefanGaWorker's `fit`, its API before the worker ran the other fits), elefanRsa, elefanSa
-// and elefanGaBoot.
+// ElefanGaWorker's `fit`, its API before the worker ran the other fits), elefanRsa, elefanSa,
+// elefanGaBoot and elefanSaBoot.
 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
@@ -315,5 +315,49 @@ test("stopping elefanGaBoot early keeps the resamples fitted so far", async () =
   assert.ok(progress.seen.length < 100_000, `stopped after ${progress.seen.length} steps`);
   // Bit for bit the run stopped by progress at that step.
   assert.deepEqual(boot, stoppedAt(pf.elefanGaBoot, ENDLESS_BOOT, progress.seen.length));
+  fits.terminate();
+});
+
+// ---- ElefanWorker: elefanSaBoot --------------------------------------------------------------
+
+// A short bootstrap (no time limit, so the worker's run is the main thread's bit for bit), and
+// one that runs until stopped.
+const SA_BOOT = { ma: 7, saTime: null, maxit: 5, nresamp: 3, seed: 3 };
+const ENDLESS_SA_BOOT = { ...SA_BOOT, nresamp: 1e6 };
+
+test("elefanSaBoot in a worker reports each step and gives the main thread's result", async () => {
+  const fits = new ElefanWorker(() => new Worker(workerUrl));
+  const seen = [];
+  const inThread = [];
+  const result = await fits.elefanSaBoot(lfq, SA_BOOT, { onProgress: (p) => seen.push(p) });
+  assert.deepEqual(result, pf.elefanSaBoot(lfq, { ...SA_BOOT, progress: (p) => void inThread.push(p) }));
+  assert.deepEqual(seen, inThread);
+  assert.deepEqual(
+    seen.filter((p) => p.kind === "resample").map((p) => p.resample),
+    [1, 2, 3],
+  );
+  await assert.rejects(fits.elefanSaBoot(lfq, { ...SA_BOOT, nresamp: 0 }), {
+    name: "ParrotfishError",
+    kind: "NoResamples",
+  });
+  await assert.rejects(fits.elefanSaBoot(lfq, { ...SA_BOOT, progress: () => {} }), TypeError);
+  fits.terminate();
+});
+
+test("stopping elefanSaBoot early keeps the resamples fitted so far", async () => {
+  const fits = new ElefanWorker(() => new Worker(workerUrl));
+  const stop = new AbortController();
+  // past the first two resamples' fits (4 temperature steps and the fit each)
+  const progress = afterProgress(12, stop);
+  const boot = await fits.elefanSaBoot(lfq, ENDLESS_SA_BOOT, {
+    onProgress: progress.onProgress,
+    stopSignal: stop.signal,
+  });
+  assert.equal(boot.cancelled, true);
+  const done = progress.seen.filter((p) => p.kind === "resample").length;
+  assert.ok(done >= 2 && boot.seed.length >= done, `${boot.seed.length} fits, ${done} reported`);
+  assert.ok(progress.seen.length < 100_000, `stopped after ${progress.seen.length} steps`);
+  // Bit for bit the run stopped by progress at that step.
+  assert.deepEqual(boot, stoppedAt(pf.elefanSaBoot, ENDLESS_SA_BOOT, progress.seen.length));
   fits.terminate();
 });

@@ -35,7 +35,7 @@ results or behaviour.
 | `ELEFAN_SA` | `parrotfish_core::elefan::elefan_sa`, `elefan_sa_with` | Ported, without plots and messages | 15/15 reference cases: with GenSA's seed, every score evaluated and every estimate bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32; `PATH` is the tier off x86_64 Linux). Accepted by outcome over 60 R runs (see "ELEFAN_SA", "Acceptance") |
 | `lfqResample` | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` | Ported (`sampSize`, `boot`'s seeds; not `lfq$raising`) | 15/15 reference cases (10840 values); every resampled count and generator state bit-identical to R |
 | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample`; the summary `ElefanGaBoot::summary` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max`) and the summary (`maxDen`, `median`, `CI`, `multiCI`, `bootSummary` below), without `outfile` and the cluster | 10/10 reference cases (43216 values): each resample's data, estimates, generations and generator state, and the summary's `maxDen` and `multiCI`, `phiL`, `Rn_max`, `median` and `CI` bit-identical to R |
-| `ELEFAN_SA_boot` | `parrotfish_core::elefan::elefan_sa_boot`, `elefan_sa_boot_with`, `elefan_sa_boot_resample`; the summary `ElefanSaBoot::summary` | Ported: the fits of the resamples and the summary, without `outfile` and the cluster | 9/9 reference cases (33363 values): with GenSA's seed, each resample's data, generator state, every score of the first resample's search, the estimates and the summary bit-identical to R (x86_64 Linux, aarch64 macOS; `PATH` is the tier off x86_64 Linux) |
+| `ELEFAN_SA_boot` | `parrotfish_core::elefan::elefan_sa_boot`, `elefan_sa_boot_with`, `elefan_sa_boot_resample`, `ElefanSaBootRun` (a step at a time); the summary `ElefanSaBoot::summary` | Ported: the fits of the resamples and the summary, without `outfile` and the cluster | 9/9 reference cases (33363 values): with GenSA's seed, each resample's data, generator state, every score of the first resample's search, the estimates and the summary bit-identical to R (x86_64 Linux, aarch64 macOS; `PATH` is the tier off x86_64 Linux) |
 | `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 13/13 reference cases (8908 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median`, `CI` and `phiL` bit-identical; the bandwidth matrix and the densities within 2.2e-11 (`KDE`) |
 | ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 or 5 columns, no derivatives; exact, and binned for more than 1000 rows of 3 columns) | Through `bootSummary`'s cases (`KDE` tier) |
 | ks 1.15.3's univariate `kde(x)` (binned, on its grid of 401) with KernSmooth 2.23-26's `dpik`; R's `fft()` (stats) | `parrotfish_core::boot::kde_1d`; `kernsmooth` and `rstats::fft` (crate-private) | Ported: the path `bootUniSummary` takes (no derivatives, default grid, `binned = TRUE`); `fft()` of vectors and arrays whose dimensions are powers of two | Through `bootUniSummary`'s and `bootSummary`'s cases: bandwidth, grid and density bit-identical to R on x86_64 Linux; `fft()` of arrays by unit tests against R |
@@ -50,20 +50,22 @@ The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
 `age_at_length`), `M_empirical` (`parrotfish.mortality.m_empirical`), `catchCurve`
 (`catch_curve` for length data, `catch_curve_age` for age data), `lfqRestructure`
 (`parrotfish.elefan.restructure`), `lfqFitCurves` (`fit_curves`), `ELEFAN` (`fit_rsa`),
-`ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), and the bootstrap (#80): `lfqResample`
-(`parrotfish.lfq_resample`), `ELEFAN_GA_boot` (`parrotfish.elefan.fit_ga_boot`), `bootSummary`
-(`boot_summary`), `bootUniSummary` (`parrotfish.boot.boot_uni_summary`) and `catchCurve(boot =
-)` (`parrotfish.mortality.catch_curve_boot`). It runs their reference cases (37, 73, 26 and 27,
-33, 85, 18, 38, 25, 21, 15, and 15, 10, 13, 16 and 21) through Python (see "Python API"). The
+`ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), and the bootstrap (#80, #101): `lfqResample`
+(`parrotfish.lfq_resample`), `ELEFAN_GA_boot` (`parrotfish.elefan.fit_ga_boot`), `ELEFAN_SA_boot`
+(`fit_sa_boot`), `bootSummary` (`boot_summary`), `bootUniSummary`
+(`parrotfish.boot.boot_uni_summary`) and `catchCurve(boot = )`
+(`parrotfish.mortality.catch_curve_boot`). It runs their reference cases (37, 73, 26 and 27, 33,
+85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21) through Python (see "Python API"). The
 WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
 `readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`,
 `catchCurveAge`, `lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`,
-`lfqResample`, `elefanGaBoot`, `bootSummary`, `bootUniSummary`, `catchCurveBoot`), with a Web
-Worker that runs any of the four fits (the three and `elefanGaBoot`) off the main thread, and
-runs the same reference cases through JavaScript (see "WebAssembly API"); `ELEFAN_SA`'s through
-JavaScript at `PATH`. Every value of these is bit-identical to R's on wasm32 but those that call
-functions the port does not cover (see "Maths library", #103) and `bootSummary`'s kernel
-density (`KDE`, as on every platform). `ELEFAN_SA_boot` is not bound yet (#101).
+`lfqResample`, `elefanGaBoot`, `elefanSaBoot`, `bootSummary`, `bootUniSummary`,
+`catchCurveBoot`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
+and `elefanSaBoot`) off the main thread, and runs the same reference cases through JavaScript
+(see "WebAssembly API"); `ELEFAN_SA`'s and `ELEFAN_SA_boot`'s through JavaScript at `PATH`.
+Every value of these is bit-identical to R's on wasm32 but those that call functions the port
+does not cover (see "Maths library", #103) and `bootSummary`'s kernel density (`KDE`, as on
+every platform).
 
 ## Repository layout
 
@@ -153,6 +155,7 @@ crates/
     src/mortality/boot.rs     catch_curve_boot (catchCurve(boot = ))
     src/elefan.rs             restructure, fit_curves, fit_rsa, fit_ga, fit_sa
     src/elefan/boot.rs        fit_ga_boot (ELEFAN_GA_boot), boot_summary (bootSummary)
+    src/elefan/sa_boot.rs     fit_sa_boot (ELEFAN_SA_boot)
     src/boot.rs               boot_uni_summary (bootUniSummary); reading a boot object (boot_raw, seed)
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
     python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, elefan.py, boot.py, _core.pyi (types), py.typed
@@ -175,6 +178,7 @@ crates/
       ga.rs                   elefanGa (ELEFAN_GA), its progress callback and the seed; ElefanGaRun
       sa.rs                   elefanSa (ELEFAN_SA), its clock, progress callback and the seed; ElefanSaRun
       boot.rs                 elefanGaBoot (ELEFAN_GA_boot), its progress callback; ElefanGaBootRun; bootSummary
+      sa_boot.rs              elefanSaBoot (ELEFAN_SA_boot), its clock and progress callback; ElefanSaBootRun
       params.rs               the growth parameters and their bounds as objects
       progress.rs             JsProgress: a progress callback that may stop a fit, or throw; Stepped
     src/error.rs              errors as ParrotfishError, with their kind
@@ -182,7 +186,7 @@ crates/
     js/                       the Web Worker, copied into pkg/ by `npm run build:web`
       elefan-worker.js        the worker's entry point (the web build)
       elefan-protocol.js      the worker side: runs a start message's fit step by step, posts progress, result, error; reads stop
-      elefan-client.js        ElefanWorker and ElefanGaWorker, the main-thread side: fit (elefanRsa, elefanGa, elefanSa, elefanGaBoot), cancel, stop early
+      elefan-client.js        ElefanWorker and ElefanGaWorker, the main-thread side: fit (elefanRsa, elefanGa, elefanSa, elefanGaBoot, elefanSaBoot), cancel, stop early
       *.d.ts                  their TypeScript types, and the message protocol
     tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
     package.json              npm scripts for the builds and tests, and TypeScript (dev only)
@@ -1728,7 +1732,23 @@ temperature step of each resample (`SaBootProgress::Iteration`, with `x`, `nresa
 `ELEFAN_SA`'s `SaProgress`) and each finished resample (`SaBootProgress::Resample`).
 `ControlFlow::Break(())` during a resample's annealing drops that fit, which is not R's; after a
 resample, the fits so far are returned. `ElefanSaBoot::cancelled` says the run stopped early. A
-resample stopped by `SA_time` (`SaStop::MaxTime`) is kept, as in R.
+resample stopped by `SA_time` (`SaStop::MaxTime`) is kept, as in R. As in `ELEFAN_SA`, the
+monitor does not see the temperature step that ends a resample's annealing (GenSA calls its hook
+only after a step that goes on): the `Resample` event follows it. After a `Break` the run calls
+the monitor no more, so the bindings need no sticky stop (unlike `ELEFAN_GA_boot`'s, see there).
+
+`ElefanSaBootRun` (#101) runs the same a step at a time, for a caller that returns to its event
+loop between steps (the Web Worker), as `ElefanGaBootRun` does for `ELEFAN_GA_boot`: `new(lfq,
+options, seed, clock)` sets the run up, `step()` returns what the monitor would see after the
+step (the next temperature step of the resample being fitted, setting that resample up first as
+`elefan_sa_boot_resample` does, through `ElefanSaRun`; or, from the step that ends its
+annealing, its fit), `None` once every resample is fitted, and `finish()` the result. The clock
+is shared by the resamples (an `Rc<RefCell<_>>` each resample's `ElefanSaRun` reads through its
+own handle), as `elefan_sa_boot_with` lends its clock to each. Finished after `k` steps, it gives
+`elefan_sa_boot` with a monitor that breaks at step `k`, bit for bit; the resample being fitted is
+always dropped, as a step that stops its annealing by its own rules ends it (unit tests for every
+`k` of a small run, and with a clock and a time limit; the parity test steps every case to its
+end).
 
 ### Parity
 
@@ -1743,8 +1763,9 @@ the first resample's search are `EXACT` on x86_64 Linux and `PATH` elsewhere; th
 2026-12-15: on x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI) every one of the 33363
 values is bit-identical, and on aarch64 macOS too since #68 (before it 33359: resample 4 of
 `sa_boot_example`, and of its parallel version, parted from R's path, its `Linf` within 2.9e-9
-and `phiL` within 1.1e-9, relative; see "Maths library"). Breaking the port on purpose (fitting the data instead of the resample) fails all
-six cases that fit. R takes about 10 s for the nine cases (in Docker on Apple silicon); the
+and `phiL` within 1.1e-9, relative; see "Maths library"). Breaking the port on purpose (fitting
+the data instead of the resample) fails all six cases that fit. The step-wise `ElefanSaBootRun`
+gives `elefan_sa_boot`'s result in every case. R takes about 10 s for the nine cases (in Docker on Apple silicon); the
 parity run takes 18 to 19 s in a debug build on an M-series Mac with or without the family,
 within its noise.
 
@@ -1940,6 +1961,7 @@ on all cores, with the same results (see "Performance").
 | `ELEFAN_SA(lfq, seasonalised, init_par, low_par, up_par, SA_time, maxit, nb.stop.improvement, SA_temp, MA, addl.sqrt, agemax, flagging.out)` | `parrotfish.elefan.fit_sa(lfq, *, seasonalised=False, init_par={"Linf": 50, "K": 0.5, "t_anchor": 0.5, "C": 0, "ts": 0}, low_par=None, up_par=None, sa_time=60.0, maxit=None, nb_stop_improvement=None, sa_temp=1e5, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=100377, progress=None)` | `elefan::elefan_sa_with` |
 | `lfqResample(lfq, sampSize = NA)` after `set.seed(seed)`, or for each of `boot$seed` | `parrotfish.lfq_resample(lfq, *, samp_size=None, seed=None, boot=None)` | `lfq::lfq_resample`, `lfq_resample_seeds` |
 | `ELEFAN_GA_boot(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, nresamp, seed, bin_size)`: its `bootRaw` and `seed` | `parrotfish.elefan.fit_ga_boot(lfq, *, seasonalised=False, low_par=None, up_par=None, pop_size=60, maxiter=50, run=10, pmutation=0.2, pcrossover=0.8, elitism=None, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, nresamp=200, bin_size=None, seed=None, progress=None)` | `elefan::elefan_ga_boot` |
+| `ELEFAN_SA_boot(lfq, seasonalised, init_par, low_par, up_par, nresamp, SA_time, SA_temp, maxit, MA, addl.sqrt, agemax, flagging.out, seed)`: its `bootRaw` and `seed` | `parrotfish.elefan.fit_sa_boot(lfq, *, seasonalised=False, init_par={'Linf': 50, 'K': 0.5, 't_anchor': 0.5, 'C': 0, 'ts': 0}, low_par=None, up_par=None, nresamp=200, sa_time=60.0, sa_temp=1e5, maxit=None, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=None, progress=None)` | `elefan::elefan_sa_boot` |
 | `bootSummary(res, CI, agemax)` (internal; `ELEFAN_GA_boot`'s `maxDen`, `median`, `CI`, `multiCI`) | `parrotfish.elefan.boot_summary(boot, *, ci=95.0, agemax=None)` | `elefan::boot_summary` |
 | `bootUniSummary(x, CI)` (internal) | `parrotfish.boot.boot_uni_summary(x, ci=95.0)` | `boot::boot_uni_summary` |
 | `catchCurve(param, boot = boot, cumulative, calc_ogive, reg_int, agerange, natMort, robustReg, yearSel, yearCombine, binSize, CI)` | `parrotfish.mortality.catch_curve_boot(lfq, boot, *, cumulative=False, calc_ogive=False, reg_int=None, agerange=None, nat_mort=None, robust_reg=False, year_sel=None, year_combine=False, bin_size=None, ci=95.0)` | `mortality::catch_curve_boot` |
@@ -2073,6 +2095,15 @@ and `multi_ci` (`(lo, up)` per name), `density` (`H`, the bandwidth matrix, `est
 `t_anchor`, and both `C` and `ts` or neither; `phiL` and `agemax` ignored, any other key raises)
 and `boot["Rn_max"]`, so it summarises a dict built by hand too. `ci` is R's `CI` in snake_case.
 
+`fit_sa_boot` (`SaBoot`, #101) returns the same for `ELEFAN_SA_boot`, with `evaluations` (of the
+score in each resample's annealing) besides `ncohort`, `iter` (GenSA's step when it stopped) and
+`stop` (`"maxit"`, `"sa_time"` or `"max_call"`, as `fit_sa`'s), and `boot_summary` summarises it
+the same way. It takes `ELEFAN_SA_boot`'s arguments: `fit_sa`'s (`init_par`'s default and
+`None` as `fit_sa`'s; `sa_time` per resample, on the monotonic clock) but `nb_stop_improvement`
+and GenSA's `seed`, which `ELEFAN_SA_boot` does not have (it runs GenSA with R's seed,
+`GENSA_SEED`); its `seed` is the bootstrap's, drawn and returned as `base_seed` when `None`, as
+`fit_ga_boot`'s.
+
 `lfq_resample(lfq, seed=s)` returns `lfqResample` after `set.seed(s)`, an `LfqData`;
 `lfq_resample(lfq, boot=b)` a list, one per `b["seed"]` (the data sets the bootstrap fitted,
 `lfq_resample_seeds`). Exactly one of the two is needed: R's `lfqResample` without them draws from
@@ -2132,11 +2163,11 @@ summary of one estimate.
 - **Boot objects** (`boot`) are any mapping with R's keys: `boot_raw`, a mapping of columns
   (anything numpy reads as numbers, NaN for R's `NA`), `seed` (whole numbers in R's integer
   range) and `Rn_max`; columns of different lengths raise `ParrotfishError`, naming the first.
-  `fit_ga_boot`'s result is one.
+  `fit_ga_boot`'s and `fit_sa_boot`'s results are one.
 - `lfq_create`, `lfq_modify`, `vbgf`, `age_at_length`, `m_empirical`, `catch_curve`,
   `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`, `lfq_resample`,
-  `fit_ga_boot`, `boot_summary`, `boot_uni_summary` and `catch_curve_boot` release the GIL while
-  they compute.
+  `fit_ga_boot`, `fit_sa_boot`, `boot_summary`, `boot_uni_summary` and `catch_curve_boot` release
+  the GIL while they compute.
 
 ### The seed, progress and Ctrl-C
 
@@ -2190,6 +2221,15 @@ generation that ends a resample keeps that fit and stops there. An exception, an
 propagate. Each generation is evaluated on all cores (`parallel`); the resamples run one after
 the other.
 
+`fit_sa_boot` likewise at each step of `elefan_sa_boot`'s monitor (see "ELEFAN_SA_boot",
+"Progress and cancellation"): each temperature step of each resample's annealing but the one that
+ends it, with `kind` `"iteration"`, `resample`, `nresamp` and `fit_sa`'s keys; and each resample
+when it is done, with `kind` `"resample"`, `resample`, `nresamp` and `fit`. Returning `False`
+stops the run with the fits so far (`cancelled` is `True`; the resample whose annealing it
+stopped is dropped). The core calls the monitor no more after a stop, so the binding needs no
+sticky stop. An exception, and Ctrl-C, propagate. The resamples and their annealing run on one
+core.
+
 While a fit runs, other Python threads run (a test counts a thread's loop during a fit).
 
 ### Layout for later slices
@@ -2197,7 +2237,8 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 `_core` is flat (`LfqData`, `ParrotfishError`, `lfq_create`, `lfq_modify`,
 `read_measurements_csv`, `read_measurements_csv_text`, `vbgf`, `age_at_length`, `m_empirical`,
 `catch_curve`, `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`,
-`lfq_resample`, `fit_ga_boot`, `boot_summary`, `boot_uni_summary`, `catch_curve_boot`); each
+`lfq_resample`, `fit_ga_boot`, `fit_sa_boot`, `boot_summary`, `boot_uni_summary`,
+`catch_curve_boot`); each
 family of methods is a Python module that re-exports its functions and defines the `TypedDict`s
 of their results, as `parrotfish-core` has a module per family: `parrotfish.lfq` (also
 re-exported at the top level, as the data the families share), `parrotfish.growth`,
@@ -2251,10 +2292,17 @@ catch curve's Z, FM, `L50`, `L75`, intercepts, points and `regint`, `CLOSE`; the
 and densities `KDE`; R's stops as `ParrotfishError`. As in Rust, `catch_curve_boot`'s `maxDen`
 is compared through `boot_uni_summary` of R's column where this platform's resamples are not
 R's to the bit. Each `fit_ga_boot` case also checks that `progress` saw every generation and
-resample. 5.3 s, 3 of them `bootsummary_binned3` (measured 2026-12-15, aarch64 macOS, debug
-build). `test_boot.py` tests the arguments, defaults, results and errors of the five functions,
-the seed, progress (stops after, during and at the end of a resample; exceptions), Ctrl-C and
-the GIL.
+resample. It also runs the 9 `ELEFAN_SA_boot` cases (#101) at the tiers of
+`tests/parity/sa_boot.rs`: each resample's seed, `agemax`, evaluations, `ncohort` and data
+`EXACT`; its estimates, `phiL` and `Rn_max` `EXACT` on x86_64 Linux with glibc and `PATH`
+elsewhere, as `test_parity_fit_sa.py`; the first resample's search replayed with `fit_sa` on its
+data (the same fit, and the scores identical to R's on x86_64 Linux); the order of `progress`'s
+reports; and the summary at `bootSummary`'s tiers, of R's fits where Python's are not R's to the
+bit. 5.8 s, 3 of them `bootsummary_binned3`, 0.7 s the `ELEFAN_SA_boot` cases (measured
+2026-12-15, aarch64 macOS, debug build). `test_boot.py` tests the arguments, defaults, results
+and errors of the five functions of #80, the seed, progress (stops after, during and at the end
+of a resample; exceptions), Ctrl-C and the GIL; `test_sa_boot.py` the same of `fit_sa_boot`, with
+its time limit per resample and each resample as `fit_sa` on `lfq_resample`'s data.
 
 `test_parity_fit_curves.py` runs the 38 `lfqFitCurves` cases (659 parameter sets, each a call
 of `fit_curves`) and `test_parity_fit_ga.py` the 21 `ELEFAN_GA` cases, at the tiers of the Rust
@@ -2333,6 +2381,9 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `elefanGaBoot(lfq, { ...elefanGa's options, nresamp, binSize, progress })` | `elefan::elefan_ga_boot` | `ELEFAN_GA_boot(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, nresamp, seed, bin_size)`: the fits |
 | `{ bootRaw: { Linf, K, tAnchor, C, ts, phiL, agemax }, seed, RnMax, seasonalised, baseSeed, cancelled, ncohort, iter, stop }` | `ElefanGaBoot` | `bootRaw`, `seed`, `Rn_max` (unrounded); the run (not returned by R) |
 | `new ElefanGaBootRun(lfq, options)`; `run.step()`, `run.done`, `run.fitted`, `run.seed`, `run.finish()` | `elefan::ElefanGaBootRun` | `ELEFAN_GA_boot` a step at a time (#80) |
+| `elefanSaBoot(lfq, { ...elefanSa's options but nbStopImprovement, nresamp, seed, progress })` | `elefan::elefan_sa_boot_with` | `ELEFAN_SA_boot(lfq, seasonalised, init_par, low_par, up_par, nresamp, SA_time, SA_temp, maxit, MA, addl.sqrt, agemax, flagging.out, seed)`: the fits (#101) |
+| `{ bootRaw: { Linf, K, tAnchor, C, ts, phiL, agemax }, seed, RnMax, seasonalised, baseSeed, cancelled, ncohort, evaluations, iter, stop }` | `ElefanSaBoot` | `bootRaw`, `seed`, `Rn_max` (unrounded); the run (not returned by R) |
+| `new ElefanSaBootRun(lfq, options)`; `run.step()`, `run.done`, `run.fitted`, `run.seed`, `run.finish()` | `elefan::ElefanSaBootRun` | `ELEFAN_SA_boot` a step at a time (#101) |
 | `bootSummary(boot, { CI, agemax })`, giving `{ names, RnMax, maxDen, median, CI, multiCI, density, warning }` | `elefan::boot_summary` | `bootSummary(res, CI, agemax)` (internal): `ELEFAN_GA_boot`'s `maxDen`, `median`, `CI`, `multiCI`, `Rn_max` |
 | `bootUniSummary(x, { CI })`, giving `{ maxDen, median, CI }` | `boot::boot_uni_summary` | `bootUniSummary(x, CI)` (internal) |
 | `catchCurveBoot(lfq, boot, { cumulative, calcOgive, regInt, agerange, natMort, robustReg, yearSel, yearCombine, binSize, CI })` | `mortality::catch_curve_boot` | `catchCurve(param, boot = boot, ...)`: the columns it adds to `bootRaw`, their `maxDen`, `median` and `CI`, and its `misc` |
@@ -2479,7 +2530,16 @@ reported as `baseSeed`. `progress` gets `{ kind: "generation", resample, nresamp
 bestFitness, meanFitness, run }` for each generation of each resample and `{ kind: "resample",
 resample, nresamp, fit }` (`GaBootProgress`) when a resample is done; `false` stops the run with
 the fits so far (`cancelled`), sticky as in Python (see "ELEFAN_GA_boot", "Progress and
-cancellation"). `bootSummary` is separate, as in Python, so a run stopped early keeps its fits.
+cancellation"). `elefanSaBoot` (#101) takes `elefanSa`'s options but `nbStopImprovement` (which
+`ELEFAN_SA_boot` does not have) with `ELEFAN_SA_boot`'s defaults (`saTime` 60 seconds per
+resample, `saTemp` 1e5, `maxit` `null`), and `nresamp` (200); `seed` is the bootstrap's (each
+resample's GenSA has its own fixed seed, as in R), drawn as `elefanGaBoot`'s and reported as
+`baseSeed`. `progress` gets `{ kind: "iteration", resample, nresamp, ...elefanSa's progress }`
+(`SaBootIterationProgress`) for each temperature step of each resample (but the one that ends
+its annealing, as `elefanSa`'s) and `{ kind: "resample", resample, nresamp, fit }` when a
+resample is done; `false` stops the run with the fits so far. The result adds each fit's
+`evaluations`, and its `stop` is `elefanSa`'s (`"maxit"`, `"saTime"`, ...). `bootSummary` is
+separate, as in Python, so a run stopped early keeps its fits.
 `lfqResample` needs one of `seed` and `boot` and returns an `LfqData` or an array of them, each
 the caller's to free. `catchCurveBoot`'s `natMort` is the name of a `bootRaw` column (R's) or a
 value per resample, `regInt` a pair counted from 1, `yearSel` a year or an array; it returns
@@ -2494,7 +2554,7 @@ the data (`resample.rs`, `lfqResample`), `src/growth.rs` for the VBGF, `src/mort
 `M_empirical` and `catchCurve` (`src/mortality/boot.rs`, `catchCurveBoot`), `src/boot.rs` for
 what the bootstrap functions share (reading a boot object, `bootUniSummary`), and a module per
 TropFishR function under `src/elefan/` (`boot.rs`: `elefanGaBoot`, `ElefanGaBootRun`,
-`bootSummary`),
+`bootSummary`; `sa_boot.rs`: `elefanSaBoot`, `ElefanSaBootRun`),
 `params.rs` for the growth parameters and their bounds, and `progress.rs` for the progress
 callback the three fits share (`JsProgress`: calls the function, keeps what it throws, and
 stops on `false`). `elefanRsa` and `elefanSa` (#61) reuse `params.rs` and the restructuring
@@ -2529,6 +2589,15 @@ the last step: the resample being fitted is kept if its genetic algorithm had st
 own rules (it is then R's), else dropped. The Node tests run every `elefan_ga_boot` case
 step-wise too, with the same result and steps, and stop a small run after every step.
 
+`ElefanSaBootRun` (#101) wraps the core's `ElefanSaBootRun` the same way: a step is a
+temperature step of the resample being annealed, or, once its annealing has stopped, that
+resample's fit, and `step()` returns `elefanSaBoot`'s progress object for it. `finish()` before
+`done` returns the fits so far and drops the resample being annealed (as `progress` returning
+`false` during it). `saTime` is measured with `performance.now()`, so in the step-wise run it
+counts the time between steps too, as `ElefanSaRun`'s. The Node tests run every
+`elefan_sa_boot` case step-wise too, with the same result and steps, and stop a small run after
+every step.
+
 ### Fitting in a Web Worker
 
 A fit is one synchronous WebAssembly call: `ELEFAN_GA` with TropFishR's defaults takes a third
@@ -2542,18 +2611,20 @@ so it is tested with the bindings:
   import.meta.url), { type: "module" })`, which bundlers such as Vite follow.
 - `elefan-protocol.js`, the worker side (`serveElefan(api, scope, ready)`; `serveElefanGa` is
   the same function, under its name from before #61): for each `start` message it runs the
-  message's `method`, `"rsa"`, `"ga"` (the default), `"sa"` or `"gaBoot"` (#80), as
-  `new ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun` or `ElefanGaBootRun(LfqData.fromArrays(lfq),
-  options)`, a step at a time, posting a `progress` message per step (a cell, a generation, a
-  temperature step; for `gaBoot`, a generation of a resample or a resample's fit)
+  message's `method`, `"rsa"`, `"ga"` (the default), `"sa"`, `"gaBoot"` (#80) or `"saBoot"`
+  (#101), as `new ElefanRsaRun`, `ElefanGaRun`, `ElefanSaRun`, `ElefanGaBootRun` or
+  `ElefanSaBootRun(LfqData.fromArrays(lfq), options)`, a step at a time, posting a `progress`
+  message per step (a cell, a generation, a temperature step; for `gaBoot`, a generation of a
+  resample or a resample's fit; for `saBoot`, a temperature step of a resample or a resample's
+  fit)
   with what `step()` returned, then `result` (`finish()`) or `error`; an unknown method is an
   `error`. Between steps it returns to its event loop (below), so it reads a `stop` message
   during the fit. It takes the module
   as an argument, so the Node.js tests run it on the `--target nodejs` build in a
   `worker_threads` worker.
 - `elefan-client.js`, the main-thread side: `new ElefanWorker(() => new Worker(...))`, then
-  `elefanRsa`, `elefanGa`, `elefanSa` or `elefanGaBoot(lfq, options, { onProgress, signal,
-  stopSignal })`, a promise of the result. `ElefanGaWorker`, the client before #61, extends `ElefanWorker` and
+  `elefanRsa`, `elefanGa`, `elefanSa`, `elefanGaBoot` or `elefanSaBoot(lfq, options, {
+  onProgress, signal, stopSignal })`, a promise of the result. `ElefanGaWorker`, the client before #61, extends `ElefanWorker` and
   keeps its `fit`, which is `elefanGa`. One fit runs at a time per worker; a second while one
   runs rejects (make another `ElefanWorker` to fit in parallel). Errors come back as `Error`s
   with their `name` and `kind`. It takes a Web Worker or a Node.js `Worker`.
@@ -2567,6 +2638,7 @@ and `error` (each with the fit's `id`) back; the client's `onProgress` takes the
 `ElefanFits` gained `gaBoot`, so the default type parameter of `ProgressMessage` and
 `ResultMessage` (every method) now includes `GaBootProgress` and `GaBoot`, and code that narrows
 a `FromWorkerMessage` without its method tells them apart by `kind` and `bootRaw` (`types.ts`).
+`"saBoot"` (#101) did the same: `ElefanFits` gained `saBoot` (`SaBootProgress`, `SaBoot`).
 
 Before #59 a fit was one synchronous call (`elefanGa` with a `progress` function), so the
 worker read no message until it ended, and stopping early needed a flag it could read during
@@ -2587,7 +2659,7 @@ things:
 | | Cancel (`signal`) | Stop early (`stopSignal`) |
 | --- | --- | --- |
 | How | Terminates the worker; the next fit makes a new one | Posts a `stop` message, which the worker reads between two steps; it then posts `finish()` |
-| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far, that of the fit's `progress` returning `false` after the last step run: `elefanGa`'s `stop` is `"cancelled"` (that of `maxiter` set to that generation), `elefanSa`'s too (the best fit so far), `elefanRsa`'s `cancelled` is `true` (the cells reached), and `elefanGaBoot`'s `cancelled` is `true` (the resamples fitted) |
+| Result | The promise rejects with the signal's reason (an `AbortError`) | The promise resolves with the result so far, that of the fit's `progress` returning `false` after the last step run: `elefanGa`'s `stop` is `"cancelled"` (that of `maxiter` set to that generation), `elefanSa`'s too (the best fit so far), `elefanRsa`'s `cancelled` is `true` (the cells reached), and `elefanGaBoot`'s and `elefanSaBoot`'s `cancelled` is `true` (the resamples fitted) |
 | When | At once, even within a step (0.3 ms in Chrome, below) | After the step the worker is in, within a slice (milliseconds); a signal stopped before the fit starts stops it after its first step or so |
 | Needs | Nothing: works on any host and in Node.js | Nothing: works on any host and in Node.js. `ElefanWorker.canStopEarly`, which said whether `SharedArrayBuffer` was there, is now always `true` |
 | Costs | A new worker, which loads and compiles the module again (tens of milliseconds) | |
@@ -2638,9 +2710,10 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `mortality.test.mjs` | All 33 `M_empirical` and 85 `catchCurve` cases at the tiers of `tests/parity.rs`: the row names, body lengths, each line's first and last point and degrees of freedom, whether there is an ogive, whether it has `L50` to `L95`, R's names of its values and its `warning` `EXACT`; the estimates, re-binned classes and catch, points, lines and ogive `CLOSE`; R's stops as their kinds; `whiting`'s data frame as `{ columns }`. 0.15 s |
 | `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning` |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
-| `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 13 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation and resample. `bootsummary_binned3` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
+| `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 13 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
 | `boot-api.test.mjs` | The options, defaults, result keys and error kinds of `elefanGaBoot`, `ElefanGaBootRun` (stopped after every step of a small run: `elefanGaBoot` stopped by `progress` there), `bootSummary`, `bootUniSummary`, `lfqResample` and `catchCurveBoot`; the seed; `progress` (stops after, during and at the end of a resample; exceptions) |
-| `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the four fits, a drawn seed, errors, one fit at a time, cancelling, stopping early (`elefanGaBoot` too: the in-thread run stopped by `progress` at the same step), an unknown method, a worker that fails to load |
+| `sa-boot-api.test.mjs` | The same for `elefanSaBoot` and `ElefanSaBootRun` (#101), and `saTime` per resample, one-shot and step-wise |
+| `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the five fits, a drawn seed, errors, one fit at a time, cancelling, stopping early (`elefanGaBoot` and `elefanSaBoot` too: the in-thread run stopped by `progress` at the same step), an unknown method, a worker that fails to load |
 
 `types.ts` is a compile-time test of the types, the worker's included: `tsc` checks that each
 use of the API type-checks, and that each misuse marked `@ts-expect-error` does not. The types
@@ -2672,7 +2745,9 @@ the densities and bandwidth matrices within `KDE`, as on every platform); all 16
 `bootUniSummary` cases match R, every value bit-identical (64), and all 21 `catchCurve(boot = )`
 cases, 6040 of 6291 values bit-identical (every `maxDen`, regression interval, skip reason and
 knife-edge flag; the rest within `CLOSE`, from `catch_curve`'s own `log` and `exp`, #103).
-Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
+All 9 `ELEFAN_SA_boot` cases (#101) match R, every value bit-identical (14581: each resample's
+data, estimates, `ncohort`, evaluations, `phiL` and `Rn_max`, resample 1's score trace, the
+summaries). Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
 
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
@@ -2693,6 +2768,9 @@ R's `lm`, `qt` and `pbeta` and `catchCurve`'s re-binning: 607,007 bytes, 256,774
 181 KB (72 KB gzipped), among them ks's estimators (exact and binned), KernSmooth's `dpik`, R's
 `fft()`, the linear algebra of `Hpi` and `optim`'s BFGS: 808,324 bytes, 342,131 gzipped, up from
 626,682 and 270,500 on `main` after #68 (measured 2026-12-15 with wasm-pack 0.12.1 on both).
+`elefanSaBoot` and `ElefanSaBootRun` (#101) add 20 KB (6 KB gzipped): 830,386 bytes, 348,982
+gzipped, up from 810,636 and 343,118 on `main` after #112 (measured 2026-12-15 with wasm-pack
+0.12.1 on both).
 
 ## Web app
 
@@ -4100,7 +4178,7 @@ density (`KDE`).
 | `GenSA` | 6976/7016 (3 runs part from R's path) | 7016/7016 | not bound |
 | `ELEFAN_SA` | 7497/7513 (5 runs part) | 7513/7513 | 7464/7464 (12 of 12 runs on R's path) |
 | `ELEFAN_GA_boot` | 43210/43216 | 43216/43216 | 19424/19424 (#80) |
-| `ELEFAN_SA_boot` | 33359/33363 (1 resample parts from R's path) | 33363/33363 | not bound |
+| `ELEFAN_SA_boot` | 33359/33363 (1 resample parts from R's path) | 33363/33363 | 14581/14581 (#101) |
 | `bootSummary` | 7096/8908 | 7103/8908 (the rest `KDE`) | 3231/5034 (#80; the rest `KDE`) |
 | `catchCurve` | 4962/4977 | 4966/4977 | 4893/4977 (4485 before) |
 | `catchCurve(boot = )` | 6258/6291 | 6290/6291 | 6040/6291 (#80) |

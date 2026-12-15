@@ -40,6 +40,6 @@ pub use sa::{
     elefan_sa_with,
 };
 pub use sa_boot::{
-    ElefanSaBoot, ElefanSaBootOptions, SaBootFit, SaBootMonitor, SaBootProgress, elefan_sa_boot,
-    elefan_sa_boot_resample, elefan_sa_boot_with,
+    ElefanSaBoot, ElefanSaBootOptions, ElefanSaBootRun, SaBootFit, SaBootMonitor, SaBootProgress,
+    elefan_sa_boot, elefan_sa_boot_resample, elefan_sa_boot_with,
 };

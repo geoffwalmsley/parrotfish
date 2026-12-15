@@ -10,20 +10,27 @@
 //! a resample depends only on the data, the settings and `seed + x`: the resamples can run in
 //! any order, or in parallel, and give the same fits.
 //!
+//! [`ElefanSaBootRun`] runs the same fits a step (a temperature step, or the end of a
+//! resample) at a time, for a caller that stops between steps without a monitor: a Web Worker
+//! returns to JavaScript's event loop between them to read a message, as for
+//! [`crate::elefan::ElefanGaBootRun`].
+//!
 //! The summary `ELEFAN_SA_boot` returns besides the fits (`bootSummary`) is
 //! [`ElefanSaBoot::summary`] ([`crate::elefan::boot_summary()`]), computed separately as for
 //! [`crate::elefan::ElefanGaBoot`].
 
+use std::cell::RefCell;
 use std::ops::ControlFlow;
+use std::rc::Rc;
 
 use crate::elefan::boot::resample_seed;
 use crate::elefan::{
-    BootSummary, BootSummaryOptions, ElefanSaOptions, GrowthParams, SaHooks, SaProgress, SaStop,
-    boot_summary, elefan_sa_with,
+    BootSummary, BootSummaryOptions, ElefanSa, ElefanSaOptions, ElefanSaRun, GrowthParams, SaHooks,
+    SaProgress, SaStop, boot_summary, elefan_sa_with,
 };
 use crate::error::{Error, Result};
 use crate::ga::NoMonitor;
-use crate::gensa::Clock;
+use crate::gensa::{BoxedClock, Clock};
 use crate::lfq::{LfqData, lfq_resample};
 use crate::rrandom::RRng;
 
@@ -271,19 +278,28 @@ pub fn elefan_sa_boot_resample(
     x: usize,
     hooks: SaHooks<'_>,
 ) -> Result<SaBootFit> {
-    // set.seed(seed + x)
-    let seed_x = resample_seed(seed, x)?;
-    let mut rng = RRng::set_seed(seed_x)?;
-
-    // lfqb <- lfqResample(lfq)
-    let lfqb = lfq_resample(lfq, None, &mut rng)?;
-
+    let (seed_x, lfqb) = resample_data(lfq, seed, x)?;
     // fitboot <- ELEFAN_SA(lfqb, ..., plot.score = FALSE, verbose = FALSE): GenSA draws from
     // its own generator, not R's
     let fitboot = elefan_sa_with(&lfqb, &options.sa, hooks)?;
+    Ok(sa_boot_fit(x, seed_x, &fitboot))
+}
 
-    // c(unlist(fitboot$par), agemax = fitboot$agemax, seed + x, fitboot$Rn_max)
-    Ok(SaBootFit {
+/// `fitOne(x)` up to its `ELEFAN_SA` (lines 134-137): `set.seed(seed + x)` and
+/// `lfqResample`. Returns `seed + x` and the data to fit.
+fn resample_data(lfq: &LfqData, seed: i32, x: usize) -> Result<(i32, LfqData)> {
+    // set.seed(seed + x)
+    let seed_x = resample_seed(seed, x)?;
+    let mut rng = RRng::set_seed(seed_x)?;
+    // lfqb <- lfqResample(lfq)
+    let lfqb = lfq_resample(lfq, None, &mut rng)?;
+    Ok((seed_x, lfqb))
+}
+
+/// The row of `bootRaw` (line 150): `c(unlist(fitboot$par), agemax = fitboot$agemax, seed + x,
+/// fitboot$Rn_max)`, with the search's counts.
+fn sa_boot_fit(x: usize, seed_x: i32, fitboot: &ElefanSa) -> SaBootFit {
+    SaBootFit {
         x,
         seed: seed_x,
         par: fitboot.par,
@@ -294,7 +310,132 @@ pub fn elefan_sa_boot_resample(
         evaluations: fitboot.score_trace.len(),
         iterations: fitboot.iterations,
         stop: fitboot.stop,
-    })
+    }
+}
+
+/// The clock a run shares between its resamples: each resample's `ELEFAN_SA` reads it through
+/// its own handle, as [`elefan_sa_boot_with`] lends the same clock to each.
+type SharedClock<'a> = Rc<RefCell<BoxedClock<'a>>>;
+
+/// [`elefan_sa_boot_with`] a step at a time, for a caller that stops between steps without a
+/// monitor: a Web Worker returns to JavaScript's event loop between them to read a message
+/// (#59). It owns the data, the clock, the fits so far and the resample being fitted
+/// ([`ElefanSaRun`]), so it can be kept between calls.
+///
+/// Each [`ElefanSaBootRun::step`] returns what [`elefan_sa_boot_with`]'s monitor sees next, in
+/// the same order: a temperature step of the resample being fitted
+/// ([`SaBootProgress::Iteration`]), and, from the step that ends its annealing (which the
+/// monitor does not see, as `GenSA` calls its hook only after a step that goes on), the
+/// resample's fit ([`SaBootProgress::Resample`]). Stepped to its end, the run is
+/// [`elefan_sa_boot_with`]'s bit for bit, with the same clock readings.
+/// [`ElefanSaBootRun::finish`] before that returns the fits so far, as [`elefan_sa_boot_with`]
+/// does when its monitor stops it after the same step.
+pub struct ElefanSaBootRun<'a> {
+    lfq: LfqData,
+    options: ElefanSaBootOptions,
+    seed: i32,
+    clock: Option<SharedClock<'a>>,
+    fits: Vec<SaBootFit>,
+    /// The resample being fitted: `x`, `seed + x` and its `ELEFAN_SA`.
+    current: Option<(usize, i32, ElefanSaRun<'a>)>,
+}
+
+impl<'a> ElefanSaBootRun<'a> {
+    /// Sets the run up. `clock` measures each resample's `SA_time`, as in
+    /// [`elefan_sa_boot_with`]; without one, the system's monotonic clock (none on wasm32
+    /// without an operating system). Each resample is set up at the step that starts it, where
+    /// [`elefan_sa_boot_with`] sets it up.
+    ///
+    /// # Errors
+    /// [`Error::NoResamples`] for `nresamp = 0`, as [`elefan_sa_boot_with`].
+    pub fn new(
+        lfq: &LfqData,
+        options: &ElefanSaBootOptions,
+        seed: i32,
+        clock: Option<BoxedClock<'a>>,
+    ) -> Result<Self> {
+        if options.nresamp == 0 {
+            return Err(Error::NoResamples);
+        }
+        Ok(Self {
+            lfq: lfq.clone(),
+            options: options.clone(),
+            seed,
+            clock: clock.map(|c| Rc::new(RefCell::new(c))),
+            fits: Vec::with_capacity(options.nresamp),
+            current: None,
+        })
+    }
+
+    /// Runs the next step and returns what [`elefan_sa_boot_with`]'s monitor sees after it:
+    /// the next temperature step of the resample being fitted (setting the next resample up
+    /// first, [`elefan_sa_boot_resample`]'s steps, when none is), or the fit of the resample
+    /// whose annealing that step stopped. `None` once every resample is fitted.
+    ///
+    /// # Errors
+    /// [`elefan_sa_boot_with`]'s, at the step where it has them. The run cannot go on after an
+    /// error.
+    pub fn step(&mut self) -> Result<Option<SaBootProgress<'_>>> {
+        let nresamp = self.options.nresamp;
+        if self.current.is_none() {
+            if self.fits.len() == nresamp {
+                return Ok(None);
+            }
+            let x = self.fits.len() + 1;
+            let (seed_x, lfqb) = resample_data(&self.lfq, self.seed, x)?;
+            let clock = self.clock.clone().map(|c| {
+                let read = move || (c.borrow_mut())();
+                Box::new(read) as BoxedClock<'a>
+            });
+            let run = ElefanSaRun::new(&lfqb, &self.options.sa, clock)?;
+            self.current = Some((x, seed_x, run));
+        }
+        let (x, _, run) = self.current.as_mut().expect("a resample is being fitted");
+        // GenSA calls its hook after each step that does not stop the run
+        if run.step()?.is_none() {
+            return Ok(Some(SaBootProgress::Iteration {
+                x: *x,
+                nresamp,
+                progress: run.progress(),
+            }));
+        }
+        let (x, seed_x, run) = self.current.take().expect("a resample is being fitted");
+        self.fits.push(sa_boot_fit(x, seed_x, &run.finish()?));
+        let fit = self.fits.last().expect("a fit was added");
+        Ok(Some(SaBootProgress::Resample { nresamp, fit }))
+    }
+
+    /// Whether every resample is fitted.
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.fits.len() == self.options.nresamp
+    }
+
+    /// The fits so far, in the order of the resamples.
+    #[must_use]
+    pub fn fits(&self) -> &[SaBootFit] {
+        &self.fits
+    }
+
+    /// The seed given; resample `x` uses `seed + x`.
+    #[must_use]
+    pub fn seed(&self) -> i32 {
+        self.seed
+    }
+
+    /// The run's result: [`elefan_sa_boot_with`]'s once [`ElefanSaBootRun::done`]; before
+    /// that, the fits so far, with [`ElefanSaBoot::cancelled`]. The resample being fitted is
+    /// dropped: its annealing has not stopped by its own rules (a step that stops it ends the
+    /// resample), so its fit is not R's.
+    #[must_use]
+    pub fn finish(self) -> ElefanSaBoot {
+        ElefanSaBoot {
+            seed: self.seed,
+            seasonalised: self.options.sa.seasonalised,
+            cancelled: self.fits.len() < self.options.nresamp,
+            fits: self.fits,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -456,6 +597,142 @@ mod tests {
             boot.summary(&o).unwrap(),
             boot_summary(&pars, &rn, false, &o).unwrap()
         );
+    }
+
+    /// What a monitor sees: a temperature step (`x`, the step, the best score) or a resample's
+    /// fit.
+    #[derive(Debug, PartialEq)]
+    enum Seen {
+        Iteration(usize, SaProgress),
+        Resample(SaBootFit),
+    }
+
+    fn seen(p: &SaBootProgress<'_>) -> Seen {
+        match p {
+            SaBootProgress::Iteration { x, progress, .. } => Seen::Iteration(*x, *progress),
+            SaBootProgress::Resample { fit, .. } => Seen::Resample(**fit),
+        }
+    }
+
+    /// A clock that moves a second per reading, from 0.
+    fn ticking() -> impl FnMut() -> f64 {
+        let mut t = 0.0;
+        move || {
+            t += 1.0;
+            t
+        }
+    }
+
+    #[test]
+    fn the_run_stepped_to_its_end_is_elefan_sa_boot() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        let o = options(3);
+        let mut events = Vec::new();
+        let mut watch = |p: &SaBootProgress<'_>| {
+            events.push(seen(p));
+            ControlFlow::Continue(())
+        };
+        let full = elefan_sa_boot(&lfq, &o, 10, &mut watch).unwrap();
+
+        let mut run = ElefanSaBootRun::new(&lfq, &o, 10, None).unwrap();
+        assert_eq!(run.seed(), 10);
+        let mut steps = Vec::new();
+        while let Some(p) = run.step().unwrap() {
+            steps.push(seen(&p));
+        }
+        assert_eq!(steps, events);
+        assert!(run.done());
+        assert_eq!(run.fits(), &full.fits[..]);
+        assert!(run.step().unwrap().is_none());
+        assert_eq!(run.finish(), full);
+    }
+
+    #[test]
+    fn the_run_reads_the_clock_as_elefan_sa_boot_with() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        let mut o = options(3);
+        o.sa.maxit = Some(1000);
+        o.sa.sa_time = Some(7.0);
+        let mut events = Vec::new();
+        let mut watch = |p: &SaBootProgress<'_>| {
+            events.push(seen(p));
+            ControlFlow::Continue(())
+        };
+        let mut clock = ticking();
+        let full = elefan_sa_boot_with(&lfq, &o, 2, Some(&mut clock), &mut watch).unwrap();
+        assert!(full.fits.iter().all(|f| f.stop == SaStop::MaxTime));
+
+        let mut run = ElefanSaBootRun::new(&lfq, &o, 2, Some(Box::new(ticking()))).unwrap();
+        let mut steps = Vec::new();
+        while let Some(p) = run.step().unwrap() {
+            steps.push(seen(&p));
+        }
+        assert_eq!(steps, events);
+        assert_eq!(run.finish(), full);
+    }
+
+    #[test]
+    fn finished_early_it_is_elefan_sa_boot_stopped_at_that_step() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        let o = options(3);
+        let mut steps = 0;
+        let mut count = |_: &SaBootProgress<'_>| {
+            steps += 1;
+            ControlFlow::Continue(())
+        };
+        let full = elefan_sa_boot(&lfq, &o, 4, &mut count).unwrap();
+        for k in 0..=steps {
+            let mut run = ElefanSaBootRun::new(&lfq, &o, 4, None).unwrap();
+            for _ in 0..k {
+                run.step().unwrap();
+            }
+            let stepped = run.finish();
+            // the monitor stops the run at step k
+            let mut seen = 0;
+            let mut stop_at_k = |_: &SaBootProgress<'_>| {
+                seen += 1;
+                if seen == k {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            };
+            let stopped = if k == 0 {
+                ElefanSaBoot {
+                    fits: Vec::new(),
+                    cancelled: true,
+                    ..full.clone()
+                }
+            } else {
+                elefan_sa_boot(&lfq, &o, 4, &mut stop_at_k).unwrap()
+            };
+            assert_eq!(stepped, stopped, "finished after {k} steps");
+        }
+    }
+
+    #[test]
+    fn the_run_stops_where_elefan_sa_boot_stops() {
+        let lfq = LfqData::from_csv_str(MOCK).unwrap();
+        assert_eq!(
+            ElefanSaBootRun::new(&lfq, &options(0), 1, None).err(),
+            Some(Error::NoResamples)
+        );
+        // the second resample's seed is above 2^31 - 1: the first is fitted, then the error
+        let mut run = ElefanSaBootRun::new(&lfq, &options(2), i32::MAX - 1, None).unwrap();
+        let error = loop {
+            match run.step() {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("the run ended"),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(error, Error::SeedOutOfRange(2_147_483_648));
+        assert_eq!(run.fits().len(), 1);
+        // ELEFAN_SA's errors, at the first step: an even MA
+        let mut o = options(1);
+        o.sa.ma = 4;
+        let mut run = ElefanSaBootRun::new(&lfq, &o, 1, None).unwrap();
+        assert_eq!(run.step().err(), Some(Error::InvalidMovingAverage(4)));
     }
 
     #[test]

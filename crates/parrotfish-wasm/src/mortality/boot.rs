@@ -47,12 +47,12 @@ const KEYS: [&str; 10] = [
 /// `regInt`), with the selection ogive if asked. Every draw is R's. A resample whose catch
 /// curve fails is skipped (its estimates `NaN`), as in R. The plot is not made.
 ///
-/// `boot` is a boot object, as `elefanGaBoot` returns: `seed`, and `bootRaw` with at least
-/// `Linf` and `K` (and `C` and `ts`, used when both are there). `options` takes `cumulative`,
-/// `calcOgive`, `regInt` (`[first, last]`, counted from 1; default `null`, R's `NULL`: chosen
-/// per resample), `agerange` (`[lo, up]`), `natMort` (the name of a `bootRaw` column, as R's,
-/// or a value per resample: `FM = Z - M`), `robustReg`, `yearSel` (a year or an array of
-/// them; default every sample), `yearCombine`, `binSize` and `CI` (default 95).
+/// `boot` is a boot object, as `elefanGaBoot` or `elefanSaBoot` returns: `seed`, and `bootRaw`
+/// with at least `Linf` and `K` (and `C` and `ts`, used when both are there). `options` takes
+/// `cumulative`, `calcOgive`, `regInt` (`[first, last]`, counted from 1; default `null`, R's
+/// `NULL`: chosen per resample), `agerange` (`[lo, up]`), `natMort` (the name of a `bootRaw`
+/// column, as R's, or a value per resample: `FM = Z - M`), `robustReg`, `yearSel` (a year or
+/// an array of them; default every sample), `yearCombine`, `binSize` and `CI` (default 95).
 ///
 /// Returns `{ Z, FM, L50, L75, maxDen, median, CI, intercept, points, knifeEdge, regint,
 /// regInt, skip, noOgive, nonIntegerCatch }` (TypeScript: `CatchCurveBoot`).

@@ -1,9 +1,9 @@
-// The bootstrap through the JavaScript API: lfqResample, elefanGaBoot (and ElefanGaBootRun, a
-// step at a time), bootSummary, bootUniSummary and catchCurveBoot, against TropFishR's outputs
-// in reference/output/{lfqresample, elefan_ga_boot, bootsummary, bootunisummary,
-// catchcurve_boot}/, at the tiers of the Rust parity tests (crates/parrotfish-core/tests/parity/
-// boot.rs, boot_summary.rs, boot_uni_summary.rs, catchcurve_boot.rs; TECHNICAL.md, "Tolerance
-// tiers"):
+// The bootstrap through the JavaScript API: lfqResample, elefanGaBoot and elefanSaBoot (and
+// ElefanGaBootRun and ElefanSaBootRun, a step at a time), bootSummary, bootUniSummary and
+// catchCurveBoot, against TropFishR's outputs in reference/output/{lfqresample, elefan_ga_boot,
+// elefan_sa_boot, bootsummary, bootunisummary, catchcurve_boot}/, at the tiers of the Rust parity
+// tests (crates/parrotfish-core/tests/parity/boot.rs, sa_boot.rs, boot_summary.rs,
+// boot_uni_summary.rs, catchcurve_boot.rs; TECHNICAL.md, "Tolerance tiers"):
 // - EXACT, bit for bit: the resampled counts; each resample's seed, Linf, K, tAnchor, C, ts,
 //   agemax, generations and ncohort, and its data (lfqResample with the result as boot); the
 //   rounded Rn_max, maxDen and multiCI of the parameters and agemax, and R's warning;
@@ -14,6 +14,11 @@
 //   regint.
 // - KDE (1e-9 relative; H_ij relative to sqrt(H_ii H_jj)): bootSummary's bandwidth matrix and
 //   densities.
+// - elefanSaBoot at elefanSa's tier through JavaScript, PATH (elefan_sa.test.mjs): each
+//   resample's Linf, K, tAnchor, C, ts, phiL and Rn_max within |js - r| <= 1e-6 |r| + 1e-12, and
+//   the scores of the first resample's search identical up to the first that differs; EXACT:
+//   each resample's seed, agemax, evaluations, ncohort and data. Its summary at bootSummary's
+//   tiers, of JavaScript's fits, or of R's where they are not R's to the bit, as in Rust.
 // As in Rust, catchCurveBoot's maxDen (a point of ks::kde's grid, which moves with the last bits
 // of the values) is compared with bootUniSummary of R's values where this platform's are not R's
 // to the bit. What the API does not expose (the generator's state, the unwrapped times of the year,
@@ -44,6 +49,8 @@ import {
 const outputs = join(reference, "output");
 const FULL = process.env.PARROTFISH_FULL_PARITY === "1";
 const KDE_REL = 1e-9;
+const PATH_REL = 1e-6;
+const PATH_ABS = 1e-12;
 const SUMMARY_WARNING = "The bootstrap results cannot be summarised";
 
 // Skipped by default: ks's binned density of 1100 resamples (3 seconds in a debug build), which
@@ -91,6 +98,13 @@ class Count {
     if (!(Number.isFinite(a) && Number.isFinite(r) && close(a, r))) {
       this.problems.push(`${what}: ${a} vs R ${r}`);
     }
+  }
+
+  /** elefanSa's tier through JavaScript (PATH). */
+  path(what, a, r) {
+    this.#seen(a, r);
+    if (identical(a, r)) return;
+    if (!(Math.abs(a - r) <= PATH_REL * Math.abs(r) + PATH_ABS)) this.problems.push(`${what}: ${a} vs R ${r} (PATH)`);
   }
 
   kde(what, a, r, scale) {
@@ -353,6 +367,156 @@ for (const c of readCases("elefan_ga_boot")) {
     sameBoot(s.result, boot);
     assert.deepEqual(s.steps, progress);
     compareSummary(count, pf.bootSummary(boot, { agemax: options.agemax ?? null }), dir, false);
+    lfq.free();
+    count.assertOk();
+  });
+}
+
+// ---- ELEFAN_SA_boot ------------------------------------------------------------------------
+
+/** R's arguments (`args.csv`) as elefanSaBoot's options; every case runs with `SA_time = NULL`. */
+function saBootOptions(dir) {
+  const options = { saTime: null };
+  for (const [name, value] of rows(join(dir, "args.csv"))) {
+    if (["maxit", "nresamp", "seed"].includes(name)) options[name] = rNumber(value);
+    else if (name === "MA") options.ma = rNumber(value);
+    else if (name === "SA_temp") options.saTemp = rNumber(value);
+    else if (name === "agemax") options.agemax = rNumber(value);
+    else if (name === "seasonalised") options.seasonalised = value === "TRUE";
+    else if (name === "addl.sqrt") options.addlSqrt = value === "TRUE";
+    else if (name === "flagging.out") options.flaggingOut = value === "TRUE";
+    else if (name === "parallel") {
+      // R's parallel run gives the serial run's fits
+    } else if (name === "init_par" && value === "NULL") options.initPar = null;
+    else if (name.startsWith("init_")) (options.initPar ??= {})[js(name.slice(5))] = rNumber(value);
+    else if (name.startsWith("low_")) (options.lowPar ??= {})[js(name.slice(4))] = rNumber(value);
+    else if (name.startsWith("up_")) (options.upPar ??= {})[js(name.slice(3))] = rNumber(value);
+    else assert.fail(`args.csv: ${name}`);
+  }
+  return options;
+}
+
+/** Two results of elefanSaBoot, bit for bit (a one-shot and a step-wise run). */
+function sameSaBoot(a, b) {
+  const arrays = (x) => [
+    ...Object.entries(x.bootRaw),
+    ["seed", x.seed],
+    ["RnMax", x.RnMax],
+    ["ncohort", x.ncohort],
+    ["evaluations", x.evaluations],
+    ["iter", x.iter],
+  ];
+  const [as, bs] = [arrays(a), arrays(b)];
+  assert.deepEqual(
+    as.map(([n]) => n),
+    bs.map(([n]) => n),
+  );
+  as.forEach(([name, values], i) => {
+    assert.ok(
+      values.length === bs[i][1].length && values.every((v, j) => Object.is(v, bs[i][1][j])),
+      name,
+    );
+  });
+  assert.deepEqual(
+    [a.stop, a.seasonalised, a.baseSeed, a.cancelled],
+    [b.stop, b.seasonalised, b.baseSeed, b.cancelled],
+  );
+}
+
+for (const c of readCases("elefan_sa_boot")) {
+  test(`elefanSaBoot ${c.case}`, () => {
+    const dir = join(outputs, "elefan_sa_boot", c.case);
+    const lfq = readLfq(dir);
+    const options = saBootOptions(dir);
+    const rMessage = rError(dir);
+    if (rMessage !== undefined) {
+      throwsLikeR(() => pf.elefanSaBoot(lfq, options), rMessage);
+      throwsLikeR(() => stepped(pf.ElefanSaBootRun, lfq, options), rMessage);
+      lfq.free();
+      return;
+    }
+    const progress = [];
+    const boot = pf.elefanSaBoot(lfq, { ...options, progress: (p) => void progress.push(p) });
+    const count = new Count("ELEFAN_SA_boot");
+    const resamples = join(dir, "resamples.csv");
+    const rRows = rows(resamples);
+    const names = header(resamples);
+    count.check(`${boot.seed.length} resamples, R ${rRows.length}`, rRows.length === boot.seed.length);
+    const expected = ["x", "Linf", "K", "t_anchor", "phiL", "agemax", "seed", "Rn_max"];
+    if (boot.seasonalised) expected.splice(4, 0, "C", "ts");
+    count.check(`resamples.csv columns ${names}`, names.join() === expected.join());
+    const raw = boot.bootRaw;
+    count.check(
+      `bootRaw's keys ${Object.keys(raw)}`,
+      Object.keys(raw).join() ===
+        expected
+          .filter((n) => !["x", "seed", "Rn_max"].includes(n))
+          .map(js)
+          .join(),
+    );
+    // R's fits, for the summary where JavaScript's are not R's to the bit
+    const rRaw = {};
+    const rRnMax = [];
+    let allSame = true;
+    rRows.forEach((row, i) => {
+      names.forEach((name, j) => {
+        const r = rNumber(row[j]);
+        const what = `resample ${i + 1}: ${name}`;
+        if (name === "x") count.exact(what, i + 1, r);
+        else if (name === "seed") count.exact(what, boot.seed[i], r);
+        else if (name === "agemax") count.exact(what, raw.agemax[i], r);
+        else {
+          const value = name === "Rn_max" ? boot.RnMax[i] : raw[js(name)][i];
+          count.path(what, value, r);
+          if (name === "Rn_max") rRnMax.push(r);
+          else if (name !== "phiL") (rRaw[js(name)] ??= []).push(r);
+          if (name !== "phiL") allSame &&= identical(value, r);
+        }
+      });
+    });
+    const fits = join(dir, "fits.csv");
+    if (existsSync(fits)) {
+      const datasets = pf.lfqResample(lfq, { boot });
+      for (const [x, evaluations, ncohort] of rows(fits)) {
+        const i = Number(x) - 1;
+        count.exact(`resample ${x}: evaluations`, boot.evaluations[i], Number(evaluations));
+        count.exact(`resample ${x}: ncohort`, boot.ncohort[i], Number(ncohort));
+        compareLfq(count, `resample ${x}`, datasets[i], join(dir, `resample_${x}.csv`));
+      }
+      // the first resample's search, score by score: elefanSa on its data is elefanSaBoot's
+      const { nresamp, seed, ...saOptions } = options;
+      const sa = pf.elefanSa(datasets[0], saOptions);
+      count.check(
+        "resample 1: elefanSaBoot differs from elefanSa on its data",
+        Object.is(sa.Linf, raw.Linf[0]) && Object.is(sa.RnMax, boot.RnMax[0]),
+      );
+      const rTrace = rows(join(dir, "trace_1.csv")).map(([v]) => rNumber(v));
+      count.check(`trace: ${sa.scoreTrace.length} scores, R ${rTrace.length}`, sa.scoreTrace.length === rTrace.length);
+      const differ = rTrace.findIndex((r, k) => !identical(sa.scoreTrace[k], r));
+      // identical up to the first that differs (PATH): count them as Rust does
+      const upTo = differ === -1 ? rTrace.length : differ;
+      for (let k = 0; k < upTo; k++) count.exact(`trace ${k + 1}`, sa.scoreTrace[k], rTrace[k]);
+      for (const data of datasets) data.free();
+    }
+    // progress: each resample's temperature steps (but the one that ends its search), then its fit
+    const done = progress.filter((p) => p.kind === "resample");
+    count.check(
+      "progress saw each resample",
+      done.map((p) => p.resample).join() === rRows.map((_, i) => i + 1).join(),
+    );
+    let x = 1;
+    for (const p of progress) {
+      count.check(`progress: ${p.kind} of resample ${p.resample}`, p.resample === x);
+      if (p.kind === "resample") x += 1;
+      else count.check("progress: a step's evaluations", p.evaluations <= boot.evaluations[x - 1]);
+    }
+    for (const p of done) count.check(`progress's fit ${p.resample}`, p.fit.RnMax === boot.RnMax[p.resample - 1]);
+    // step-wise (ElefanSaBootRun, as the worker runs it): the same result, and the same progress
+    const s = stepped(pf.ElefanSaBootRun, lfq, options);
+    sameSaBoot(s.result, boot);
+    assert.deepEqual(s.steps, progress);
+    const summaryOf = allSame ? boot : { bootRaw: rRaw, RnMax: rRnMax };
+    compareSummary(count, pf.bootSummary(summaryOf, { agemax: options.agemax ?? null }), dir, false);
     lfq.free();
     count.assertOk();
   });

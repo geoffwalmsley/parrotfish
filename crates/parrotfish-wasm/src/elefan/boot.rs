@@ -304,7 +304,7 @@ const SUMMARY_COLUMNS: [&str; 7] = ["Linf", "K", "tAnchor", "C", "ts", "phiL", "
 
 /// The summary of bootstrapped growth parameters: TropFishR's internal `bootSummary(res, CI,
 /// agemax)` (`R/lfqBoot_internal.R`), in `parrotfish_core::elefan::boot_summary`, which
-/// `ELEFAN_GA_boot` returns with its fits.
+/// `ELEFAN_GA_boot` and `ELEFAN_SA_boot` return with their fits.
 ///
 /// Of the estimates of each resample: `maxDen`, the estimates of the resample where their
 /// multivariate kernel density is highest (`ks::kde` with the plug-in bandwidth `ks::Hpi(x,
@@ -313,10 +313,11 @@ const SUMMARY_COLUMNS: [&str; 7] = ["Linf", "K", "tAnchor", "C", "ts", "phiL", "
 /// intervals, the range of the resamples whose density is above its `(100 - CI)/100` quantile.
 /// It draws no random numbers.
 ///
-/// `boot` is the result of `elefanGaBoot`, or an object with its `bootRaw` (`Linf`, `K` and
-/// `tAnchor`, and both `C` and `ts` when seasonalised; `phiL` and `agemax` are ignored, any
-/// other column throws) and `RnMax`. `options` takes `CI` (default 95) and `agemax`, the one
-/// given to `elefanGaBoot` (R passes it on; `null`, R's `NULL`, derives it from `K`).
+/// `boot` is the result of `elefanGaBoot` or `elefanSaBoot`, or an object with its `bootRaw`
+/// (`Linf`, `K` and `tAnchor`, and both `C` and `ts` when seasonalised; `phiL` and `agemax` are
+/// ignored, any other column throws) and `RnMax`. `options` takes `CI` (default 95) and
+/// `agemax`, the one given to the fit (R passes it on; `null`, R's `NULL`, derives it from
+/// `K`).
 ///
 /// Returns `{ names, RnMax, maxDen, median, CI, multiCI, density, warning }` (TypeScript:
 /// `BootSummary`).

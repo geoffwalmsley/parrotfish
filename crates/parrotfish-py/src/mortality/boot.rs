@@ -30,10 +30,11 @@ use crate::{core_error, invalid};
 /// lfq : LfqData
 ///     The length-frequency data the bootstrap resampled (R: ``param``).
 /// boot : dict
-///     A bootstrap result, as :func:`parrotfish.elefan.fit_ga_boot` returns (R: ``boot``, an
-///     ``lfqBoot``): ``seed``, the seed of each resample, and ``boot_raw``, a dict of a sequence
-///     per estimate with at least ``Linf`` and ``K`` (and ``C`` and ``ts``, used when both are
-///     there); other keys are ignored.
+///     A bootstrap result, as :func:`parrotfish.elefan.fit_ga_boot` or
+///     :func:`parrotfish.elefan.fit_sa_boot` returns (R: ``boot``, an ``lfqBoot``): ``seed``,
+///     the seed of each resample, and ``boot_raw``, a dict of a sequence per estimate with at
+///     least ``Linf`` and ``K`` (and ``C`` and ``ts``, used when both are there); other keys
+///     are ignored.
 /// cumulative : bool, default False
 ///     The cumulative catch curve (R: ``cumulative``).
 /// calc_ogive : bool, default False

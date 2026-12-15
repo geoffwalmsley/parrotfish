@@ -23,6 +23,7 @@ use crate::progress::Progress;
 use crate::{core_error, invalid};
 
 pub(crate) mod boot;
+pub(crate) mod sa_boot;
 
 /// Restructures length-frequency data: TropFishR's ``lfqRestructure(lfq, MA, addl.sqrt)``.
 ///
@@ -383,7 +384,7 @@ fn ga_options(
 
 /// R's `seed`: the seed given, which must fit R's integer, or with `None` a seed from 32 bits of
 /// `secrets.randbits` (`set.seed(NULL)` has no reproducible counterpart), reported in the result.
-fn seed_arg(py: Python<'_>, seed: Option<i64>) -> PyResult<i32> {
+pub(crate) fn seed_arg(py: Python<'_>, seed: Option<i64>) -> PyResult<i32> {
     match seed {
         Some(s) => i32::try_from(s).map_err(|_| {
             invalid(format!(
@@ -791,11 +792,62 @@ pub(crate) fn fit_sa<'py>(
     seed: i64,
     progress: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
+    let options = sa_options(
+        py,
+        seasonalised,
+        &init_par,
+        low_par,
+        up_par,
+        [sa_time, Some(sa_temp)],
+        [maxit, nb_stop_improvement],
+        ma,
+        addl_sqrt,
+        agemax,
+        flagging_out,
+        seed,
+    )?;
+    let fitted = if seasonalised { 5 } else { 3 };
+    let mut progress = Progress::new(progress)?;
+    let lfq = &lfq.get().inner;
+    let result = py.detach(|| {
+        let mut on_iteration = |s: &SaProgress| -> ControlFlow<()> {
+            progress.report(|py| sa_progress_dict(py, s, fitted))
+        };
+        let hooks = SaHooks {
+            clock: None,
+            on_iteration: Some(&mut on_iteration),
+        };
+        elefan_sa_with(lfq, &options, hooks)
+    });
+    let fit = progress.finish(result)?;
+    fit_sa_dict(py, fit)
+}
+
+/// `ELEFAN_SA`'s arguments (of [`fit_sa`], and of `fit_sa_boot`) as the core's options: `reals`
+/// are `sa_time` and `sa_temp` (`None` for its default), `steps` `maxit` and
+/// `nb_stop_improvement`.
+#[allow(clippy::too_many_arguments)] // TropFishR's arguments
+pub(crate) fn sa_options(
+    py: Python<'_>,
+    seasonalised: bool,
+    init_par: &InitPar,
+    low_par: Option<&Bound<'_, PyAny>>,
+    up_par: Option<&Bound<'_, PyAny>>,
+    reals: [Option<f64>; 2],
+    steps: [Option<i64>; 2],
+    ma: i64,
+    addl_sqrt: bool,
+    agemax: Option<f64>,
+    flagging_out: bool,
+    seed: i64,
+) -> PyResult<ElefanSaOptions> {
+    let [sa_time, sa_temp] = reals;
+    let [maxit, nb_stop_improvement] = steps;
     let restructure = restructure_options(ma, addl_sqrt)?;
     let defaults = ElefanSaOptions::default();
-    let options = ElefanSaOptions {
+    Ok(ElefanSaOptions {
         seasonalised,
-        init_par: match &init_par {
+        init_par: match init_par {
             InitPar::RDefault => defaults.init_par,
             InitPar::Given(v) => sa_params("init_par", Some(v.bind(py)))?,
         },
@@ -808,39 +860,43 @@ pub(crate) fn fit_sa<'py>(
         nb_stop_improvement: nb_stop_improvement
             .map(|n| whole("nb_stop_improvement", n, "-2147483648 to 2147483647"))
             .transpose()?,
-        sa_temp,
+        sa_temp: sa_temp.unwrap_or(defaults.sa_temp),
         ma: restructure.ma,
         addl_sqrt,
         agemax,
         flagging_out,
         seed: whole("seed", seed, "0 to 4294967295")?,
-    };
-    let fitted = if seasonalised { 5 } else { 3 };
-    let mut progress = Progress::new(progress)?;
-    let lfq = &lfq.get().inner;
-    let result = py.detach(|| {
-        let mut on_iteration = |s: &SaProgress| -> ControlFlow<()> {
-            progress.report(|py| {
-                let info = PyDict::new(py);
-                info.set_item("iter", s.iteration)?;
-                info.set_item("maxit", s.maxit)?;
-                info.set_item("temperature", s.temperature)?;
-                info.set_item("evaluations", s.evaluations)?;
-                info.set_item("Rn_max", s.rn_max)?;
-                let p = &s.par;
-                let par = [p.linf, p.k, p.t_anchor, p.c, p.ts];
-                info.set_item("par", growth_dict(py, &par[..fitted])?)?;
-                Ok(info)
-            })
-        };
-        let hooks = SaHooks {
-            clock: None,
-            on_iteration: Some(&mut on_iteration),
-        };
-        elefan_sa_with(lfq, &options, hooks)
-    });
-    let fit = progress.finish(result)?;
-    fit_sa_dict(py, fit)
+    })
+}
+
+/// What [`fit_sa`]'s `progress` gets after a temperature step (also within `fit_sa_boot`'s):
+/// `par` has the `fitted` parameters.
+pub(crate) fn sa_progress_dict<'py>(
+    py: Python<'py>,
+    s: &SaProgress,
+    fitted: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let info = PyDict::new(py);
+    info.set_item("iter", s.iteration)?;
+    info.set_item("maxit", s.maxit)?;
+    info.set_item("temperature", s.temperature)?;
+    info.set_item("evaluations", s.evaluations)?;
+    info.set_item("Rn_max", s.rn_max)?;
+    let p = &s.par;
+    let par = [p.linf, p.k, p.t_anchor, p.c, p.ts];
+    info.set_item("par", growth_dict(py, &par[..fitted])?)?;
+    Ok(info)
+}
+
+/// Why the annealing stopped, by the option that stopped it.
+pub(crate) fn sa_stop_name(stop: SaStop) -> &'static str {
+    match stop {
+        SaStop::MaxIterations => "maxit",
+        SaStop::MaxTime => "sa_time",
+        SaStop::MaxCalls => "max_call",
+        SaStop::NoImprovement => "nb_stop_improvement",
+        SaStop::Cancelled => "cancelled",
+    }
 }
 
 /// The dictionary [`fit_sa`] returns.
@@ -860,16 +916,7 @@ fn fit_sa_dict(py: Python<'_>, fit: ElefanSa) -> PyResult<Bound<'_, PyDict>> {
     dict.set_item("seasonalised", fit.seasonalised)?;
     dict.set_item("seed", fit.seed)?;
     dict.set_item("iter", fit.iterations)?;
-    dict.set_item(
-        "stop",
-        match fit.stop {
-            SaStop::MaxIterations => "maxit",
-            SaStop::MaxTime => "sa_time",
-            SaStop::MaxCalls => "max_call",
-            SaStop::NoImprovement => "nb_stop_improvement",
-            SaStop::Cancelled => "cancelled",
-        },
-    )?;
+    dict.set_item("stop", sa_stop_name(fit.stop))?;
     dict.set_item("score_trace", PyArray1::from_vec(py, fit.score_trace))?;
     Ok(dict)
 }

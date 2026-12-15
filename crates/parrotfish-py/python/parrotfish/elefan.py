@@ -3,9 +3,9 @@
 Ports TropFishR's ``lfqRestructure`` (:func:`restructure`), the score of growth curves
 ``lfqFitCurves`` (:func:`fit_curves`), and its three fits: the response surface analysis and
 K-scan ``ELEFAN`` (:func:`fit_rsa`), the genetic algorithm ``ELEFAN_GA`` (:func:`fit_ga`) and
-the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`); and the bootstrapped genetic algorithm
-``ELEFAN_GA_boot`` (:func:`fit_ga_boot`) with its summary ``bootSummary``
-(:func:`boot_summary`).
+the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`); the bootstrapped genetic algorithm
+``ELEFAN_GA_boot`` (:func:`fit_ga_boot`) and simulated annealing ``ELEFAN_SA_boot``
+(:func:`fit_sa_boot`), with their summary ``bootSummary`` (:func:`boot_summary`).
 
 Growth parameters go in and come out by TropFishR's names: ``Linf``, ``K``, ``t_anchor``,
 ``C``, ``ts`` and ``phiL``, as in R's ``par`` lists.
@@ -23,6 +23,7 @@ from parrotfish._core import (
     fit_ga_boot,
     fit_rsa,
     fit_sa,
+    fit_sa_boot,
     restructure,
 )
 
@@ -43,6 +44,11 @@ __all__ = [
     "Restructured",
     "RsaFit",
     "RsaProgress",
+    "SaBoot",
+    "SaBootFit",
+    "SaBootIterationProgress",
+    "SaBootProgress",
+    "SaBootResampleProgress",
     "SaFit",
     "SaProgress",
     "boot_summary",
@@ -51,6 +57,7 @@ __all__ = [
     "fit_ga_boot",
     "fit_rsa",
     "fit_sa",
+    "fit_sa_boot",
     "restructure",
 ]
 
@@ -453,3 +460,90 @@ class BootSummary(TypedDict):
     """The kernel density, or ``None`` when it could not be estimated."""
     warning: str | None
     """R's warning when the density could not be estimated, word for word; else ``None``."""
+
+
+class SaBootIterationProgress(SaProgress):
+    """What :func:`fit_sa_boot`'s ``progress`` gets after each temperature step of each
+    resample: :func:`fit_sa`'s progress, with the resample."""
+
+    kind: Literal["iteration"]
+    """Which of the two this is."""
+    resample: int
+    """The resample, from 1 (R's ``x``)."""
+    nresamp: int
+    """The number of resamples."""
+
+
+class SaBootFit(TypedDict):
+    """One resample's fit: a row of :func:`fit_sa_boot`'s result."""
+
+    Linf: float
+    """The asymptotic length."""
+    K: float
+    """The growth coefficient, per year."""
+    t_anchor: float
+    """The time of year (0 to 1) at which the cohorts have length 0."""
+    C: float
+    """The amplitude of the seasonal oscillation; 0 when not ``seasonalised``."""
+    ts: float
+    """The onset of the seasonal oscillation; 0 when not ``seasonalised``."""
+    phiL: float
+    """The growth performance index ``log10(K) + 2 log10(Linf)``."""
+    agemax: float
+    """The oldest relative age of :func:`fit_curves` at the estimates."""
+    seed: int
+    """The resample's seed, ``seed + x``."""
+    Rn_max: float
+    """The best score (``fESP``), unrounded."""
+    ncohort: int
+    """The number of cohorts of :func:`fit_curves` at the estimates."""
+    evaluations: int
+    """The evaluations of the score in the annealing."""
+    iter: int
+    """GenSA's step when the annealing stopped."""
+    stop: Literal["maxit", "sa_time", "max_call"]
+    """Why the annealing stopped."""
+
+
+class SaBootResampleProgress(TypedDict):
+    """What :func:`fit_sa_boot`'s ``progress`` gets once per resample, when it is done."""
+
+    kind: Literal["resample"]
+    """Which of the two this is."""
+    resample: int
+    """The resample, from 1 (R's ``x``)."""
+    nresamp: int
+    """The number of resamples."""
+    fit: SaBootFit
+    """Its fit."""
+
+
+SaBootProgress = SaBootIterationProgress | SaBootResampleProgress
+"""What :func:`fit_sa_boot`'s ``progress`` gets: a temperature step, or a resample's fit."""
+
+
+class SaBoot(TypedDict):
+    """What :func:`fit_sa_boot` returns: TropFishR's ``ELEFAN_SA_boot`` result without its
+    summary (:func:`boot_summary`), and the runs."""
+
+    boot_raw: BootRaw
+    """R's ``bootRaw``: the estimates of each resample."""
+    seed: npt.NDArray[np.int64]
+    """R's ``seed``: each resample's seed, ``base_seed + x``."""
+    Rn_max: npt.NDArray[np.float64]
+    """Each fit's score, unrounded (:func:`boot_summary` rounds it, as R returns it)."""
+    seasonalised: bool
+    """Whether ``C`` and ``ts`` were fitted."""
+    base_seed: int
+    """The seed of the run, the one given or the one drawn: resample ``x`` used
+    ``base_seed + x``."""
+    cancelled: bool
+    """Whether ``progress`` stopped the run before its last resample."""
+    ncohort: npt.NDArray[np.int64]
+    """Each fit's number of cohorts."""
+    evaluations: npt.NDArray[np.int64]
+    """The evaluations of the score in each fit's annealing."""
+    iter: npt.NDArray[np.int64]
+    """GenSA's step when each fit's annealing stopped."""
+    stop: list[Literal["maxit", "sa_time", "max_call"]]
+    """Why each fit's annealing stopped."""

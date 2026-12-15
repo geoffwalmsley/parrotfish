@@ -3,8 +3,8 @@
 Ports TropFishR's internal ``bootUniSummary`` (:func:`boot_uni_summary`), the mode of the kernel
 density, the median and the confidence interval of an estimate over the resamples, with which
 :func:`parrotfish.mortality.catch_curve_boot` summarises Z, FM, ``L50`` and ``L75``. The
-bootstrapped fits are :func:`parrotfish.elefan.fit_ga_boot`, and the resampling
-:func:`parrotfish.lfq_resample`.
+bootstrapped fits are :func:`parrotfish.elefan.fit_ga_boot` and
+:func:`parrotfish.elefan.fit_sa_boot`, and the resampling :func:`parrotfish.lfq_resample`.
 """
 
 from typing import TypedDict

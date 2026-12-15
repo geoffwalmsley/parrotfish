@@ -14,14 +14,16 @@
 //! - The summary (`boot.csv`) at `bootSummary`'s tiers (`parity/boot_summary.rs`), of Rust's
 //!   fits; off x86_64 Linux, of R's fits when Rust's are not R's to the bit, as `maxDen` and
 //!   `multiCI` are values of the resamples.
+//!
+//! The step-wise run (`ElefanSaBootRun`) must give `elefan_sa_boot`'s result.
 
 use std::fs;
 use std::path::Path;
 
 use parrotfish_core::LfqData;
 use parrotfish_core::elefan::{
-    BootSummaryOptions, ElefanSaBootOptions, GrowthParams, SaParams, boot_summary, elefan_sa,
-    elefan_sa_boot,
+    BootSummaryOptions, ElefanSaBootOptions, ElefanSaBootRun, GrowthParams, SaParams, boot_summary,
+    elefan_sa, elefan_sa_boot,
 };
 use parrotfish_core::ga::NoMonitor;
 use parrotfish_core::gensa::GENSA_SEED;
@@ -121,6 +123,14 @@ pub(crate) fn check_elefan_sa_boot(_case: &Case, dir: &Path) -> Result<Checked, 
     }
     let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
     let mut cmp = PathCompare::default();
+
+    // ElefanSaBootRun, stepped to its end, gives elefan_sa_boot's result
+    let mut run = ElefanSaBootRun::new(&lfq, &options, seed, None).map_err(|e| e.to_string())?;
+    while run.step().map_err(|e| e.to_string())?.is_some() {}
+    if run.finish() != rust {
+        cmp.problems
+            .push("ElefanSaBootRun stepped to its end differs from elefan_sa_boot".into());
+    }
 
     // resamples.csv: x, Linf, K, t_anchor, (C, ts,) phiL, agemax, seed, Rn_max
     let path = dir.join("resamples.csv");
