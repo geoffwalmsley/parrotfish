@@ -2854,7 +2854,8 @@ sample's total, axis ranges and ticks, bar lengths on screen). #21 built the fra
 of #22 (Load), #23 (the plot) and #24 (the fit) fill in; #22 built the load page; #23 built the
 workspace's rail sections 1 to 3, the plot and the estimates' empty state; #24 built section 4
 Fit, `ELEFAN_GA` in the worker with its progress and Stop, the estimates with their exports and
-the R and Python calls, and this session's runs (see "The fit in the app").
+the R and Python calls, and this session's runs; #107 added `ELEFAN_SA` to the same section (see
+"The fit in the app").
 
 | Part | Where | What |
 | --- | --- | --- |
@@ -2864,7 +2865,7 @@ the R and Python calls, and this session's runs (see "The fit in the app").
 | State | `src/app/store.ts`, `src/app/workspace.ts`, `src/app/fit.ts` | Zustand stores, in memory only. `fit.ts`: section 4's settings as typed, the fit's phase and this session's runs (see "The fit in the app"). `store.ts`: the data in use (see "The data in the store"), which the load page fills and the workspace reads through `useLoadedData()`. `workspace.ts`: the workspace's settings as typed (`MA`, `addl.sqrt`, the curves' source and the entered parameters, Show, Style, Shading, Table), TropFishR's defaults first (`MA = 5`, `addl.sqrt = FALSE`) |
 | Data | `src/data/` | The load page's reading (`read.ts`: the package's `LfqData.fromCsv`, and the SHA-256 of the bytes with Web Crypto), its checks (`check.ts`), the help and excerpt of an error (`fileError.ts`) and the example data sets (`examples.ts`) |
 | The workspace's numbers | `src/app/analysis.ts` | `analyse()`: from the package, on the main thread, `LfqData.fromArrays` (once per data), `yearDecimals()`, `lfqRestructure` and, with curves entered, `lfqFitCurves` (its `fESP` is the `Rn` shown) and the curves as R draws them (below). An error of the core is shown verbatim: at the `MA` field for `InvalidMovingAverage` and `InvalidArgument`, under the plot otherwise (an empty sample). Restructuring and scoring synLFQ4 take about 1 ms, so they do not go through the worker. The page recomputes 150 ms after the last change (`useDebounced`) |
-| The fit | `src/app/fit.ts`, `src/app/fitRunner.ts` | `readFit()`: section 4's settings as `elefanGa`'s options, or what is wrong with them. `startFit()`, `stopFit()`, `cancelFit()`: the fit in the worker (see "The fit in the app") |
+| The fit | `src/app/fit.ts`, `src/app/fitRunner.ts` | `readSettings()`: section 4's settings as the options of the method chosen (`readFit()` for `elefanGa`, `readSa()` for `elefanSa`), or what is wrong with them. `startFit()`, `stopFit()`, `cancelFit()`: the fit in the worker (see "The fit in the app") |
 | Exports | `src/app/exports.ts`, `src/app/download.ts` | A run's CSV, settings JSON (and `readSettingsJson`, which loads it back), the TropFishR and Python calls; `saveText` (a download through a `blob:` URL) and `copyText` (the Clipboard API, a hidden text area where it is missing) |
 | Theme | `src/theme/theme.ts`, `public/theme-init.js` | The system's theme until the toggle picks one, which sets `data-theme` on `<html>` and is kept in `localStorage` (`parrotfish-theme`), the only thing the app stores; `theme-init.js` applies it before the first paint |
 | Tokens | `src/styles/tokens.css`, `src/index.css` | `DESIGN.md`'s colour tokens as custom properties: light under `:root` and `[data-theme="light"]`, dark under `[data-theme="dark"]` and, unless light is chosen, `prefers-color-scheme: dark`. Tailwind's theme names the same variables (`--color-page: var(--color-page)`, in its `theme` layer, which the unlayered tokens override), so its colour utilities (`bg-surface`, `text-text-muted`, `border-border-strong`) are the tokens and nothing else: its default palette is removed. The type scale (`--text-2xl` to `--text-xs`, with line height and weight), the system font stacks, the radii and the overlay shadow are Tailwind theme values; numbers use tabular figures everywhere |
@@ -3045,13 +3046,18 @@ JSON back, and stopped a fit of 600 generations: no console error, policy violat
 to another origin. For #91 the built load page opened synLFQ4 from its examples in light and dark at
 1440, 1280 and 400px (`vite preview`, Chrome through Playwright): 1,378 bars, one per non-zero
 count, the tooltip on hover, and no console error, policy violation or request to another
-origin.
+origin. For #107 the built app ran `ELEFAN_SA` from section 4 on synLFQ4 (`maxit = 200`, no
+`SA_time`), downloaded the CSV, the settings JSON and the SVG, and stopped a run with
+TropFishR's `SA_time` of 60 s after half a second: no console error, policy violation or
+request to another origin.
 
 ### The fit in the app
 
 Section 4 Fit (`src/pages/workspace/FitSection.tsx`; `DESIGN.md`, Behaviour) runs `ELEFAN_GA`
-only: the method select lists `ELEFAN` and `ELEFAN_SA` as not in the app yet. Its settings are
-kept as typed (`FitSettings`) and read by `readFit()` before each render:
+(#24) and `ELEFAN_SA` (#107); the method select lists `ELEFAN` as not in the app yet (#108).
+Its settings are kept as typed (`FitSettings`, `method` among them) and read by
+`readSettings()` before each render: `readFit()` for `ELEFAN_GA`, `readSa()` for `ELEFAN_SA`
+(below). `ELEFAN_GA`'s:
 
 - **The bounds** show TropFishR's defaults (`R/ELEFAN_GA.R`, lines 185-231: `Linf` 0.5 and 1.5
   times the last mid-length, `K` 0.01 to 1, the rest 0 to 1), computed for display with the
@@ -3066,6 +3072,34 @@ kept as typed (`FitSettings`) and read by `readFit()` before each render:
 - **`elitism`** left empty is TropFishR's default, shown as a placeholder: `max(1,
   round(popSize * 0.05))`, with R's rounding of halves to even.
 
+`ELEFAN_SA`'s settings (`readSa()`, `R/ELEFAN_SA.R` at the pinned commit):
+
+- **`init_par`** is a column of the bounds table, with R's default `list(Linf = 50, K = 0.5,
+  t_anchor = 0.5, C = 0, ts = 0)`: `Linf` 50 whatever the data (line 152; "ELEFAN_SA", R
+  behaviour reproduced on purpose, 1). A start outside its bounds is allowed, as in R, and noted
+  under the table ("GenSA scores the start with a penalty"); alba's defaults start there.
+- **The bounds** have the same defaults as `ELEFAN_GA`'s (lines 186-233). `SaFit` does not report
+  them, so every bound and start shown is sent (`initPar`, `lowPar`, `upPar` of each parameter
+  searched; a default is the same multiplication as R's), and the exports write what was sent.
+- **The checks** are GenSA's (`R/GenSA.R`, lines 301-320; the core's `check_inputs`): a lower
+  bound below its upper (equal fails, unlike the GA's check) and a start that is a number; the
+  types the package takes (`maxit` and `nb.stop.improvement` whole numbers of 1 or more, GenSA's
+  seed from 0 to 2^32 - 1); and two of the app's own, `SA_time` and `SA_temp` above 0.
+- **`SA_time`** shows TropFishR's 60 s, `SA_temp` its `1e5`. An empty `SA_time`, `maxit` or
+  `nb.stop.improvement` is R's `NULL`: no time limit, GenSA's 5000 steps, never stop early.
+- **The seed** is GenSA's, 100377 by default, the seed R's GenSA always uses ("ELEFAN_SA", "The
+  seed"); nothing is drawn. Another seed runs in the app and in Python, not in R, and the field's
+  hint says so.
+
+`startFit()` runs `elefanSa` in the worker with the same `{ onProgress, signal, stopSignal }`.
+Each temperature step's `SaProgress` (step, `maxit`, temperature, evaluations, best `Rn`) drives
+the progress panel: step *k* of `maxit`, a bar that is the further of the steps against `maxit`
+and the time against `SA_time`, the clock against `SA_time`, and the best `Rn` after each step.
+Stop ends the run after the step it is in with the best fit so far (`stop` `"cancelled"`,
+`iter` = *k*). That result is the run with `maxit = k + 1` and no time limit, since GenSA's last
+step runs no Markov chain (`stepRecord == maxStep_` ends the run first): `fitSa.browser.test.tsx`
+checks it against `elefanSa` on the main thread, every score evaluated bit for bit, and the
+stopped run's calls and JSON say `maxit = k + 1`, `SA_time = NULL`.
 `startFit()` (`src/app/fitRunner.ts`) takes the seed typed, or draws one with the package's
 `drawSeed()` and writes it into the field, then runs `elefanGa` in the page's `ElefanWorker`
 with `{ onProgress, signal, stopSignal }`. Each generation's `GaProgress` is collected, and the
@@ -3085,7 +3119,7 @@ text that reads back as the same double) and an ASCII minus:
 
 | Export | File | Content |
 | --- | --- | --- |
-| Estimates and settings (CSV) | `parrotfish-<data>-ELEFAN_GA-seed<seed>[-stopped<g>].csv` | `name,value` rows: how the fit ended, the estimates, `phiL`, `Rn`, `ncohort`, `agemax`, the generations, the seed, the data file's name and SHA-256, the samples left out, the unit, `MA`, `addl.sqrt`, `seasonalised`, the bounds searched (as the package reports them), the GA settings, the parrotfish version, the TropFishR commit (`reference/TROPFISHR_COMMIT`), GA's version (3.2.5) and the time of export |
+| Estimates and settings (CSV) | `parrotfish-<data>-<method>-seed<seed>[-stopped<g>].csv` | `name,value` rows: how the fit ended, the estimates, `phiL`, `Rn`, `ncohort`, `agemax`, the generations (`ELEFAN_SA`: the steps and evaluations), the seed, the data file's name and SHA-256, the samples left out, the unit, `MA`, `addl.sqrt`, `seasonalised`, the bounds searched (as the package reports them; `ELEFAN_SA`: `init_par` and the bounds as sent), the GA settings (`ELEFAN_SA`: `SA_time`, `maxit`, `nb.stop.improvement`, `NULL` where not set, and `SA_temp`), the parrotfish version, the TropFishR commit (`reference/TROPFISHR_COMMIT`), GA's version (3.2.5; `ELEFAN_SA`: GenSA's, 1.1.15) and the time of export |
 | Settings (JSON) | `...-settings.json` | `format` `"parrotfish settings"`, `version` 1, the method, the data's name and SHA-256, the settings by R's names; "Load settings (JSON)" reads it back into sections 2 and 4 (`readSettingsJson`) |
 | Plot (SVG) | `....svg` | The workspace's plot, with Plotly's `downloadImage` |
 
@@ -3101,12 +3135,31 @@ say `maxiter = g`. Checked for #24: the example's R call, run in the reference i
 `popSize = 40`, `maxiter = 18`, seed 7, the app's estimates, its R call run in the reference
 image and its Python call agree to the last bit.
 
+For `ELEFAN_SA` the calls are `ELEFAN_SA(...)` and `parrotfish.elefan.fit_sa(...)` with `MA`,
+`seasonalised`, `init_par`, `low_par` and `up_par` of the parameters searched, `SA_time`,
+`maxit` when set, and `addl.sqrt`, `nb.stop.improvement` and `SA_temp` when not TropFishR's
+defaults; Python's has the seed, R's cannot (its GenSA always uses 100377). R repeats a run only
+with that seed and when no time limit ended it (R measures CPU time, the app the clock), so:
+
+- a run that ended before its time limit (by `maxit`, `nb.stop.improvement` or Stop) has
+  `SA_time = NULL` in its calls, with a comment, so that R replays it rather than stopping on its
+  slower clock;
+- a run its time limit ended keeps `SA_time` and says, in the calls and under "Run it in R", that
+  another computer stops at another step;
+- a run with another seed says that R gives other estimates and that the Python call gives these.
+
+Checked for #107: the documented example's call (synLFQ4, `MA = 11`, seasonalised, its start
+and bounds, `SA_time = NULL, maxit = 200`), run in the reference image, gives R's reference
+`par` and `Rn_max` (`elefansa/sa_synlfq4_example`), which the app gives bit for bit, and the
+Python call gives the same; the call for the run stopped after step 5 (`maxit = 6`) gives the
+app's stopped estimates to the last digit.
+
 ### Tests
 
 `npm test` runs Vitest's two projects (`vite.config.ts`): **unit**, in Node.js
 (`tests/*.test.ts`), and **browser**, in Chrome through Playwright (`tests/*.browser.test.tsx`),
 headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`channel:
-"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 157 tests, in about
+"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 173 tests, in about
 10 seconds. The browser tests read synLFQ4 with the package from R's copy
 (`tests/browser/synLFQ4.ts`, as `loadedData`).
 
@@ -3121,6 +3174,8 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `workspace.browser.test.tsx` | `analyse()` on synLFQ4: every score and `ASP` at `MA = 11` bit-identical to R's (`restructure/synLFQ4_ma11`), `fESP` at the true parameters bit-identical (`fitcurves/fitcurves_synLFQ4_true_flagged`), its curve points R's (`t` exactly, `Lt` within 1e-12); the rail driven as a user would: `MA` from 5 to 11 and 15 gives R's `ASP`, the entered curves give `Rn 0.453` in the rail, the estimates, the legend and the plot's `aria-label`; an `MA` of 4 shows the core's message at the field; one bar per non-zero score, and hovering one outlines it in the focus colour; Show, Style and Table; axe finds nothing on the workspace with curves, in the bars, heatmap and counts views with the table, in light and dark |
 | `fit.test.ts` | TropFishR's default bounds (synLFQ4: `Linf` 45.75 to 137.25) and `elitism` (`max(1, round(popSize * 0.05))`, halves to even: 50 gives 2, 70 gives 4, 10 gives 1); `readFit`: the example's settings as `elefanGa`'s options, a bound left at its default not sent, the board's two errors and their count, each setting's type and range (`run = 0` allowed, `maxiter = 0` not, R's integers for the seed), `C` and `ts` not checked unless seasonalised; `rCall` word for word as the board's for the example, and for a file with samples left out, other settings and a stopped run (`maxiter = g`); `pythonCall` likewise; the CSV's every digit (R's `par.csv` and `result.csv`), seed, file, SHA-256 and versions; the file names; the settings JSON loaded back gives the same options; files that are not settings; how a fit ended |
 | `fit.browser.test.tsx` | Section 4 driven as a user would: the `ELEFAN_GA` example (synLFQ4, `MA = 11`, seed 1111) gives R's `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`, `Rn_max`, `ncohort`, `agemax`, `iter` and best fitness per generation bit for bit, its mean fitness per generation within `CLOSE` (`elefan_ga/elefan_ga_example`); the estimates, "Fitted" in section 3 and the curves on the plot; "Run again" repeats it. Stop, and Escape, after the third generation: the run kept equals `elefanGa` on the main thread with `maxiter` set to that generation, bit for bit; Keep and Discard. The board's invalid settings: their messages, `aria-invalid`, the count on the button. axe finds nothing folded, with errors, with the results and with a stopped run, in light and dark |
+| `fitSa.test.ts` | `ELEFAN_SA`'s defaults (`init_par` `Linf` 50 on alba, outside its bounds and noted; `SA_time` 60; GenSA's seed); `readSa`: the documented example as `elefanSa`'s options, a lower bound equal to the upper rejected (GenSA's check), a start that is not a number, `C` and `ts` only when seasonalised, each setting's type and range, empty as R's `NULL`; `readSettings` follows the method; `rCall` and `pythonCall` word for word for the example (`SA_time = NULL, maxit = 200`), a run ended before its time limit (`SA_time = NULL` and why), one its time limit ended and one with another seed (what R cannot repeat, `repeatNote`), a stopped run as `maxit = k + 1`; the CSV's every digit (R's `runs.csv`), `NULL`s and GenSA's version; the settings JSON loaded back gives the same options; how an SA run ended |
+| `fitSa.browser.test.tsx` | Section 4 driven as a user would, `ELEFAN_SA` in the worker: the documented example on synLFQ4 (`elefansa/sa_synlfq4_example`) and TropFishR's defaults on alba with `maxit = 200` (`elefansa/sa_alba_defaults`, the start outside its bounds, noted) give R's `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`, `Rn_max`, `ncohort`, `agemax` and every score evaluated, bit for bit (`EXACT`); the progress panel, the estimates, the R call, the run list, "Fitted" in section 3, "Run again". Stop once three steps have run: the run kept (step *k*) equals `elefanSa` on the main thread with `maxit = k + 1`, bit for bit; Keep. GenSA's checks at their fields and the count on the button. axe finds nothing on the settings, with errors, the results and a stopped run, in light and dark |
 | `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data (which shows Load) and the workspace with synLFQ4, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
 | `wasm.browser.test.ts` | The package on the main thread: `LfqData.fromCsv` and `lfqRestructure` of synLFQ4 with `MA = 11`, every score and `ASP` bit-identical to R's (`restructure/synLFQ4_ma11`). The worker: `elefanGa` on alba with TropFishR's defaults and seed 1 gives R's `Linf`, `K` and `t_anchor` bit for bit, R's `phiL` within `CLOSE`, R's 57 generations, and a progress message for each (`elefan_ga/elefan_ga_defaults_alba`); a fit stopped with `stopSignal` at its third generation keeps its result (`stop` `"cancelled"`). No resource was requested from another origin |
 | `plot.browser.test.tsx` | The partial bundle draws a heatmap, bars and a line, in the light theme's colours and, after the toggle, the dark theme's |
