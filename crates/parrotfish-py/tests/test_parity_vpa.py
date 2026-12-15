@@ -31,7 +31,9 @@ CLOSE_REL = 1e-12
 CLOSE_ABS = 1e-12
 
 with (REFERENCE / "cases" / "vpa.csv").open(newline="") as f:
-    CASES = list(csv.DictReader(f))
+    ALL_CASES = list(csv.DictReader(f))
+# The bindings don't take landings yet (#134): those cases run in Rust only.
+CASES = [c for c in ALL_CASES if not c["landings"]]
 
 # R's names of the outputs, and the binding's
 OUTPUTS = {
@@ -167,8 +169,9 @@ def r_results(folder: Path) -> dict[str, list[float]]:
 
 
 def test_every_case_has_an_output_folder_and_back() -> None:
-    assert sorted(c["case"] for c in CASES) == sorted(p.name for p in OUTPUT.iterdir())
+    assert sorted(c["case"] for c in ALL_CASES) == sorted(p.name for p in OUTPUT.iterdir())
     assert len(CASES) == 89
+    assert len(ALL_CASES) - len(CASES) == 25
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["case"] for c in CASES])

@@ -1,0 +1,1 @@
+'landings' is only available for the length-based VPA/CA.

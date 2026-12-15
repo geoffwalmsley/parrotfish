@@ -43,7 +43,8 @@ results or behaviour.
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
-| `VPA` (without `landings` and `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, R's warnings and messages (not `landings`, #109; `boot`, #110; the plot) | 89/89 reference cases (5602 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
+| `VPA` (without `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, `landings`, `sampleWeight` and `raiseBy` (#109, `VpaOptions::landings`), R's warnings and messages (not `boot`, #110; the plot) | 114/114 reference cases (13984 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS, and the 89 without `landings` on wasm32 (#111) |
+| `lfqRaise` | `parrotfish_core::vpa::lfq_raise` | Ported: `by = "sample"` and `"year"` (named or not), measured or estimated sample weights, `a`, `b`, `LW_unit`, the raising table, every `stop()` but the one for data already raised | 38/38 reference cases (2297 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
 | `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (not `type = "ThompBell"`, #120 and #122; `boot`, #124; the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
@@ -139,8 +140,9 @@ crates/
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; bootLfq; bootUniSummary from boot.rs)
     src/selectivity/          selection curves
       ogive.rs                select_ogive, SelectivityParams, SelectionCurve (select_ogive.R)
-    src/vpa.rs                vpa_age, vpa_length, LwUnit (VPA.R, with checkTerminal and lwUnitA): VPA and cohort analysis
-    src/vpa/tests.rs          its unit tests
+    src/vpa.rs                vpa_age, vpa_length, LwUnit, VpaLandings (VPA.R, with checkTerminal and lwUnitA): VPA and cohort analysis
+    src/vpa/raise.rs          lfq_raise, RaiseOptions, Raising (lfqRaise.R), and VPA's sum per year; its unit tests
+    src/vpa/tests.rs          VPA's unit tests
     src/prediction/           prediction models
       predict_mod.rs          predict_mod_ypr, YprParams, YprOptions, Ypr (predict_mod.R, type = "ypr")
       ypr.rs                  ypr, ypr_sel (ypr.R, ypr_sel.R; crate-private)
@@ -159,6 +161,7 @@ crates/
     tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
     tests/parity/powell_wetherall.rs  the powellwetherall family's comparison
     tests/parity/vpa.rs       the vpa family's comparison
+    tests/parity/lfqraise.rs  the lfqraise family's comparison, and the raising table of the vpa cases with landings
     tests/parity/prediction.rs  the predictmod_ypr family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
@@ -1622,7 +1625,8 @@ One length class has no class width: R stops in `hist()` ("invalid number of 'br
 drawing the first sample, or, for a mid-length of 2 or more, in `sample()`, which samples
 `1:midLength` ("incorrect number of probabilities"). Rust checks it first
 (`ResampleSingleLengthClass`, `resample_one_class`). `lfqResample`'s check of `lfq$raising` has
-no counterpart: `LfqData` holds no raising (`lfqRaise` is not ported).
+no counterpart: `LfqData` holds no raising (`lfq_raise` returns the raised catch apart, as
+`Raised`; see "Input validation").
 
 ## ELEFAN_GA_boot
 
@@ -3905,10 +3909,11 @@ TropFishR f64e2c1. With Apple's libm in place of the port, 19 values of the thre
 cohort analysis of age composition data (lines 312-505), and the length-based VPA and Jones'
 length-based cohort analysis of length-frequency data (lines 510-742). `vpa` is a new family
 module: VPA is neither growth nor mortality estimation, and `VPA_boot` and the yield per recruit
-methods that read its F at length will join it. Not ported: `landings`, `sampleWeight` and
-`raiseBy` (`lfqRaise`, #109), `boot` (`VPA_boot`, #110) and the plot. The bindings (#111) are
-`parrotfish.vpa.vpa_age` and `vpa_length` in Python and `vpaAge` and `vpaLength` in JavaScript
-("Python API", "WebAssembly API").
+methods that read its F at length will join it. `landings`, `sampleWeight` and `raiseBy`
+(lines 249-265) raise the catch with `lfqRaise` first (see "lfqRaise" below, #109). Not ported:
+`boot` (`VPA_boot`, #110) and the plot. The bindings (#111) are `parrotfish.vpa.vpa_age` and
+`vpa_length` in Python and `vpaAge` and `vpaLength` in JavaScript ("Python API", "WebAssembly
+API"), without `landings` (#134).
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -3923,12 +3928,20 @@ methods that read its F at length will join it. Not ported: `landings`, `sampleW
 | `classes.num`, `catch.cohort`, `FM_calc`, `Z`, `survivors_L1`, `survivors_L2`, `annualMeanNr`, `natLoss`, `meanBodyWeight`, `meanBiomassTon`, `yieldTon`, `catch_numbers` | `Vpa::classes_num`, `catch_cohort`, `fm_calc`, `z`, `survivors_l1`, `survivors_l2`, `annual_mean_nr`, `nat_loss`, `mean_body_weight`, `mean_biomass_ton`, `yield_ton`, `catch_numbers` | `catch_cohort` for age data, the weights for length data; `catch_numbers` is `plot_mat`'s `catch` row for age data |
 | `plot_mat` | Not returned | The rows `survivors_l2`, `nat_loss`, `catch_numbers`, `fm_calc` (and the weights): the R runner checks it is that |
 | `warning()`s, `writeLines()` | `Vpa::warnings` (`VpaWarning`), `Vpa::messages` (`VpaMessage`), with R's texts | |
+| `landings`, `sampleWeight`, `raiseBy`, and `param$dates` | `VpaOptions::landings: Option<VpaLandings>` (`landings`, `sample_weight`: `PerGroup`; `raise_by`: `RaiseBy`; `dates`) | `None` for R's `NULL`; the dates are only used with landings |
+| `res$raising` | `Vpa::raising: Option<Raising>` | With landings only |
 
 The steps, in R's order:
 
 1. `checkTerminal`: NA (or `NULL`) is not given; a value given has to be finite; `terminalF`
    has to be above 0 and wins, with a warning, over `terminalE`, which has to be in `(0, 1)`.
-2. `lwUnitA`: `a / 1000` for `LW_unit = "g"`. The catch: `res$catch`, a column of it, or
+2. `lwUnitA`: `a / 1000` for `LW_unit = "g"`. With `landings` (lines 249-265): age data stop
+   ("'landings' is only available for the length-based VPA/CA."), and so does a `catch_unit`;
+   `lfqRaise(param, landings, sampleWeight, by = raiseBy, LW_unit = "kg")` raises the catch with
+   `a` already in kg; a raised catch matrix with a date per column is summed per year,
+   `t(rowsum(t(catch), format(dates, "%Y")))` (`raise::sum_per_year`: the years sorted, double
+   sums over the samples in their order, as R's `rowsum_matrix`), a vector for one year, a matrix
+   of the years for several. The catch: `res$catch`, a column of it, or
    `rowSums(na.rm = TRUE)` of several (`rnum::sum`). Then `a` and `b`, and `M`, are required,
    for age data too.
 3. Age data: `classes.num` from `as.character(age)` up to a `+`; a vector of another length
@@ -3997,6 +4010,20 @@ back one step. R builds that `seq()` (up to 10^8 values); `vpa::seq_by` generate
 11. **The weights of a catch in weight divide by the mean body weight at the class's centre**
    (`a ((L1 + L2) / 2)^b`, the FAO manual's), not Beyer's mean over the class (commented out in
    R).
+12. **With landings, the catch is summed per year only for a matrix with a date per column**:
+   a catch vector (`hake`, `vpa_landings_hake`) stays one raised sample, a matrix without dates
+   stays a matrix of samples, which needs `catch_columns` (`vpa_landings_no_dates`,
+   `vpa_landings_no_dates_matrix`), and fewer dates than samples leave it unsummed
+   (`vpa_landings_dates_short`). Several years make a matrix of the years, which needs
+   `catch_columns` too (`vpa_landings_two_years`); their columns are the years sorted, not the
+   samples' order (`vpa_landings_two_years_column`).
+13. **A raised data frame is a matrix**: `lfqRaise`'s `as.matrix()`, so a column beyond it stops
+   with "subscript out of bounds", not "undefined columns selected"
+   (`vpa_landings_frame_column_out`).
+14. **No `catch_unit` warning with landings** (lines 379, 583): the raised catch is in numbers.
+   `lfqRaise`'s stops come before `VPA`'s check of `a` and `b`: without them and without
+   `sampleWeight` `lfqRaise` stops (`vpa_landings_no_ab`); with measured sample weights it raises
+   and `VPA` then stops (`vpa_landings_no_ab_weight`).
 
 `res$a` in R matches `res$age` partially when the data has no `a` (and `res$par$a` matches
 `par$agemax`), so R finds an `a` that is the ages (`vpa_whiting_a_partial`) and goes on. Rust's
@@ -4019,6 +4046,77 @@ inputs it used, every output, its warnings and what it prints. Every output is `
 warnings, printed messages and errors `EXACT`, word for word and in order. Every value (5602)
 is bit-identical to R on x86_64 Linux (`rust:1.97.1-bookworm` in Docker, as CI) and on aarch64
 macOS (measured 2026-12-15).
+
+25 more cases (#109) give `landings`: `VPA`'s example with landings (`synLFQ7` with a plus
+group, the VPA and Jones' CA), `test-lfqRaise.R`'s calls (constant and doubled landings, the
+`catch_unit` and age-data stops), `raiseBy = "year"` (one year, and two years with named
+landings in another order), measured sample weights, `catch_corFac`, landings of 0, two years
+(without `catch_columns`, with two columns, with the second year's column, the years
+interleaved), `hake`'s catch vector, a catch matrix and data frame without dates, fewer dates
+than samples, no `a` and `b` (with and without sample weights), and `lfqRaise`'s stops. The raising
+table is compared too, at `lfqRaise`'s tiers. Every value (13984 with the 89 above) is
+bit-identical to R on aarch64 macOS (measured 2026-12-15).
+
+## lfqRaise
+
+`lfq_raise(mid_lengths, dates, catch, options)` (`parrotfish_core::vpa`, `src/vpa/raise.rs`)
+ports TropFishR's `lfqRaise` (`R/lfqRaise.R` at the pinned commit): it raises the sampled numbers
+of fish per length class to the total catch, multiplying each sample (or every sample of a
+year) by the landings in kg over the weight of the sample(s). `VPA(landings = )` calls it (see
+"VPA"); the bindings are a follow-up. It lives in `vpa`, the one family that uses it.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `lfq$midLengths`, `lfq$dates`, `lfq$catch` | `mid_lengths: &[f64]`, `dates: Option<&[NaiveDate]>` (any length), `catch: Catch` | A data frame is a matrix (`as.matrix`) |
+| `landings`, `sampleWeight` | `RaiseOptions::landings`, `sample_weight` (`PerGroup`: values with R's `names()` or none; `None` for `NULL`) | |
+| `by` | `RaiseOptions::by` (`RaiseBy::Sample`, `Year`) | `FromStr` takes R's names, without partial matching |
+| `a`, `b` (the argument, else `lfq$par$a`, else `lfq$a`) | `RaiseOptions::a`, `b` (`None` for `NULL`) | The caller resolves them; `VPA` passes `VpaParams`' |
+| `LW_unit` | `RaiseOptions::lw_unit` (`LwUnit`) | |
+| `lfq$catch` | `Raised::catch` (`RaisedCatch::Vector` for a vector, else `Matrix`) | |
+| `lfq$raising` (`sample` or `year`, `landings`, `sampleWeight`, `estimated`, `factor`) | `Raised::raising` (`Raising::by`, `group`, `landings`, `sample_weight`, `estimated`, `factor`) | |
+
+The steps, in R's order:
+
+1. The catch as a matrix (a vector is one column); its rows have to be the length classes.
+2. The groups: each sample, named by its date (`as.character`, `YYYY-MM-DD`) when there is one
+   date per sample, else by its number; or (`by = "year"`, which needs a date per sample) the
+   years `format(dates, "%Y")`, sorted as text, each sample in its year's group.
+3. `matchGroups` for `landings`: one value per group, then for `by = "year"` named values matched
+   to the years (`x[groupNames]`, the first of each name), then finite and `>= 0`.
+4. The sample weights: measured (`matchGroups` again), or `a * midLengths^b` with `a` in kg
+   (`lwUnitA`), `colSums(catch * w, na.rm = TRUE)` per sample and `tapply(..., sum)` per group
+   (both `rnum::sum`, R's long double sums, missing products left out). `a` and `b` are needed
+   only here.
+5. A group with weight 0 but positive landings stops, naming the groups. `factor` is
+   `landings / sampleWeight`, or 0 where the weight is not positive; each count is multiplied by
+   its group's factor (`sweep`), a missing count staying missing.
+
+### R behaviour reproduced on purpose
+
+1. **The samples are named by their numbers unless there is a date per sample**
+   (`lfqraise_no_dates`, `lfqraise_dates_short`, and `lfqraise_no_dates_no_fish` in the stop).
+2. **By sample, the names of `landings` are ignored** (`lfqraise_toy_sample_named`); by year
+   they are matched to the years whatever their order (`lfqraise_toy_year_reordered`, and
+   `lfqraise_toy_sample_weight_year` for `sampleWeight`), and unnamed values are taken in the
+   order of the sorted years, not of the samples (`lfqraise_toy_year_unnamed`). The number of
+   values is checked before the names.
+3. **A missing count is left out of the estimated weight and stays missing**
+   (`lfqraise_catch_na`); a measured weight of 0 with no landings gives factor 0
+   (`lfqraise_toy_zero_weight`, `lfqraise_toy_no_fish_zero`).
+4. **`a` and `b` are needed only to estimate the weights** (`lfqraise_toy_no_par_with_weight`);
+   the arguments win over `lfq$par`, which wins over `lfq` (`lfqraise_toy_args_over_par`,
+   `lfqraise_toy_lfq_ab`).
+5. **A vector stays a vector, a data frame becomes a matrix** (`lfqraise_vector`,
+   `lfqraise_frame`).
+
+### Parity
+
+38 cases (`reference/cases/lfqraise.csv`): `lfqRaise`'s two examples (`synLFQ7` by sample and
+for the year), `test-lfqRaise.R`'s calls and stops, and one case per behaviour above, with
+fractional `b` and landings for the long double sums, by sample and by two years. The raising
+table's groups, its first column's name, `estimated`, whether the raised catch is a vector or a
+matrix, and R's errors are `EXACT`; the raised catch and the table's numbers `CLOSE`. Every
+value (2297) is bit-identical to R on aarch64 macOS (measured 2026-12-15).
 
 ## predict_mod (ypr)
 
@@ -4337,7 +4435,8 @@ writes the outputs to `reference/output/`, which are committed (`reference/READM
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
 `catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`,
-`bootunisummary`, `selectogive`, `zbevertonholt`, `powellwetherall`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
+`bootunisummary`, `selectogive`, `zbevertonholt`, `powellwetherall`, `vpa`, `predictmod_ypr`,
+`lfqraise`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -4439,7 +4538,8 @@ grid point fails 12 `bootunisummary` and 12 `catchcurve_boot` cases, and `symcon
 R's half-to-even `round()` 5 and 7. In `bootSummary`'s binned density, placing `symconv.nd`'s
 counts from `L` instead of `round(N/2) + 1` fails `bootsummary_binned3`. In `VPA`, taking
 `exp((F + M) * dt)` in the old length-based algorithm fails `vpa_hake_old` and
-`vpa_hake_old_noplus`.
+`vpa_hake_old_noplus`. In `lfqRaise`, sorting the years the other way fails 5 of the 38
+`lfqraise` cases and `vpa_landings_two_years_by_year`.
 
 `KDE` is not `CLOSE` because the bandwidth comes from a BFGS search over a function computed
 with eigen and singular value decompositions that are not LAPACK's (see "Kernel density" under
@@ -4643,7 +4743,8 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `Z_BevertonHolt` | (ported after) | 87/87 | 87/87 | 87/87 (#117) | 87/87 |
 | `powell_wetherall` | (ported after) | 1038/1038 | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) | 1038/1038 |
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
-| `VPA` | (ported after) | 5602/5602 | 5602/5602 | (bound after) | 5602/5602 (#111) |
+| `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 5602/5602 (#111, without landings) |
+| `lfqRaise` | (ported after) | (ported after) | 2297/2297 (#109) | not bound | not bound |
 | `predict_mod(type = "ypr")` | (ported after) | 50159/50159 | 50159/50159 | not bound | not bound |
 
 Every `rrandom`, `M_empirical`, `lfqCreate`, `lfqModify`, `optimise`, `ascharacter`,
@@ -4797,6 +4898,13 @@ off.
 `lfq_modify` sorts the groups by date and matches `years` against the year as a number. Effect:
 the same for years 1000 to 9999; no reference case has other years.
 
+`lfqRaise` (and `VPA`'s sum per year) names the samples `as.character(dates)` and groups them by
+`format(dates, "%Y")`, sorted as text, as `lfqModify` does. `lfq_raise` and
+`raise::sum_per_year` write the years with chrono's `%Y`, four digits with leading zeros
+("0999"), and sort that text. Effect: the same group names and order for years 1000 to 9999;
+before 1000 the names have a leading zero and sort before later years (R: after); no reference
+case has other years.
+
 ### Integer arithmetic
 
 R keeps whole-number columns read by `read.csv` as integers (the lengths of
@@ -4862,7 +4970,7 @@ than texts, as the core does.
 `selectogive_lognormal_special`); `select_ogive` returns the same NaN without a warning.
 `VPA` is the one port that returns R's warnings and printed messages (`writeLines`) as they are
 (`Vpa::warnings`, `Vpa::messages`, with R's texts): `checkTerminal`'s, the real cohort's, the
-missing `catch_unit`'s, `log()`'s "NaNs produced", `max()`'s for no catch, and one
+missing `catch_unit`'s (not given with landings), `log()`'s "NaNs produced", `max()`'s for no catch, and one
 `optimize()` warning ("NA/NaN replaced by maximum positive value") per evaluation of a value
 that is not finite (390 in `vpa_hake_above_linf`). The R script writes the printed messages to
 `messages.txt`; the parity tests compare both, word for word and in order. A case that stops
@@ -4955,6 +5063,9 @@ nonsense from:
 | `VPA`'s `analysis_type` or `algorithm` other than R's values, `terminalF` or `terminalE` of several values, `catch_columns` not whole | An undefined `FM_calc` (stops), F = 0 (`algorithm`), `checkTerminal` stops, `[` truncates | Not representable (`AnalysisType`, `Algorithm`, `Option<f64>`, `usize`, 0-based). The bindings (#111) raise `ParrotfishError` or throw `InvalidArgument` for an `analysis_type` or `algorithm` other than R's values, and for column numbers below 1 or not whole. `LW_unit` goes through `match.arg()` in R's `lwUnitA` (`VPA.R`, line 749), which stops for other values and matches a prefix; the bindings take `"kg"`, `"g"` and R's one other prefix, `"k"` (`"kg"`), and raise or throw for anything else, as R stops |
 | An unknown name in `VPA`'s `par` (a typo such as `m`) | `$` finds nothing (`NULL`, so VPA stops for `M`, `a`, `b`), or matches partially | Not representable (`VpaParams`); the bindings (#111) raise or throw `InvalidArgument`, and ignore what R reads but does not use, or an ELEFAN fit's `par` carries: `t0`, `C`, `ts`, `t_anchor` (`tAnchor`) and `phiL` |
 | `VPA` with no ages or mid-lengths | Stops in `strsplit` or later | `EmptyData` |
+| `lfqRaise` of data already raised (`lfq$raising`), and so `VPA(landings = )` of it | Stops: "The catch in lfq has already been raised (lfq$raising)." | Not representable: the Rust input (`mid_lengths`, `dates`, `catch`) carries no raising table, so a raised catch passed again is raised again. `lfqResample`'s and `checkSampledLfq`'s checks of `lfq$raising` have no counterpart either (`LfqData` holds none) |
+| `lfqRaise` without `midLengths` or `catch` | Stops: "lfq has to contain midLengths and catch." | Not representable (both are arguments) |
+| `lfqRaise`'s `by`, `VPA`'s `raiseBy`, abbreviated (`"y"`) | `match.arg` matches it partially | `RaiseBy`'s `FromStr` takes R's full names only (`UnknownRaiseBy`) |
 | `predict_mod(type = "ypr")` with `s_list` and no `Linf` | Stops in `seq()` without `midLengths`; with them, `VBGF(L = )` without `Linf` but with `Winf` takes the lengths for weights (`VBGF.R`, line 155) | `YprMissingParameter` ("Linf", for the ogive; no case for the second) |
 | `predict_mod(type = "ypr")` without `K` or `M` | `NULL` gives empty vectors, and R stops building a data frame | Not representable: `f64` |
 | `predict_mod(type = "ypr")`'s `tc`, `Lc` in `param` as vectors, other elements under partial names (`$` matches `res$a` to `age`) | Vectors are concatenated with the changes; partial matching reads another element | Not representable: `Option<f64>` fields |
@@ -5064,6 +5175,14 @@ The ported functions fail where R stops, with reworded messages:
 | `VPA` (`:`) | "result would be too long a vector" (no catch, after `max()` warns) | `VpaNoCatch` |
 | `VPA` (`optimize`, `if`) | "invalid function value in 'optimize'", "argument is of length zero" (the VPA of one class) | `VpaOneClass` |
 | `VPA` (`if`) | "missing value where TRUE/FALSE needed" (the old algorithm of a missing catch or `M = 0`; one length class without plus group) | `VpaMissingCondition` |
+| `VPA` | "'landings' is only available for the length-based VPA/CA.", "With 'landings', the catch is raised to numbers of fish: please leave catch_unit = NA." | `VpaLandingsForAges`, `VpaLandingsWithCatchUnit` |
+| `lfqRaise` | "The number of rows of the catch matrix does not match the number of length classes." | `RaiseRowsMismatch` |
+| `lfqRaise` | "by = 'year' requires the dates of the samples (lfq$dates)." | `RaiseByYearWithoutDates` |
+| `lfqRaise` | "'landings' has to have one value per sample (2), but has 1." (or `sampleWeight`, per year) | `RaiseWrongLength` |
+| `lfqRaise` | "The names of 'landings' do not match the years of the lfq data (2020)." | `RaiseNamesNotYears` |
+| `lfqRaise` | "'landings' has to be finite and >= 0." (or `sampleWeight`) | `RaiseNotFinite` |
+| `lfqRaise` | "Please provide the sample weight (sampleWeight) or the parameters of the length-weight relationship (a and b)." | `RaiseMissingLengthWeight` |
+| `lfqRaise` | "The following samples have no fish (or weight) but positive landings and cannot be raised: 2021-06-01." | `RaiseNoFish` |
 | `optim(method = "BFGS")` | "initial value in 'vmmin' is not finite", "non-finite finite-difference value [i]", "non-finite value supplied by optim", "'ndeps' is of the wrong length" | `OptimStopped`, with R's message |
 | `select_ogive` | "`<type>` not recognised, possible curve types are "knife_edge", "trawl_ogive", "lognormal" and "normal_fixed"" (lines 128-130) | `UnknownSelectionCurve`, from `SelectionCurve::from_str` |
 | `Z_BevertonHolt` | "Please provide numbers indicating which column of the catch matrix should be analysed!" (a catch matrix without `catch_columns`) | `CatchColumnsRequired` |
@@ -5099,6 +5218,8 @@ there); a unit test does.
 
 `VBGF` checks the ages before `Linf`, and so does `length_at_age`; `age_at_length` checks the
 lengths, `Linf`, then `C` and `D`. `vpa_age` and `vpa_length` stop in R's order: `checkTerminal`, the
+landings (age data, `catch_unit`, then `lfqRaise`'s stops in its order: the rows, the dates for
+`by = "year"`, `landings`, `a` and `b`, `sampleWeight`, the empty samples), the
 catch columns, `a` and `b`, `M`, then the analysis's own stops in the order of `VPA.R` (for
 length data a missing `Linf` with a plus group before `catch_unit`, without one after it).
 `catch_curve` stops in R's order: the catch columns, the

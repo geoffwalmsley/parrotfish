@@ -141,6 +141,7 @@ fn options_arg(value: &JsValue) -> Result<VpaOptions, JsValue> {
         algorithm,
         plus_group,
         lw_unit,
+        landings: None,
     })
 }
 

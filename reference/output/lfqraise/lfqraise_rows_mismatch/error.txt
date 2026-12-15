@@ -1,0 +1,1 @@
+The number of rows of the catch matrix does not match the number of length classes.
