@@ -63,6 +63,36 @@ pub(crate) fn cumsum(xs: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// R's `prod(x, na.rm = TRUE)` of doubles (`rprod` in R 4.6.1's `summary.c`): the product of
+/// the elements that are not NaN (1 for none), accumulated in `long double` and rounded to a
+/// double.
+///
+/// The accumulator is a double-double, as for [`sum`]: it gives the double nearest the exact
+/// product in almost every case, where R's 80-bit accumulator rounds each partial product to
+/// 64 bits (TECHNICAL.md, "Summation"). A partial product beyond the double range is infinite
+/// here; R's long double holds it.
+pub(crate) fn prod_na_rm(xs: impl IntoIterator<Item = f64>) -> f64 {
+    let (mut hi, mut lo) = (1.0_f64, 0.0_f64);
+    for x in xs {
+        if x.is_nan() {
+            continue;
+        }
+        let p = hi * x;
+        if !p.is_finite() || !hi.is_finite() {
+            // infinite (or Inf * 0): no rounding error left to carry
+            hi = p;
+            lo = 0.0;
+            continue;
+        }
+        // hi * x exactly, as p + e; then the low part times x
+        let e = hi.mul_add(x, -p);
+        let low = lo.mul_add(x, e);
+        hi = p + low;
+        lo = low - (hi - p);
+    }
+    if hi.is_finite() { hi + lo } else { hi }
+}
+
 /// R's `mean(x)` of doubles; NaN for an empty slice, as in R. Rcpp's sugar `mean()` (Rcpp
 /// 1.1.2, `sugar/functions/mean.h`) makes the same two passes in `long double`: GA's selection
 /// ([`crate::ga::ls_selection`]) takes Rcpp's `mean()`, and its summary R's.
@@ -437,6 +467,22 @@ pub(crate) fn as_numeric_as_character(x: f64) -> f64 {
 #[cfg(test)]
 #[allow(clippy::float_cmp)] // exact values are meant: these check bit-for-bit results
 mod tests {
+    #[test]
+    fn prod_na_rm_skips_nan_and_rounds_once() {
+        assert_eq!(prod_na_rm([2.0, f64::NAN, 3.0]), 6.0);
+        assert_eq!(prod_na_rm(std::iter::empty()), 1.0);
+        assert_eq!(prod_na_rm([f64::NAN]), 1.0);
+        assert_eq!(prod_na_rm([f64::INFINITY, 2.0]), f64::INFINITY);
+        assert!(prod_na_rm([f64::INFINITY, 0.0]).is_nan());
+        // (1 + 2^-27)^2 (1 - 2^-27)^2 = (1 - 2^-54)^2 = 1 - 2^-53 + 2^-108: the nearest double
+        // is 1 - 2^-53, which the long double accumulator keeps; multiplying in double
+        // rounds 1 - 2^-54 to 1 on the way
+        let e = 2f64.powi(-27);
+        let x = prod_na_rm([1.0 + e, 1.0 + e, 1.0 - e, 1.0 - e]);
+        assert_eq!(x, 1.0 - 2f64.powi(-53));
+        assert_eq!((1.0 + e) * (1.0 + e) * (1.0 - e) * (1.0 - e), 1.0);
+    }
+
     use super::*;
 
     #[test]

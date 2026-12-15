@@ -28,6 +28,9 @@
 //! `n = 1` runs over `0:1`, where index 0 reads and writes nothing, and an index past the end
 //! reads NA.
 
+use std::fmt;
+use std::str::FromStr;
+
 use ndarray::ArrayView2;
 
 use crate::error::{Error, Result};
@@ -64,6 +67,36 @@ pub enum LwUnit {
     Kg,
     /// `"g"`: `lwUnitA` divides `a` by 1000.
     G,
+}
+
+impl LwUnit {
+    /// The unit's R name (`"kg"`, `"g"`).
+    pub fn r_name(self) -> &'static str {
+        match self {
+            Self::Kg => "kg",
+            Self::G => "g",
+        }
+    }
+}
+
+impl fmt::Display for LwUnit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.r_name())
+    }
+}
+
+impl FromStr for LwUnit {
+    type Err = Error;
+
+    /// The unit of an R name. Any other fails as R's `match.arg(LW_unit, c("kg", "g"))` stops
+    /// in `lwUnitA` ([`Error::UnknownLwUnit`]); R's partial matching (`"k"`) is not reproduced.
+    fn from_str(name: &str) -> Result<Self> {
+        match name {
+            "kg" => Ok(Self::Kg),
+            "g" => Ok(Self::G),
+            _ => Err(Error::UnknownLwUnit(name.to_owned())),
+        }
+    }
 }
 
 /// The parameters `VPA` reads from the data (`R/VPA.R`, lines 278-300): from `param$par` if

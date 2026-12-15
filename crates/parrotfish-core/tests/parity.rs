@@ -47,6 +47,8 @@
 //!   `Z/K`, their standard errors and confidence intervals `CLOSE`.
 //! - `VPA` (`parity/vpa.rs`): R's warnings, printed messages and errors `EXACT`, word for word
 //!   and in order; every output `CLOSE`.
+//! - `predict_mod` with `type = "ypr"` (`parity/prediction.rs`): `FM_change`, `Lc`, `tc`, every
+//!   column of `list_Lc_runs`, `df_Es` and `currents` `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -99,6 +101,8 @@ mod elefansa;
 mod gensa;
 #[path = "parity/powell_wetherall.rs"]
 mod powell_wetherall;
+#[path = "parity/prediction.rs"]
+mod prediction;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
 #[path = "parity/sa_boot.rs"]
@@ -160,7 +164,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 27] = [
+const FAMILIES: [Family; 28] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -295,6 +299,11 @@ const FAMILIES: [Family; 27] = [
         name: "vpa",
         r_function: "VPA",
         check: vpa::check_vpa,
+    },
+    Family {
+        name: "predictmod_ypr",
+        r_function: "predict_mod (type = \"ypr\")",
+        check: prediction::check_predictmod_ypr,
     },
 ];
 
@@ -560,6 +569,36 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         }
         Error::LineNotFinite { .. } => r_message.contains("'a' and 'b' must be finite"),
         Error::NoPrimeClass(_) => r_message.contains("argument of length 0"),
+        Error::UnknownLwUnit(_) => r_message.contains("'arg' should be one of"),
+        Error::YprRelativeFishingMortality => {
+            r_message.contains("ypr does not work with relative changes in FM")
+        }
+        Error::MissingRecruitment => {
+            r_message.contains("Either the age or the length at recruitment (tr or Lr)")
+        }
+        // R computes with NULL and stops building a data frame, in ifelse() or in seq()
+        Error::MissingFirstCapture { .. } => {
+            r_message.contains("replacement has 0 rows")
+                || r_message.contains("argument is of length zero")
+        }
+        Error::YprMissingParameter { .. } => {
+            r_message.contains("replacement has length zero")
+                || r_message.contains("arguments imply differing number of rows")
+                || r_message.contains("'to' must be of length 1")
+        }
+        Error::TooFewLengthClasses(_) => r_message.contains("replacement has length zero"),
+        Error::InvalidOgiveLengths { .. } => {
+            r_message.contains("wrong sign in 'by' argument")
+                || r_message.contains("'by' argument is much too small")
+                || r_message.contains("must be a finite number")
+                || r_message.contains("invalid '(to - from)/by'")
+        }
+        Error::YprNoReferencePoint { .. } => {
+            r_message.contains("argument of length 0")
+                || r_message.contains("arguments imply differing number of rows")
+                || r_message.contains("replacement has 0 rows")
+                || r_message.contains("replacement has length zero")
+        }
         _ => false,
     }
 }
