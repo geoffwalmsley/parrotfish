@@ -1,0 +1,92 @@
+"""Virtual population analysis: the numbers and fishing mortality of each age or length class.
+
+Ports TropFishR's ``VPA``: the age-based VPA and Pope's cohort analysis of age composition data
+(:func:`vpa_age`), and the length-based VPA and Jones' length-based cohort analysis of
+length-frequency data (:func:`vpa_length`). Not ported: ``landings`` (raising the sampled
+numbers with ``lfqRaise``, #109) and ``boot`` (#110).
+
+The arguments keep TropFishR's names, in snake case where R's are in camel case
+(``catch_cor_fac``, ``terminal_F``); the results keep R's names (``FM_calc``, ``survivors_L1``,
+``annualMeanNr``, ...), with ``_`` for R's ``.`` (``classes_num``, ``catch_cohort``). Column
+numbers (``catch_columns``) count from 1, as in R. R's warnings and printed messages are
+returned as ``warnings`` and ``messages``, not raised as Python warnings.
+"""
+
+from typing import TypedDict
+
+import numpy as np
+import numpy.typing as npt
+
+from parrotfish._core import vpa_age, vpa_length
+
+__all__ = ["Vpa", "VpaPar", "vpa_age", "vpa_length"]
+
+
+class VpaPar(TypedDict, total=False):
+    """The parameters :func:`vpa_age` and :func:`vpa_length` take (R: ``param$par``, or
+    ``param``), by TropFishR's names.
+
+    A key left out (or ``None``) is missing, R's ``NULL``: ``VPA`` stops without ``M``, ``a``
+    and ``b`` (for age data too), and the length-based VPA without ``Linf`` and ``K``. NaN is
+    R's ``NA``.
+    """
+
+    M: float | npt.ArrayLike | None
+    """Natural mortality, per year: a number, or one per class (else the first is used, with
+    R's message)."""
+    a: float | None
+    """The length-weight relationship ``W = a L^b``: ``a``, in kg (or g with ``LW_unit="g"``)."""
+    b: float | None
+    """The length-weight relationship's ``b``."""
+    Linf: float | None
+    """The asymptotic length (length data; read but not used for age data)."""
+    K: float | None
+    """The growth coefficient, per year (length data; read but not used for age data)."""
+    t0: float | None
+    """Ignored: R reads it but does not use it."""
+    C: float | None
+    """Ignored, as ``t0``."""
+    ts: float | None
+    """Ignored, as ``t0``."""
+    t_anchor: float | None
+    """Ignored: an ELEFAN fit's ``par`` can be passed as it is."""
+    phiL: float | None
+    """Ignored, as ``t_anchor``."""
+
+
+class Vpa(TypedDict):
+    """What :func:`vpa_age` and :func:`vpa_length` return: the outputs TropFishR's ``VPA`` adds
+    to ``param``, one value per class, and R's warnings and messages."""
+
+    classes_num: npt.NDArray[np.float64]
+    """R's ``classes.num``: the ages or mid-lengths as numbers (the text up to a ``+``)."""
+    catch_cohort: npt.NDArray[np.float64] | None
+    """R's ``catch.cohort`` (age data): the catch used, before ``catch_cor_fac`` and
+    ``catch_unit``; ``None`` for length data."""
+    catch_numbers: npt.NDArray[np.float64]
+    """The catch in numbers (for age data ``plot_mat``'s ``catch`` row)."""
+    FM_calc: npt.NDArray[np.float64]
+    """The fishing mortality of each class, per year."""
+    Z: npt.NDArray[np.float64]
+    """Total mortality, ``M + FM_calc``."""
+    survivors_L1: npt.NDArray[np.float64]
+    """The numbers entering each class."""
+    survivors_L2: npt.NDArray[np.float64]
+    """The numbers leaving each class (0 for the last)."""
+    annualMeanNr: npt.NDArray[np.float64]
+    """The mean number in each class over the year."""
+    natLoss: npt.NDArray[np.float64]
+    """The numbers dying of natural causes in each class."""
+    meanBodyWeight: npt.NDArray[np.float64] | None
+    """The mean body weight of each class, kg (length data; else ``None``)."""
+    meanBiomassTon: npt.NDArray[np.float64] | None
+    """The mean biomass of each class, tonnes (length data; else ``None``)."""
+    yieldTon: npt.NDArray[np.float64] | None
+    """The yield of each class, tonnes (length data; else ``None``)."""
+    warnings: list[str]
+    """R's warnings, word for word and in R's order (such as ``"You did not specify
+    catch_unit. ..."``, or one ``"NA/NaN replaced by maximum positive value"`` per evaluation
+    of ``optimise()``)."""
+    messages: list[str]
+    """What R prints (``writeLines``), word for word and in R's order; two of R's messages
+    have two lines."""

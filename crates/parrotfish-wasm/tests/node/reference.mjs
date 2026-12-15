@@ -214,8 +214,12 @@ export function sameError(error, rMessage) {
       const [, variable] = m.match(/infinite (\w+)$/) ?? [];
       return rSays(`NA/NaN/Inf in '${variable}'`);
     }
+    // catchCurve's message; R's indexing in VPA
     case "CatchColumnsWithVector":
-      return rSays("catch_columns selects columns of a catch matrix, but the catch is a vector");
+      return (
+        rSays("catch_columns selects columns of a catch matrix, but the catch is a vector") ||
+        rMessage === "incorrect number of dimensions"
+      );
     // catchCurve's message; R's indexing in Z_BevertonHolt and powell_wetherall
     case "InvalidCatchColumn": {
       const [, ncol] = m.match(/which has (\d+) columns$/) ?? [];
@@ -231,7 +235,9 @@ export function sameError(error, rMessage) {
       return (
         rSays("Age/length classes and catch vector do not have the same length!") ||
         rSays("incorrect length for 'group'") ||
-        rSays("Ages and catch do not have the same length!")
+        rSays("Ages and catch do not have the same length!") ||
+        rSays("Age/length classes and catch do not have the same length!") ||
+        rSays("Midlengths and catch do not have the same length!")
       );
     case "MissingGrowthParameters":
       return rSays("You need to assign values to Linf and K");
@@ -294,6 +300,37 @@ export function sameError(error, rMessage) {
       return rSays("'a' and 'b' must be finite");
     case "NoPrimeClass":
       return rSays("argument of length 0");
+    // VPA
+    case "VpaNoTerminal":
+      return rSays("Please provide either the terminal exploitation rate (terminalE) or the terminal fishing mortality rate (terminalF)!");
+    case "VpaTerminalFNotPositive":
+      return rMessage === "'terminalF' has to be > 0.";
+    case "VpaTerminalEOutOfRange":
+      return rMessage === "'terminalE' has to be > 0 and < 1.";
+    case "VpaTerminalNotFinite": {
+      const [, name] = m.match(/^(terminal[FE]) has to be a finite number$/) ?? [];
+      return rMessage === `'${name}' has to be a finite number.`;
+    }
+    case "VpaMissingLengthWeight":
+      return rSays("VPA requires information about the length-weight relationship. Please provide 'a' and 'b' estimates in res.");
+    case "VpaMissingM":
+      return rSays("Please provide a natural mortality estimate 'M' in res.");
+    case "VpaCatchInWeightForAges":
+      return rSays("The age-based VPA/CA is not applicable to catch in weight.");
+    case "UnknownCatchUnit": {
+      const [, unit] = m.match(/^catch_unit (.*) is not known$/) ?? [];
+      return rMessage.startsWith(`${unit} not known. Please use either `);
+    }
+    case "VpaCatchMatrixWithoutColumns":
+      return rSays("The length-based Cohort analysis is not applicable to length frequency data.");
+    case "VpaMissingLinf":
+      return rMessage === "replacement has length zero" || rMessage === "argument is of length zero";
+    case "VpaNoCatch":
+      return rMessage === "result would be too long a vector";
+    case "VpaOneClass":
+      return rMessage === "invalid function value in 'optimize'" || rMessage === "argument is of length zero";
+    case "VpaMissingCondition":
+      return rMessage === "missing value where TRUE/FALSE needed";
     default:
       return false;
   }

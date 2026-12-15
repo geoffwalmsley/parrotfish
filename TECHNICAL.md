@@ -43,7 +43,7 @@ results or behaviour.
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
-| `VPA` (without `landings` and `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, R's warnings and messages (not `landings`, #109; `boot`, #110; the plot) | 89/89 reference cases (5602 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
+| `VPA` (without `landings` and `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, R's warnings and messages (not `landings`, #109; `boot`, #110; the plot) | 89/89 reference cases (5602 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
 | `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (not `type = "ThompBell"`, #120 and #122; `boot`, #124; the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
@@ -58,14 +58,16 @@ The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
 (`parrotfish.boot.boot_uni_summary`) and `catchCurve(boot = )`
 (`parrotfish.mortality.catch_curve_boot`), and (#117) `Z_BevertonHolt`
 (`parrotfish.mortality.z_beverton_holt`, `z_beverton_holt_age`), `powell_wetherall`
-(`powell_wetherall`) and `select_ogive` (`parrotfish.selectivity.select_ogive`). It runs their
-reference cases (37, 73, 26 and 27, 33, 85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21,
-and 39, 38 and 49) through Python (see "Python API"). The
+(`powell_wetherall`) and `select_ogive` (`parrotfish.selectivity.select_ogive`), and (#111)
+`VPA` (`parrotfish.vpa.vpa_age`, `vpa_length`). It runs their reference cases (37, 73, 26 and
+27, 33, 85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21, 39, 38 and 49, and 89) through
+Python (see "Python API"). The
 WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
 `readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`,
 `catchCurveAge`, `lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`,
 `lfqResample`, `elefanGaBoot`, `elefanSaBoot`, `bootSummary`, `bootUniSummary`,
-`catchCurveBoot`, `zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall`, `selectOgive`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
+`catchCurveBoot`, `zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall`, `selectOgive`,
+`vpaAge`, `vpaLength`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
 and `elefanSaBoot`) off the main thread, and runs the same reference cases through JavaScript
 (see "WebAssembly API"); `ELEFAN_SA`'s and `ELEFAN_SA_boot`'s through JavaScript at `PATH`.
 Every value of these is bit-identical to R's on wasm32 but `bootSummary`'s kernel density
@@ -171,12 +173,13 @@ crates/
     src/mortality/beverton_holt.rs  z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt)
     src/mortality/powell_wetherall.rs  powell_wetherall
     src/selectivity.rs        select_ogive
+    src/vpa.rs                vpa_age, vpa_length (VPA)
     src/elefan.rs             restructure, fit_curves, fit_rsa, fit_ga, fit_sa
     src/elefan/boot.rs        fit_ga_boot (ELEFAN_GA_boot), boot_summary (bootSummary)
     src/elefan/sa_boot.rs     fit_sa_boot (ELEFAN_SA_boot)
     src/boot.rs               boot_uni_summary (bootUniSummary); reading a boot object (boot_raw, seed)
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
-    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, selectivity.py, elefan.py, boot.py, _core.pyi (types), py.typed
+    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, selectivity.py, vpa.py, elefan.py, boot.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, fits, and R parity of each function
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
@@ -191,6 +194,7 @@ crates/
     src/mortality/beverton_holt.rs  zBevertonHolt, zBevertonHoltAge (Z_BevertonHolt)
     src/mortality/powell_wetherall.rs  powellWetherall
     src/selectivity.rs        selectOgive (select_ogive)
+    src/vpa.rs                vpaAge, vpaLength (VPA)
     src/boot.rs               bootUniSummary; reading a boot object (bootRaw, seed)
     src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
       restructure.rs          lfqRestructure
@@ -1998,6 +2002,8 @@ on all cores, with the same results (see "Performance").
 | the same, `param` with `age` (or `midAge`) | `parrotfish.mortality.z_beverton_holt_age(data, *, Lprime_tprime, catch_columns=None)` | `mortality::z_beverton_holt_age` |
 | `powell_wetherall(param, catch_columns = NA, reg_int = NULL)` | `parrotfish.mortality.powell_wetherall(data, *, reg_int, catch_columns=None)` | `mortality::powell_wetherall` |
 | `select_ogive(s_list, Lt, Lc = NA)` | `parrotfish.selectivity.select_ogive(s_list, Lt, Lc=None)` | `selectivity::select_ogive` |
+| `VPA(param, catch_columns = NA, catch_unit = NA, catch_corFac = NA, terminalF = NA, terminalE = NA, analysis_type = "VPA", algorithm = "new", plus_group = TRUE, LW_unit = "kg")`, `param` with `age` | `parrotfish.vpa.vpa_age(data, par, *, catch_columns=None, catch_unit=None, catch_cor_fac=None, terminal_F=None, terminal_E=None, analysis_type="VPA", algorithm="new", plus_group=True, LW_unit="kg")` | `vpa::vpa_age` |
+| the same, `param` with `midLengths` | `parrotfish.vpa.vpa_length(data, par, *, ...)`, the same arguments | `vpa::vpa_length` |
 | `stop()` | `parrotfish.ParrotfishError`, a `ValueError`, with the Rust message | `parrotfish_core::Error` |
 
 Names are Python's (`snake_case`); docstrings give TropFishR's. Each function returns a
@@ -2176,6 +2182,32 @@ reads, is ignored, any other key raises. `Lt` is anything numpy reads (a number 
 as `age_at_length`'s `L`. The results are converted in one function each
 (`src/mortality/beverton_holt.rs`, `powell_wetherall.rs`, `src/selectivity.rs`).
 
+**VPA** (#111). `parrotfish.vpa.vpa_age(data, par, *, ...)` takes `catch_curve_age`'s dict of
+`age` and `catch`, and `vpa_length(data, par, *, ...)` `catch_curve`'s data (an `LfqData` or a
+dict of `mid_lengths` and `catch`); a 1-dimensional catch is R's vector, a 2-dimensional one
+R's matrix, a pandas DataFrame R's data frame (the helpers of `src/mortality.rs`). `par` holds
+what R reads from `param$par` or `param`: `M` (a number, or a sequence, one per class), `a`,
+`b`, `Linf` and `K`. A key left out or `None` is R's `NULL`, which the core stops on where R
+does (no `M`, `a` or `b`, for age data too; no `Linf` or `K` for length data); NaN is R's `NA`.
+`t0`, `C` and `ts` (read and dropped by R), `t_anchor` and `phiL` are ignored, so an ELEFAN
+fit's `par` with `M`, `a` and `b` added can be passed as it is; any other key raises. The
+options are R's arguments with R's defaults: words in camelCase go to snake case, symbols keep
+their case, as `K_l` and `Lprime_tprime` do (`catch_cor_fac` for `catch_corFac`, `terminal_F`
+and `terminal_E` for `terminalF` and `terminalE`, `LW_unit` as R's); `catch_columns` counts from
+1; `catch_unit` takes R's spellings, `None` for `NA`; `analysis_type` and `algorithm` take
+R's values only, `LW_unit` R's values and `"k"`, the prefix `match.arg()` takes for `"kg"`
+(anything else raises before the core runs: see "Input validation"). Both
+return `Vpa`: R's names, `classes.num` and `catch.cohort` with `_` for `.` (`classes_num`,
+`catch_cohort`, `catch_numbers`, `FM_calc`, `Z`, `survivors_L1`, `survivors_L2`,
+`annualMeanNr`, `natLoss`, `meanBodyWeight`, `meanBiomassTon`, `yieldTon`, float64 arrays),
+`None` for what R's result does not have (`catch_cohort` for length data, the weights for age
+data), and R's warnings and printed messages as `warnings` and `messages`, lists of R's texts in
+R's order (a message of two lines is one string with its `\n`). They are fields, not
+`warnings.warn`, as `catch_curve`'s ogive `warning` is (#79): R's are part of the result (a
+failed `optimise()` warns once per evaluation, 390 times in `vpa_hake_above_linf`), a caller can
+show them beside it, and they compare word for word. `plot_mat` is not returned (its rows are
+the outputs). The result is converted in one function (`src/vpa.rs`, `vpa_dict`).
+
 ### Conversions
 
 - **Arrays** go through `numpy.asarray(x, dtype="float64")`, so lists, any numeric dtype, any
@@ -2296,11 +2328,11 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 `catch_curve`, `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`,
 `lfq_resample`, `fit_ga_boot`, `fit_sa_boot`, `boot_summary`, `boot_uni_summary`,
 `catch_curve_boot`, `z_beverton_holt`, `z_beverton_holt_age`, `powell_wetherall`,
-`select_ogive`); each
+`select_ogive`, `vpa_age`, `vpa_length`); each
 family of methods is a Python module that re-exports its functions and defines the `TypedDict`s
 of their results, as `parrotfish-core` has a module per family: `parrotfish.lfq` (also
 re-exported at the top level, as the data the families share), `parrotfish.growth`,
-`parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.elefan` and `parrotfish.boot` (what the bootstrap functions
+`parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.vpa`, `parrotfish.elefan` and `parrotfish.boot` (what the bootstrap functions
 share, as the core's `boot`). A new binding follows the same pattern: the
 functions in a Rust module of `parrotfish-py/src/` named after the core's, R's arguments in
 `snake_case` with R's defaults (the first, the data, positional; the rest keyword-only),
@@ -2345,6 +2377,14 @@ tiers of `tests/parity/selectivity.rs` (the selection `CLOSE`, the knife edge's 
 identical; R's stop for an unknown curve; the cases where R returns an empty selection, or the
 knife edge's zeros, for a parameter missing from `s_list` as `MissingSelectivityParameter`), and
 `test_selectivity.py` the arguments and errors of `select_ogive`.
+
+`test_parity_vpa.py` (#111) runs all 89 `VPA` cases (age and length data) at the tiers of
+`tests/parity/vpa.rs`: which outputs R's result has, R's warnings and printed messages (word for
+word and in order) `EXACT`; every output `CLOSE` (all 5602 values bit-identical on aarch64
+macOS); R's stops as `ParrotfishError` with the core's message for them. A data frame catch
+goes in as a pandas DataFrame, text ages as strings. 0.3 s with `test_vpa.py` (measured
+2026-12-15, aarch64 macOS, debug build). `test_vpa.py` tests the arguments, defaults, `par`, result keys, warnings,
+messages and errors of `vpa_age` and `vpa_length`.
 
 `test_parity_boot.py` (#80) runs all 15 `lfqResample`, 10 `ELEFAN_GA_boot`, 13 `bootSummary`, 16
 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons
@@ -2458,6 +2498,8 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `zBevertonHoltAge({ age, catch }, { LprimeTprime, catchColumns })`, giving `{ tmean, tprime, Z }` | `mortality::z_beverton_holt_age` | the same, `param` with `age` |
 | `powellWetherall(lfq \| { midLengths, catch }, { regInt, catchColumns })`, giving `{ Lmean_Lprime, Lprime, Linf_est, se_Linf, confidenceInt_Linf, ZK, se_ZK, confidenceInt_ZK, intercept, slope, rSquared, dfResidual }` | `mortality::powell_wetherall` | `powell_wetherall(param, catch_columns, reg_int)`: the values it adds to `param`, and the line its plot draws |
 | `selectOgive({ selecType, Lc, L50, L75, meshSizes, select_p1, select_p2 }, Lt, Lc)`, giving a `Float64Array` | `selectivity::select_ogive` | `select_ogive(s_list, Lt, Lc)` |
+| `vpaAge({ age, catch }, { M, a, b }, { catchColumns, catchUnit, catchCorFac, terminalF, terminalE, analysisType, algorithm, plusGroup, LWUnit })`, giving `{ classesNum, catchCohort, catch_numbers, FM_calc, Z, survivors_L1, survivors_L2, annualMeanNr, natLoss, meanBodyWeight, meanBiomassTon, yieldTon, warnings, messages }` (the weights `null`) | `vpa::vpa_age` | `VPA(param, catch_columns, catch_unit, catch_corFac, terminalF, terminalE, analysis_type, algorithm, plus_group, LW_unit)`, `param` with `age`: the outputs it adds to `param`, its warnings and what it prints |
+| `vpaLength(lfq \| { midLengths, catch }, { M, a, b, Linf, K }, options)`, giving the same (`catchCohort` `null`) | `vpa::vpa_length` | the same, `param` with `midLengths` |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -2493,7 +2535,13 @@ Conventions, which later functions keep:
   the literature writes; so do `powellWetherall`'s results (`Lmean_Lprime`, `Linf_est`,
   `se_ZK`, `confidenceInt_Linf`) and `selectOgive`'s `select_p1`, `select_p2` and `Lt`, while
   R's camelCase names stay as they are (`selecType`, `meshSizes`) and `Z_BevertonHolt`'s
-  `Lprime_tprime` becomes `LprimeTprime`, an option (#117). Point and column numbers (`regInt`,
+  `Lprime_tprime` becomes `LprimeTprime`, an option (#117). `VPA`'s options (#111) are R's
+  arguments in camelCase, symbols keeping their case as `LprimeTprime` does (`catchCorFac`,
+  `terminalF`, `terminalE`, `analysisType`, `plusGroup`, `LWUnit` for `LW_unit`); its results
+  keep R's names (`FM_calc`, `survivors_L1`, `annualMeanNr`), R's `classes.num` and
+  `catch.cohort` in camelCase (`classesNum`, `catchCohort`); its `par` is Python's (`M`, `a`, `b`,
+  `Linf`, `K`; `tAnchor` for `t_anchor`). R's warnings and printed messages are `warnings` and
+  `messages`, arrays of R's texts, as in Python. Point and column numbers (`regInt`,
   `catchColumns`) count from 1, as in R and in Python (see "Python API"). `lfqRestructure`'s `asp`
   (#16) stays as it is, as Python's `asp` does. Parameter objects (`par`, `lowPar`, `upPar`)
   are keyed by those names; any other key is an error, so a misspelt parameter (`linf`) cannot
@@ -2786,6 +2834,8 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning`; of `zBevertonHolt`, `zBevertonHoltAge` and `powellWetherall` (#117) |
 | `selectivity.test.mjs` | All 49 `select_ogive` cases (#117) at the tiers of `tests/parity/selectivity.rs`: the selection `CLOSE` (the knife edge's 0 and 1 identical), R's stop as `UnknownSelectionCurve`, a parameter missing from `s_list` as `MissingSelectivityParameter` where R returns an empty selection or the knife edge's zeros |
 | `selectivity-api.test.mjs` | The conversions, defaults (`undefined`, `null` and `NaN` for `Lc`), results and error kinds of `selectOgive` |
+| `vpa.test.mjs` | All 89 `VPA` cases (#111) at the tiers of `tests/parity/vpa.rs`: which outputs R's result has and R's warnings and printed messages (word for word, in order) `EXACT`, every output `CLOSE`, R's stops as their kinds; `whiting`'s data frame as `{ columns }`, text ages as strings. 0.1 s |
+| `vpa-api.test.mjs` | The conversions, defaults (`undefined` and `null`), `par`, options, result keys, warnings, messages and error kinds of `vpaAge` and `vpaLength` (an `LfqData` stays the caller's) |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
 | `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 13 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
 | `boot-api.test.mjs` | The options, defaults, result keys and error kinds of `elefanGaBoot`, `ElefanGaBootRun` (stopped after every step of a small run: `elefanGaBoot` stopped by `progress` there), `bootSummary`, `bootUniSummary`, `lfqResample` and `catchCurveBoot`; the seed; `progress` (stops after, during and at the end of a resample; exceptions) |
@@ -2828,7 +2878,8 @@ summaries). All 39 `Z_BevertonHolt` and 49 `select_ogive` cases (#117) match R, 
 bit-identical (87 and 18657); all 38 `powell_wetherall` cases match R, every value
 bit-identical (1038; before #103, 1032, the other 6 bounds of `confidenceInt_Linf` and
 `confidenceInt_ZK` of `pw_column_na`, `pw_vector_na` and `pw_frame_no_columns` within 7.1e-15
-absolutely, from `qt`'s maths library calls, musl's). Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
+absolutely, from `qt`'s maths library calls, musl's). All 89 `VPA` cases (#111) match R, every
+value bit-identical (5602). Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
 
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
@@ -2855,6 +2906,9 @@ gzipped, up from 810,636 and 343,118 on `main` after #112 (measured 2026-12-15 w
 `zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall` and `selectOgive` (#117) add 17 KB (7 KB
 gzipped): 847,166 bytes, 355,909 gzipped, up from #101's 830,386 and 348,982 (`main` has bound
 nothing since; measured 2026-12-15 with wasm-pack 0.12.1).
+`vpaAge` and `vpaLength` (#111) add 35 KB (14 KB gzipped), the whole of `parrotfish_core::vpa`
+(no binding linked it before): 890,543 bytes, 376,690 gzipped, up from 855,389 and 363,048 on
+`main` after #128 and #126 (measured 2026-12-15 with wasm-pack 0.12.1 on both).
 
 ## Web app
 
@@ -3852,7 +3906,9 @@ cohort analysis of age composition data (lines 312-505), and the length-based VP
 length-based cohort analysis of length-frequency data (lines 510-742). `vpa` is a new family
 module: VPA is neither growth nor mortality estimation, and `VPA_boot` and the yield per recruit
 methods that read its F at length will join it. Not ported: `landings`, `sampleWeight` and
-`raiseBy` (`lfqRaise`, #109), `boot` (`VPA_boot`, #110) and the plot; the bindings are #111.
+`raiseBy` (`lfqRaise`, #109), `boot` (`VPA_boot`, #110) and the plot. The bindings (#111) are
+`parrotfish.vpa.vpa_age` and `vpa_length` in Python and `vpaAge` and `vpaLength` in JavaScript
+("Python API", "WebAssembly API").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -4587,7 +4643,7 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `Z_BevertonHolt` | (ported after) | 87/87 | 87/87 | 87/87 (#117) | 87/87 |
 | `powell_wetherall` | (ported after) | 1038/1038 | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) | 1038/1038 |
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
-| `VPA` | (ported after) | 5602/5602 | 5602/5602 | not bound | not bound |
+| `VPA` | (ported after) | 5602/5602 | 5602/5602 | (bound after) | 5602/5602 (#111) |
 | `predict_mod(type = "ypr")` | (ported after) | 50159/50159 | 50159/50159 | not bound | not bound |
 
 Every `rrandom`, `M_empirical`, `lfqCreate`, `lfqModify`, `optimise`, `ascharacter`,
@@ -4645,8 +4701,8 @@ rewrite.
 `VPA` calls C's `exp` and `log` on scalars (the survivors, `Fcalc`, Pope's F: `rnum::c_exp`,
 `rnum::c_log`) and R's `log` and `^` on vectors (`dt`: `rnum::c_log`, which `R_log` calls for a
 positive value and matches at 0 and below; Jones' `H` and the mean body weight: `rnum::pow`).
-Its 89 cases (5602 values) are bit-identical to R on x86_64 Linux and aarch64 macOS (measured
-2026-12-15).
+Its 89 cases (5602 values) are bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32
+(through Python and Node.js too, #111; measured 2026-12-15).
 
 ### Linear algebra
 
@@ -4810,7 +4866,10 @@ missing `catch_unit`'s, `log()`'s "NaNs produced", `max()`'s for no catch, and o
 `optimize()` warning ("NA/NaN replaced by maximum positive value") per evaluation of a value
 that is not finite (390 in `vpa_hake_above_linf`). The R script writes the printed messages to
 `messages.txt`; the parity tests compare both, word for word and in order. A case that stops
-keeps only R's error (`Error` carries no warnings).
+keeps only R's error (`Error` carries no warnings). The Python and WebAssembly bindings (#111)
+return them as the result's `warnings` and `messages`, lists (arrays) of R's texts, not as
+Python `warnings.warn` (as the ogive's `warning` of #79), and their parity tests compare them
+word for word.
 
 ### Input validation
 
@@ -4893,7 +4952,8 @@ nonsense from:
 | `powell_wetherall` without `reg_int` | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable: `reg_int` is required |
 | `VPA`'s `param` without `a` (or with `par` but no `a` in it) | `res$a` matches `res$age` (or `par$agemax`) partially, and is taken as `a` | Not representable: `VpaParams::a` is given or `None`; `vpa_whiting_a_partial` passes R's ages as NaN, which age data does not use |
 | `VPA` of length data without `K` | Computes NA from an empty `K` (`1/NULL`), with `optimise()`'s warnings | `VpaMissingK` |
-| `VPA`'s `analysis_type` or `algorithm` other than R's values, `terminalF` or `terminalE` of several values, `catch_columns` not whole | An undefined `FM_calc` (stops), F = 0 (`algorithm`), `checkTerminal` stops, `[` truncates | Not representable (`AnalysisType`, `Algorithm`, `Option<f64>`, `usize`, 0-based) |
+| `VPA`'s `analysis_type` or `algorithm` other than R's values, `terminalF` or `terminalE` of several values, `catch_columns` not whole | An undefined `FM_calc` (stops), F = 0 (`algorithm`), `checkTerminal` stops, `[` truncates | Not representable (`AnalysisType`, `Algorithm`, `Option<f64>`, `usize`, 0-based). The bindings (#111) raise `ParrotfishError` or throw `InvalidArgument` for an `analysis_type` or `algorithm` other than R's values, and for column numbers below 1 or not whole. `LW_unit` goes through `match.arg()` in R's `lwUnitA` (`VPA.R`, line 749), which stops for other values and matches a prefix; the bindings take `"kg"`, `"g"` and R's one other prefix, `"k"` (`"kg"`), and raise or throw for anything else, as R stops |
+| An unknown name in `VPA`'s `par` (a typo such as `m`) | `$` finds nothing (`NULL`, so VPA stops for `M`, `a`, `b`), or matches partially | Not representable (`VpaParams`); the bindings (#111) raise or throw `InvalidArgument`, and ignore what R reads but does not use, or an ELEFAN fit's `par` carries: `t0`, `C`, `ts`, `t_anchor` (`tAnchor`) and `phiL` |
 | `VPA` with no ages or mid-lengths | Stops in `strsplit` or later | `EmptyData` |
 | `predict_mod(type = "ypr")` with `s_list` and no `Linf` | Stops in `seq()` without `midLengths`; with them, `VBGF(L = )` without `Linf` but with `Winf` takes the lengths for weights (`VBGF.R`, line 155) | `YprMissingParameter` ("Linf", for the ogive; no case for the second) |
 | `predict_mod(type = "ypr")` without `K` or `M` | `NULL` gives empty vectors, and R stops building a data frame | Not representable: `f64` |

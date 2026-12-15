@@ -188,14 +188,14 @@ pub(crate) fn m_empirical<'py>(
 // ---- catchCurve: the arguments ---------------------------------------------------------------
 
 /// The catch as the core borrows it, owned: R's vector, matrix or data frame.
-enum OwnedCatch {
+pub(crate) enum OwnedCatch {
     Vector(Vec<f64>),
     Matrix(Array2<f64>),
     Frame(Array2<f64>),
 }
 
 impl OwnedCatch {
-    fn view(&self) -> Catch<'_> {
+    pub(crate) fn view(&self) -> Catch<'_> {
         match self {
             Self::Vector(v) => Catch::Vector(v),
             Self::Matrix(m) => Catch::Matrix(m.view()),
@@ -206,7 +206,7 @@ impl OwnedCatch {
 
 /// The catch: a pandas DataFrame is R's data frame, a 1-dimensional array R's vector and a
 /// 2-dimensional one R's matrix (a row per length or age class, a column per sample).
-fn catch_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedCatch> {
+pub(crate) fn catch_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedCatch> {
     let py = value.py();
     let is_frame =
         value.hasattr("columns")? && value.hasattr("index")? && value.hasattr("to_numpy")?;
@@ -243,7 +243,7 @@ fn catch_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedCatch> {
 
 /// The data of `catch_curve` or `catch_curve_age`: a mapping with exactly the keys `classes`
 /// (`mid_lengths` or `age`) and `catch`.
-fn data_mapping<'py>(
+pub(crate) fn data_mapping<'py>(
     value: &Bound<'py, PyAny>,
     classes: &str,
     expected: &str,
@@ -282,7 +282,7 @@ fn data_mapping<'py>(
 
 /// The length data: an `LfqData` (its mid-lengths and catch matrix) or a mapping of
 /// `mid_lengths` and `catch`.
-fn length_data(data: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, OwnedCatch)> {
+pub(crate) fn length_data(data: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, OwnedCatch)> {
     if let Ok(lfq) = data.cast::<LfqData>() {
         let lfq = &lfq.get().inner;
         return Ok((
@@ -296,7 +296,7 @@ fn length_data(data: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, OwnedCatch)> {
 
 /// `catch_columns`: a column number or a sequence of them, counted from 1 as in R, as 0-based
 /// indices; `None` is R's `NA` (none given).
-fn catch_columns_arg(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<usize>>> {
+pub(crate) fn catch_columns_arg(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<usize>>> {
     value
         .filter(|c| !c.is_none())
         .map(|c| {
@@ -610,13 +610,13 @@ pub(crate) fn catch_curve<'py>(
 }
 
 /// The ages: numbers, or text such as ``"7+"`` (strings).
-enum OwnedAges {
+pub(crate) enum OwnedAges {
     Numeric(Vec<f64>),
     Labels(Vec<String>),
 }
 
 /// `age`: numbers, or strings (R's text ages, a plus group such as `"7+"`).
-fn ages_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedAges> {
+pub(crate) fn ages_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedAges> {
     let np = crate::convert::numpy(value.py())?;
     let array = np
         .call_method1("asarray", (value,))

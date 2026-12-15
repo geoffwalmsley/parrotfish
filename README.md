@@ -22,9 +22,9 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall` and `select_ogive`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive` and `VPA` (without `landings` and `boot`), and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24); `ELEFAN_SA` in the same section, with its progress per temperature step, Stop and calls (#107) |
-| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall` and `select_ogive` in Rust, Python and JavaScript; `VPA` in Rust (without `landings` and `boot`); the rest not started |
+| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive` and `VPA` (without `landings` and `boot`) in Rust, Python and JavaScript; `predict_mod(type = "ypr")` in Rust; the rest not started |
 
 ## Setup
 
@@ -163,6 +163,31 @@ print(pw["Linf_est"], pw["ZK"])   # 49.34457589781735 3.1825744780784366, as Tro
 print(select_ogive({"selec_type": "trawl_ogive", "L50": 30, "L75": 35}, [25, 30, 35]))   # [0.25 0.5  0.75]
 ```
 
+Virtual population analysis and cohort analysis (`VPA`, in `parrotfish.vpa`): `vpa_age` for age
+composition data, `vpa_length` for length-frequency data. R's warnings and printed messages
+come back with the result, as `warnings` and `messages`:
+
+```python
+from parrotfish.vpa import vpa_age, vpa_length
+
+# hake, as VPA's example: the length-based VPA, the catch in thousands, a plus group at Linf
+hake = "reference/output/vpa/vpa_hake_vpa/"
+data3 = {"mid_lengths": np.loadtxt(hake + "midlengths.csv", skiprows=1),
+         "catch": np.loadtxt(hake + "catch.csv", skiprows=1)}
+v = vpa_length(data3, {"M": 0.28, "a": 1e-5, "b": 3, "Linf": 130, "K": 0.1},
+               catch_unit="'000", terminal_E=0.5)
+print(v["FM_calc"][:3], v["yieldTon"][0])   # [0.0404695  0.39209449 1.11148816] 13.28967, as TropFishR
+# analysis_type="CA" is Jones' length-based cohort analysis; algorithm="old" Sparre and Venema's trial and error
+
+# whiting, as VPA's example: the age-based VPA of its first year (catch_columns=1)
+wh = "reference/output/vpa/vpa_whiting_vpa/"
+ages = ["0", "1", "2", "3", "4", "5", "6", "7+"]   # R reads "7+" as 7
+w = vpa_age({"age": ages, "catch": np.loadtxt(wh + "catch.csv", skiprows=1, delimiter=",")},
+            {"M": 0.2, "a": 0.00984, "b": 2.926}, catch_columns=1, terminal_E=0.5)
+print(w["FM_calc"][:3])   # [0.177846   0.3126018  1.25322492], as TropFishR
+print(w["warnings"])   # ['You did not specify catch_unit. The Method assumes that catch is provided in numbers!']
+```
+
 Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
 
 ```python
@@ -231,8 +256,8 @@ Python API's names in camelCase:
 ```js
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
-  catchCurve, mEmpirical, powellWetherall, readMeasurementsCsv, selectOgive, vbgf, zBevertonHolt,
-  bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
+  catchCurve, mEmpirical, powellWetherall, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
+  zBevertonHolt, bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
@@ -261,6 +286,11 @@ console.log(cc.lines[0].Z, cc.ogive.L50);   // 0.9847515290181467 14.60952492118
 zBevertonHolt({ midLengths, catch: synLfq3Catch }, { Linf: 50, K: 0.3 }, { LprimeTprime: 20 });   // { Lmean, Lprime, Z }
 powellWetherall({ midLengths, catch: synLfq3Catch }, { regInt: [10, 28] }).Linf_est;   // 49.34457589781735
 selectOgive({ selecType: "trawl_ogive", L50: 30, L75: 35 }, [25, 30, 35]);   // Float64Array [0.25, 0.5, 0.75]
+
+// VPA (vpaAge for age data): hake, as above; R's warnings and messages as arrays of texts
+const vpa = vpaLength({ midLengths: hakeMidLengths, catch: hakeCatch }, { M: 0.28, a: 1e-5, b: 3, Linf: 130, K: 0.1 },
+  { catchUnit: "'000", terminalE: 0.5 });
+console.log(vpa.FM_calc[0], vpa.yieldTon[0], vpa.warnings);   // 0.040469499184367146 13.28967 []
 
 // ELEFAN and ELEFAN_SA take the same data, with their own options:
 const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5, 0.7], ma: 11 });
