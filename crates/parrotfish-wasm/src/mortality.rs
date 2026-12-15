@@ -1,12 +1,17 @@
 //! Mortality ([`parrotfish_core::mortality`]): `mEmpirical`, natural mortality from empirical
-//! formulas (TropFishR's `M_empirical`), and `catchCurve` and `catchCurveAge`, total mortality
-//! from the catch curve of length and of age data (`catchCurve`).
+//! formulas (TropFishR's `M_empirical`); `catchCurve` and `catchCurveAge`, total mortality
+//! from the catch curve of length and of age data (`catchCurve`); `zBevertonHolt` and
+//! `zBevertonHoltAge`, total mortality from the mean length or age (`Z_BevertonHolt`,
+//! [`beverton_holt`]); and `powellWetherall`, `Linf` and Z/K from the Powell-Wetherall plot
+//! (`powell_wetherall`, [`powell_wetherall`](mod@powell_wetherall)).
 //!
 //! Each result is converted in one function (`m_empirical_object`, `catch_curve_object`
 //! and the functions it calls, `line_object`, `ogive_object`, `rebinned_object`), so a
 //! change of the core's result types changes one place.
 
+pub mod beverton_holt;
 pub mod boot;
+pub mod powell_wetherall;
 
 use js_sys::{Array, Function, Object};
 use ndarray::Array2;
@@ -332,6 +337,24 @@ fn r_number(value: &JsValue, what: &str) -> Result<usize, JsValue> {
         })
 }
 
+/// `catchColumns`: a column number or an array of them, counted from 1 as in R, as 0-based
+/// indices; `None` (left out or `null`) is R's `NA`.
+fn catch_columns_arg(value: Option<JsValue>) -> Result<Option<Vec<usize>>, JsValue> {
+    match value {
+        None => Ok(None),
+        Some(v) if v.as_f64().is_some() => Ok(Some(vec![r_number(&v, "catchColumns")?])),
+        Some(v) if Array::is_array(&v) => Ok(Some(
+            Array::from(&v)
+                .iter()
+                .map(|c| r_number(&c, "catchColumns"))
+                .collect::<Result<_, _>>()?,
+        )),
+        Some(_) => Err(invalid_argument(
+            "catchColumns must be a column number or an array of them",
+        )),
+    }
+}
+
 /// `regInt`: `[first, last]`, or an array of them, one per regression line, counted from 1.
 fn reg_int_arg(value: &JsValue) -> Result<Vec<(usize, usize)>, JsValue> {
     const SHAPE: &str = "regInt must be [first, last] or an array of [first, last]";
@@ -394,21 +417,7 @@ fn options_arg(value: &JsValue) -> Result<CatchCurveOptions, JsValue> {
             ));
         }
     };
-    let catch_columns = match present("catchColumns")? {
-        None => None,
-        Some(v) if v.as_f64().is_some() => Some(vec![r_number(&v, "catchColumns")?]),
-        Some(v) if Array::is_array(&v) => Some(
-            Array::from(&v)
-                .iter()
-                .map(|c| r_number(&c, "catchColumns"))
-                .collect::<Result<_, _>>()?,
-        ),
-        Some(_) => {
-            return Err(invalid_argument(
-                "catchColumns must be a column number or an array of them",
-            ));
-        }
-    };
+    let catch_columns = catch_columns_arg(present("catchColumns")?)?;
     Ok(CatchCurveOptions {
         catch_columns,
         cumulative: flag("cumulative")?,

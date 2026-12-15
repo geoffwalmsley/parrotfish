@@ -16,6 +16,14 @@
 //! - `catchCurve(data, par, options)` and `catchCurveAge(data, options)`
 //!   ([`mortality::catch_curve`], [`mortality::catch_curve_age`]): `catchCurve`, total
 //!   mortality from the catch curve of length and of age data (with the selection ogive).
+//! - `zBevertonHolt(data, par, options)` and `zBevertonHoltAge(data, options)`
+//!   ([`mortality::beverton_holt::z_beverton_holt`],
+//!   [`mortality::beverton_holt::z_beverton_holt_age`]): `Z_BevertonHolt`, total mortality
+//!   from the mean length or age.
+//! - `powellWetherall(data, options)` ([`mortality::powell_wetherall::powell_wetherall`]):
+//!   `powell_wetherall`, `Linf` and Z/K from the mean length above each length.
+//! - `selectOgive(sList, Lt, Lc)` ([`selectivity::select_ogive`]): `select_ogive`, the
+//!   fraction of each length the gear retains.
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -69,6 +77,7 @@ pub mod error;
 pub mod growth;
 pub mod lfq;
 pub mod mortality;
+pub mod selectivity;
 
 pub use lfq::LfqData;
 
@@ -829,6 +838,129 @@ export interface CatchCurve {
   rebinned: { midLengths: Float64Array; catch: Float64Array | Matrix } | null;
 }
 
+/**
+ * The growth parameters of `zBevertonHolt` (R: `param$Linf` and `param$K`), both required;
+ * `NaN` is R's `NA`. The others are ignored, so the `par` of an ELEFAN fit can be passed as it is.
+ */
+export interface ZBevertonHoltPar {
+  /** `Linf`: the asymptotic length. */
+  Linf: number;
+  /** `K`: the growth coefficient, per year. */
+  K: number;
+  /** Ignored. */
+  t0?: number | null;
+  /** Ignored. */
+  C?: number | null;
+  /** Ignored. */
+  ts?: number | null;
+  /** Ignored. */
+  tAnchor?: number | null;
+  /** Ignored. */
+  phiL?: number;
+}
+
+/** Options of `zBevertonHolt` and `zBevertonHoltAge`: the arguments of TropFishR's `Z_BevertonHolt`. */
+export interface ZBevertonHoltOptions {
+  /**
+   * `Lprime_tprime`: the length (or age) from which all fish are fully exploited, as a
+   * mid-length (or age); the mean starts at the class nearest it (the first on a tie).
+   */
+  LprimeTprime: number;
+  /**
+   * `catch_columns`: the columns of a catch matrix to use, counted from 1 as in R; several are
+   * summed. Needed for a catch matrix; ignored for a vector. Default none (R's `NA`).
+   */
+  catchColumns?: number | readonly number[] | null;
+}
+
+/** What `zBevertonHolt` returns: the values TropFishR's `Z_BevertonHolt` adds to `param`. */
+export interface ZBevertonHolt {
+  /** `Lmean`: the mean length of the catch from the class nearest `LprimeTprime` on. */
+  Lmean: number;
+  /** `Lprime`: `LprimeTprime` less half the width of the first class. */
+  Lprime: number;
+  /** `Z`: total mortality, per year. */
+  Z: number;
+}
+
+/** What `zBevertonHoltAge` returns. */
+export interface ZBevertonHoltAge {
+  /** `tmean`: the mean age of the catch from the age nearest `LprimeTprime` on. */
+  tmean: number;
+  /** `tprime`: `LprimeTprime` less half the step of the first age. */
+  tprime: number;
+  /** `Z`: total mortality, per year. */
+  Z: number;
+}
+
+/** Options of `powellWetherall`: the arguments of TropFishR's `powell_wetherall`. */
+export interface PowellWetherallOptions {
+  /**
+   * `reg_int`: the first and the last length class of the regression, counted from 1 as in R,
+   * in either order; classes beyond the last are missing, and left out.
+   */
+  regInt: readonly [number, number];
+  /**
+   * `catch_columns`: the columns of a catch matrix to use, counted from 1 as in R; several are
+   * summed. Without them a catch matrix of several columns throws. Default none (R's `NA`).
+   */
+  catchColumns?: number | readonly number[] | null;
+}
+
+/** What `powellWetherall` returns: the values TropFishR's `powell_wetherall` adds to `param`, and its line. */
+export interface PowellWetherall {
+  /** `Lmean_Lprime`: the mean length from each class on, less `Lprime`; `NaN` where missing. */
+  Lmean_Lprime: Float64Array;
+  /** `Lprime`: each mid-length less half the width of the first class. */
+  Lprime: Float64Array;
+  /** `Linf_est`: `-a/b`, from the line's intercept `a` and slope `b`. */
+  Linf_est: number;
+  /** `se_Linf`: its standard error. */
+  se_Linf: number;
+  /** `confidenceInt_Linf`: its 95% confidence interval. */
+  confidenceInt_Linf: [number, number];
+  /** `ZK`: Z/K, `-(1 + b)/b`. */
+  ZK: number;
+  /** `se_ZK`: its standard error, the slope's. */
+  se_ZK: number;
+  /** `confidenceInt_ZK`: its 95% confidence interval. */
+  confidenceInt_ZK: [number, number];
+  /** `summary(lm)$coefficients[1]`: the line's intercept. */
+  intercept: number;
+  /** `summary(lm)$coefficients[2]`: the line's slope. */
+  slope: number;
+  /** `summary(lm)$r.squared`. */
+  rSquared: number;
+  /** The residual degrees of freedom. */
+  dfResidual: number;
+}
+
+/** A selection curve of `selectOgive`, by TropFishR's name (R: `s_list$selecType`). */
+export type SelectionCurve = "knife_edge" | "trawl_ogive" | "lognormal" | "normal_fixed";
+
+/**
+ * The selectivity parameters of `selectOgive`: R's `s_list`, by R's names. Each curve reads
+ * only its own; left out or `null` is missing from R's list, `NaN` is R's `NA`.
+ */
+export interface SelectivityList {
+  /** `selecType`: the curve. */
+  selecType: SelectionCurve;
+  /** `Lc`: the length at first capture, `L50` when there is no `L50`. */
+  Lc?: number | null;
+  /** `L50`: the length at 50% retention (knife edge, trawl ogive). */
+  L50?: number | null;
+  /** `L75`: the length at 75% retention (trawl ogive). */
+  L75?: number | null;
+  /** `meshSizes`: the mesh sizes (gillnet curves). */
+  meshSizes?: number | Float64Array | readonly (number | null | undefined)[] | null;
+  /** `select_p1`: mu of the lognormal curve, the selection factor of the normal curve. */
+  select_p1?: number | null;
+  /** `select_p2`: sigma of either gillnet curve. */
+  select_p2?: number | null;
+  /** `tc`: ignored, as by R's `select_ogive`. */
+  tc?: number | null;
+}
+
 /** Options of `elefanGaBoot`: the arguments of TropFishR's `ELEFAN_GA_boot`, with its defaults. */
 export interface ElefanGaBootOptions extends Omit<ElefanGaOptions, "progress"> {
   /** `popSize`: default 60. */
@@ -1264,7 +1396,12 @@ export type ParrotfishErrorKind =
   | "SeveralYears"
   | "VectoriseCatchNotMatrix"
   | "NatMortLength"
-  | "RobustRegressionNoPoints";
+  | "RobustRegressionNoPoints"
+  | "UnknownSelectionCurve"
+  | "MissingSelectivityParameter"
+  | "CatchColumnsRequired"
+  | "NoPrimeClass"
+  | "LineNotFinite";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`
