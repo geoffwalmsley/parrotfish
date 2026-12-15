@@ -22,9 +22,9 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical` and `catchCurve`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall` and `select_ogive`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24) |
-| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical` and `catchCurve` in Rust, Python and JavaScript; `VPA` in Rust (without `landings` and `boot`); the rest not started |
+| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall` and `select_ogive` in Rust, Python and JavaScript; `VPA` in Rust (without `landings` and `boot`); the rest not started |
 
 ## Setup
 
@@ -144,6 +144,25 @@ print(cc["lines"][0]["Z"], cc["ogive"]["L50"])   # 0.9847515290181467 14.6095249
 # estimated (its parameters are then NaN), else None
 ```
 
+Total mortality from the mean length (`Z_BevertonHolt`), `Linf` and Z/K from the
+Powell-Wetherall plot (`powell_wetherall`), and the gear's selection curves (`select_ogive`, in
+`parrotfish.selectivity`):
+
+```python
+from parrotfish.mortality import powell_wetherall, z_beverton_holt
+from parrotfish.selectivity import select_ogive
+
+# synLFQ2, as Z_BevertonHolt's example (catch_columns=2: the second sample)
+syn2 = "reference/output/zbevertonholt/zbh_example_length/"
+data2 = {"mid_lengths": np.loadtxt(syn2 + "midlengths.csv", skiprows=1),
+         "catch": np.loadtxt(syn2 + "catch.csv", skiprows=1, delimiter=",")}
+print(z_beverton_holt(data2, {"Linf": 100, "K": 0.3}, Lprime_tprime=47.5, catch_columns=2))
+# {'Lmean': 58.89799635701275, 'Lprime': 45.0, 'Z': 0.887221494102228}, as TropFishR
+pw = powell_wetherall(data, reg_int=(10, 28))   # synLFQ3, as above
+print(pw["Linf_est"], pw["ZK"])   # 49.34457589781735 3.1825744780784366, as TropFishR
+print(select_ogive({"selec_type": "trawl_ogive", "L50": 30, "L75": 35}, [25, 30, 35]))   # [0.25 0.5  0.75]
+```
+
 Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
 
 ```python
@@ -212,7 +231,7 @@ Python API's names in camelCase:
 ```js
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
-  catchCurve, mEmpirical, readMeasurementsCsv, vbgf,
+  catchCurve, mEmpirical, powellWetherall, readMeasurementsCsv, selectOgive, vbgf, zBevertonHolt,
   bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
@@ -239,6 +258,9 @@ console.log(vbgf({ Linf: 80, K: 0.6, t0: -0.1 }, [1, 2, 3]));   // Float64Array 
 mEmpirical(["Then_tmax", "Pauly_Linf"], { Linf: 80, K_l: 0.5, temp: 25, tmax: 30 });   // { names, M }
 const cc = catchCurve({ midLengths, catch: synLfq3Catch }, { Linf: 50, K: 0.3, t0: 0 }, { regInt: [9, 21], calcOgive: true });
 console.log(cc.lines[0].Z, cc.ogive.L50);   // 0.9847515290181467 14.609524921188221
+zBevertonHolt({ midLengths, catch: synLfq3Catch }, { Linf: 50, K: 0.3 }, { LprimeTprime: 20 });   // { Lmean, Lprime, Z }
+powellWetherall({ midLengths, catch: synLfq3Catch }, { regInt: [10, 28] }).Linf_est;   // 49.34457589781735
+selectOgive({ selecType: "trawl_ogive", L50: 30, L75: 35 }, [25, 30, 35]);   // Float64Array [0.25, 0.5, 0.75]
 
 // ELEFAN and ELEFAN_SA take the same data, with their own options:
 const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5, 0.7], ma: 11 });

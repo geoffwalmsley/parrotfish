@@ -1,8 +1,10 @@
-// mEmpirical, catchCurve and catchCurveAge through the JavaScript API, against TropFishR's
-// outputs in reference/output/mempirical/ and catchcurve/, at the tiers of the Rust parity tests
+// mEmpirical, catchCurve, catchCurveAge, zBevertonHolt, zBevertonHoltAge and powellWetherall
+// through the JavaScript API, against TropFishR's outputs in reference/output/mempirical/,
+// catchcurve/, zbevertonholt/ and powellwetherall/, at the tiers of the Rust parity tests
 // (TECHNICAL.md, "Tolerance tiers"; crates/parrotfish-core/tests/parity.rs):
 // - CLOSE: M_empirical's estimates; catchCurve's re-binned classes and catch, points, lines and
-//   selection ogive (bit-identical where the maths library is R's, see "Maths library");
+//   selection ogive; Z_BevertonHolt's three values; powell_wetherall's points and estimates
+//   (bit-identical where the maths library is R's, see "Maths library");
 // - EXACT: M_empirical's row names and body lengths, each line's first and last point and its
 //   residual degrees of freedom; whether there is a selection ogive, whether it has L50 to L95
 //   (not for age data), R's names of its values, and whether it warns that the ogive could not
@@ -87,8 +89,8 @@ const rows = (path) =>
 
 // ---- catchCurve ----------------------------------------------------------------------------
 
-/** R's data, growth parameters and options, as the API takes them; and whether they are ages. */
-function inputs(dir) {
+/** R's data (`catch.csv` with `midlengths.csv` or `ages.csv`) as the API takes it. */
+function readData(dir) {
   const [header, ...lines] = readFileSync(join(dir, "catch.csv"), "utf8").trimEnd().split("\n");
   const names = header.split(",");
   const values = lines.map((line) => line.split(",").map(rNumber));
@@ -106,7 +108,12 @@ function inputs(dir) {
   } else {
     data = { midLengths: rows(join(dir, "midlengths.csv")).map(([v]) => rNumber(v)), catch: catchArg };
   }
+  return { data, isAge };
+}
 
+/** R's data, growth parameters and options, as the API takes them; and whether they are ages. */
+function inputs(dir) {
+  const { data, isAge } = readData(dir);
   const par = {};
   const options = {};
   for (const [name, value] of rows(join(dir, "param.csv"))) {
@@ -229,4 +236,104 @@ function compare(cc, dir, counts) {
     });
   }
   test("catchcurve: values compared", (t) => t.diagnostic(`${counts}`));
+}
+
+// ---- Z_BevertonHolt and powell_wetherall ------------------------------------------------------
+
+/** `param.csv`: the growth parameters, and the options as the API takes them. */
+function paramInputs(dir) {
+  const par = {};
+  const options = {};
+  for (const [name, value] of rows(join(dir, "param.csv"))) {
+    if (name === "Linf" || name === "K") par[name] = rNumber(value);
+    else if (name === "Lprime_tprime") options.LprimeTprime = rNumber(value);
+    // R's NA: none; empty: numeric(0)
+    else if (name === "catch_columns" && value !== "NA") {
+      options.catchColumns = value === "" ? [] : value.split(" ").map(Number);
+    } else if (name === "reg_int") options.regInt = value.split(" ").map(Number);
+  }
+  return { par, options };
+}
+
+{
+  const counts = new CloseCount();
+  for (const c of readCases("zbevertonholt")) {
+    test(`zbevertonholt ${c.case}`, (t) => {
+      const dir = join(outputs, "zbevertonholt", c.case);
+      const { data, isAge } = readData(dir);
+      const { par, options } = paramInputs(dir);
+      const run = isAge ? () => pf.zBevertonHoltAge(data, options) : () => pf.zBevertonHolt(data, par, options);
+      const rMessage = rError(dir);
+      if (rMessage !== undefined) {
+        assert.throws(run, (e) => sameError(e, rMessage));
+        t.diagnostic(`both stop: ${rMessage}`);
+        return;
+      }
+      const z = run();
+      const r = rows(join(dir, "result.csv"));
+      assert.deepEqual(
+        Object.keys(z),
+        r.map(([name]) => name),
+      );
+      const problems = [];
+      for (const [name, value] of r) {
+        const problem = counts.check(name, z[name], rNumber(value));
+        if (problem) problems.push(problem);
+      }
+      assert.deepEqual(problems, []);
+    });
+  }
+  test("zbevertonholt: values compared", (t) => t.diagnostic(`${counts}`));
+}
+
+{
+  const counts = new CloseCount();
+  for (const c of readCases("powellwetherall")) {
+    test(`powellwetherall ${c.case}`, (t) => {
+      const dir = join(outputs, "powellwetherall", c.case);
+      const { data, isAge } = readData(dir);
+      assert.ok(!isAge);
+      const { par, options } = paramInputs(dir);
+      assert.deepEqual(par, {});
+      const run = () => pf.powellWetherall(data, options);
+      const rMessage = rError(dir);
+      if (rMessage !== undefined) {
+        assert.throws(run, (e) => sameError(e, rMessage));
+        t.diagnostic(`both stop: ${rMessage}`);
+        return;
+      }
+      const pw = run();
+      const problems = [];
+      const check = (what, a, r) => {
+        const problem = counts.check(what, a, r);
+        if (problem) problems.push(problem);
+      };
+      const points = rows(join(dir, "points.csv"));
+      assert.ok(pw.Lprime instanceof Float64Array && pw.Lmean_Lprime instanceof Float64Array);
+      assert.equal(pw.Lprime.length, points.length);
+      assert.equal(pw.Lmean_Lprime.length, points.length);
+      points.forEach(([lprime, lmeanLprime], i) => {
+        check(`Lprime[${i}]`, pw.Lprime[i], rNumber(lprime));
+        check(`Lmean_Lprime[${i}]`, pw.Lmean_Lprime[i], rNumber(lmeanLprime));
+      });
+      const values = {
+        Linf_est: pw.Linf_est,
+        se_Linf: pw.se_Linf,
+        confidenceInt_Linf_lo: pw.confidenceInt_Linf[0],
+        confidenceInt_Linf_up: pw.confidenceInt_Linf[1],
+        ZK: pw.ZK,
+        se_ZK: pw.se_ZK,
+        confidenceInt_ZK_lo: pw.confidenceInt_ZK[0],
+        confidenceInt_ZK_up: pw.confidenceInt_ZK[1],
+      };
+      const r = rows(join(dir, "result.csv"));
+      assert.deepEqual(
+        r.map(([name]) => name),
+        Object.keys(values),
+      );
+      for (const [name, value] of r) check(name, values[name], rNumber(value));
+      assert.deepEqual(problems.slice(0, 10), []);
+    });
+  }
+  test("powellwetherall: values compared", (t) => t.diagnostic(`${counts}`));
 }

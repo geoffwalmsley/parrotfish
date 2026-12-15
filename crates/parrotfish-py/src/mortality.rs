@@ -1,5 +1,7 @@
 //! `parrotfish.mortality`: natural mortality from empirical formulas (`M_empirical`) and total
-//! mortality from the catch curve (`catchCurve`), for length and age data
+//! mortality from the catch curve (`catchCurve`), for length and age data, from the mean length
+//! or age (`Z_BevertonHolt`, [`beverton_holt`]) and from the Powell-Wetherall plot
+//! (`powell_wetherall`, [`powell_wetherall`](mod@powell_wetherall))
 //! (`parrotfish_core::mortality`).
 //!
 //! Each result is converted in one function ([`m_empirical_dict`], [`catch_curve_dict`] and the
@@ -21,7 +23,9 @@ use crate::convert::{float_array, float_values, float_vec, matrix_array, repr};
 use crate::lfq::LfqData;
 use crate::{core_error, invalid};
 
+pub(crate) mod beverton_holt;
 pub(crate) mod boot;
+pub(crate) mod powell_wetherall;
 
 // ---- M_empirical ---------------------------------------------------------------------------
 
@@ -276,6 +280,34 @@ fn data_mapping<'py>(
     }
 }
 
+/// The length data: an `LfqData` (its mid-lengths and catch matrix) or a mapping of
+/// `mid_lengths` and `catch`.
+fn length_data(data: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, OwnedCatch)> {
+    if let Ok(lfq) = data.cast::<LfqData>() {
+        let lfq = &lfq.get().inner;
+        return Ok((
+            lfq.mid_lengths().to_vec(),
+            OwnedCatch::Matrix(lfq.catch().to_owned()),
+        ));
+    }
+    let (classes, catch) = data_mapping(data, "mid_lengths", "an LfqData or a dict")?;
+    Ok((float_vec("mid_lengths", &classes)?, catch_arg(&catch)?))
+}
+
+/// `catch_columns`: a column number or a sequence of them, counted from 1 as in R, as 0-based
+/// indices; `None` is R's `NA` (none given).
+fn catch_columns_arg(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<usize>>> {
+    value
+        .filter(|c| !c.is_none())
+        .map(|c| {
+            float_values("catch_columns", c)?
+                .into_iter()
+                .map(|v| r_number("catch_columns", v))
+                .collect::<PyResult<Vec<usize>>>()
+        })
+        .transpose()
+}
+
 /// The names `par` takes: the growth parameters `catchCurve` passes to `VBGF`.
 const CC_PARAMS: [&str; 5] = ["Linf", "K", "t0", "C", "ts"];
 
@@ -387,15 +419,7 @@ fn options_arg(
             ));
         }
     };
-    let catch_columns = catch_columns
-        .filter(|c| !c.is_none())
-        .map(|c| {
-            float_values("catch_columns", c)?
-                .into_iter()
-                .map(|v| r_number("catch_columns", v))
-                .collect::<PyResult<Vec<usize>>>()
-        })
-        .transpose()?;
+    let catch_columns = catch_columns_arg(catch_columns)?;
     Ok(CatchCurveOptions {
         catch_columns,
         cumulative,
@@ -568,16 +592,7 @@ pub(crate) fn catch_curve<'py>(
     auto: bool,
     bin_size: Option<f64>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (mid_lengths, catch) = if let Ok(lfq) = data.cast::<LfqData>() {
-        let lfq = &lfq.get().inner;
-        (
-            lfq.mid_lengths().to_vec(),
-            OwnedCatch::Matrix(lfq.catch().to_owned()),
-        )
-    } else {
-        let (classes, catch) = data_mapping(data, "mid_lengths", "an LfqData or a dict")?;
-        (float_vec("mid_lengths", &classes)?, catch_arg(&catch)?)
-    };
+    let (mid_lengths, catch) = length_data(data)?;
     let growth = growth_arg(par)?;
     let options = options_arg(
         M,

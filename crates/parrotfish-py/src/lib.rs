@@ -4,7 +4,7 @@
 //! Keep this crate thin: it converts between Python objects and parrotfish-core's types, and
 //! does no arithmetic, which belongs in parrotfish-core. The Python package
 //! (`python/parrotfish/`) re-exports these names at its top level and in its submodules (`parrotfish.elefan`,
-//! `parrotfish.growth`, `parrotfish.mortality`, `parrotfish.boot`), and
+//! `parrotfish.growth`, `parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.boot`), and
 //! `python/parrotfish/_core.pyi` types them. TECHNICAL.md, "Python API", describes the
 //! conversions.
 
@@ -19,6 +19,7 @@ mod growth;
 mod lfq;
 mod mortality;
 mod progress;
+mod selectivity;
 
 create_exception!(
     parrotfish,
@@ -54,6 +55,19 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mortality::catch_curve, m)?)?;
     m.add_function(wrap_pyfunction!(mortality::catch_curve_age, m)?)?;
     m.add_function(wrap_pyfunction!(mortality::boot::catch_curve_boot, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        mortality::beverton_holt::z_beverton_holt,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        mortality::beverton_holt::z_beverton_holt_age,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        mortality::powell_wetherall::powell_wetherall,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(selectivity::select_ogive, m)?)?;
     m.add_function(wrap_pyfunction!(boot::boot_uni_summary, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;

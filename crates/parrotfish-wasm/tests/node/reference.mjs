@@ -214,16 +214,22 @@ export function sameError(error, rMessage) {
     }
     case "CatchColumnsWithVector":
       return rSays("catch_columns selects columns of a catch matrix, but the catch is a vector");
+    // catchCurve's message; R's indexing in Z_BevertonHolt and powell_wetherall
     case "InvalidCatchColumn": {
       const [, ncol] = m.match(/which has (\d+) columns$/) ?? [];
-      return rSays(`catch_columns has to contain column numbers of the catch matrix (between 1 and ${ncol}).`);
+      return (
+        rSays(`catch_columns has to contain column numbers of the catch matrix (between 1 and ${ncol}).`) ||
+        rMessage === "subscript out of bounds" ||
+        rMessage === "undefined columns selected"
+      );
     }
     case "CatchMatrixWithoutColumns":
       return rSays("The catch curve with constant time interval is not applicable to length-frequency data");
     case "CatchLengthMismatch":
       return (
         rSays("Age/length classes and catch vector do not have the same length!") ||
-        rSays("incorrect length for 'group'")
+        rSays("incorrect length for 'group'") ||
+        rSays("Ages and catch do not have the same length!")
       );
     case "MissingGrowthParameters":
       return rSays("You need to assign values to Linf and K");
@@ -271,6 +277,21 @@ export function sameError(error, rMessage) {
       return rSays("Catch is not of class matrix");
     case "RobustRegressionNoPoints":
       return rSays("missing value where TRUE/FALSE needed");
+    // select_ogive
+    case "UnknownSelectionCurve": {
+      const [, name] = m.match(/^(.*) not recognised/) ?? [];
+      return rSays(`${name} not recognised, possible curve types are`);
+    }
+    // Z_BevertonHolt's message; powell_wetherall stops in its plot
+    case "CatchColumnsRequired":
+      return (
+        rSays("Please provide numbers indicating which column of the catch matrix should be analysed!") ||
+        rSays("'x' and 'y' lengths differ")
+      );
+    case "LineNotFinite":
+      return rSays("'a' and 'b' must be finite");
+    case "NoPrimeClass":
+      return rSays("argument of length 0");
     default:
       return false;
   }

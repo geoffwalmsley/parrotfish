@@ -26,7 +26,11 @@ import {
   lfqResample,
   lfqRestructure,
   mEmpirical,
+  powellWetherall,
   readMeasurementsCsv,
+  selectOgive,
+  zBevertonHolt,
+  zBevertonHoltAge,
   vbgf,
   version,
   type BootFit,
@@ -77,6 +81,14 @@ import {
   type SaFit,
   type SaProgress,
   type SaStop,
+  type PowellWetherall,
+  type PowellWetherallOptions,
+  type SelectionCurve,
+  type SelectivityList,
+  type ZBevertonHolt,
+  type ZBevertonHoltAge,
+  type ZBevertonHoltOptions,
+  type ZBevertonHoltPar,
 } from "../../pkg-node/parrotfish_wasm.js";
 import {
   ElefanGaWorker,
@@ -538,3 +550,42 @@ const startSaBoot: StartMessage<"saBoot"> = {
 elefanSaBoot(lfq, { nbStopImprovement: 5 });
 // @ts-expect-error: a progress function cannot be posted to a worker
 anyFit.elefanSaBoot(lfq, { progress: () => {} });
+
+// zBevertonHolt, zBevertonHoltAge, powellWetherall and selectOgive
+const zbhPar: ZBevertonHoltPar = { Linf: 30, K: 0.5 };
+const zbhOptions: ZBevertonHoltOptions = { LprimeTprime: 14, catchColumns: [1, 2] };
+const zbh: ZBevertonHolt = zBevertonHolt({ midLengths: [10, 12], catch: [5, 2] }, zbhPar, { LprimeTprime: 10 });
+zBevertonHolt(lfq, { Linf: 30, K: 0.5, tAnchor: 0.2, phiL: 2.9 }, zbhOptions);
+const zbhLmean: number = zbh.Lmean;
+const zbhAge: ZBevertonHoltAge = zBevertonHoltAge({ age: ["1", "2", "3+"], catch: [5, 3, 1] }, { LprimeTprime: 2 });
+const zbhTmean: number = zbhAge.tmean;
+// @ts-expect-error: zBevertonHolt needs LprimeTprime
+zBevertonHolt(lfq, zbhPar, { catchColumns: 1 });
+// @ts-expect-error: zBevertonHolt's par needs K
+zBevertonHolt(lfq, { Linf: 30 }, zbhOptions);
+const pwOptions: PowellWetherallOptions = { regInt: [2, 9], catchColumns: 1 };
+const pw: PowellWetherall = powellWetherall(lfq, pwOptions);
+const pwLinf: number = pw.Linf_est;
+const pwPoints: Float64Array = pw.Lmean_Lprime;
+const pwCi: [number, number] = pw.confidenceInt_ZK;
+// @ts-expect-error: powellWetherall's regInt is one pair
+powellWetherall(lfq, { regInt: [[2, 9]] });
+// @ts-expect-error: powellWetherall needs regInt
+powellWetherall(lfq, { catchColumns: 1 });
+const curve: SelectionCurve = "trawl_ogive";
+const sList: SelectivityList = { selecType: curve, L50: 30, L75: 35, tc: null };
+const sel: Float64Array = selectOgive(sList, [25, 30, 35]);
+selectOgive({ selecType: "lognormal", meshSizes: [60, 80], select_p1: 2.8, select_p2: 0.12 }, new Float64Array([20]), 40);
+// @ts-expect-error: an unknown curve
+selectOgive({ selecType: "gillnet" }, [20]);
+// @ts-expect-error: meshSizes keeps R's name
+selectOgive({ selecType: "lognormal", mesh_sizes: [60, 80] }, [20]);
+const selectivityKinds: ParrotfishErrorKind[] = [
+  "UnknownSelectionCurve",
+  "MissingSelectivityParameter",
+  "CatchColumnsRequired",
+  "NoPrimeClass",
+  "LineNotFinite",
+];
+
+export { zbhLmean, zbhTmean, pwLinf, pwPoints, pwCi, sel, selectivityKinds };

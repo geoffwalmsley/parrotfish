@@ -4,7 +4,10 @@ Ports TropFishR's ``M_empirical`` (:func:`m_empirical`), natural mortality M fro
 parameters with twelve empirical formulas, and ``catchCurve``: total mortality Z from the
 length-converted catch curve (:func:`catch_curve`) and from the catch curve of age composition
 data (:func:`catch_curve_age`), both with the selection ogive; and ``catchCurve(boot = )``, the
-catch curve of each resample of a bootstrapped growth analysis (:func:`catch_curve_boot`).
+catch curve of each resample of a bootstrapped growth analysis (:func:`catch_curve_boot`);
+``Z_BevertonHolt``, total mortality from the mean length (:func:`z_beverton_holt`) or age
+(:func:`z_beverton_holt_age`) of the catch; and ``powell_wetherall``, ``Linf`` and Z/K from the
+mean length above each length (:func:`powell_wetherall`).
 
 The life-history parameters keep TropFishR's names (``Linf``, ``K_l``, ``GSI``, ...), as do the
 mortality and selection symbols of the results (``M``, ``Z``, ``FM``, ``L50``, ``Sobs``, ...);
@@ -16,22 +19,37 @@ from typing import Literal, TypedDict
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import catch_curve, catch_curve_age, catch_curve_boot, m_empirical
+from parrotfish._core import (
+    catch_curve,
+    catch_curve_age,
+    catch_curve_boot,
+    m_empirical,
+    powell_wetherall,
+    z_beverton_holt,
+    z_beverton_holt_age,
+)
 
 __all__ = [
     "CatchCurve",
     "CatchCurveBoot",
     "CatchCurvePar",
     "MEstimates",
+    "PowellWetherall",
     "Rebinned",
     "RegressionLine",
     "RegressionPoints",
     "SelectionOgive",
     "SizeDependentM",
+    "ZBevertonHolt",
+    "ZBevertonHoltAge",
+    "ZBevertonHoltPar",
     "catch_curve",
     "catch_curve_age",
     "catch_curve_boot",
     "m_empirical",
+    "powell_wetherall",
+    "z_beverton_holt",
+    "z_beverton_holt_age",
 ]
 
 
@@ -218,3 +236,81 @@ class CatchCurveBoot(TypedDict):
     """The resamples whose selection ogive could not be estimated (R warns)."""
     non_integer_catch: bool
     """Whether the catch has counts that are not whole numbers (R warns)."""
+
+
+class ZBevertonHoltPar(TypedDict, total=False):
+    """The growth parameters :func:`z_beverton_holt` takes (R: ``param$Linf``, ``param$K``).
+
+    ``Linf`` and ``K`` are required. ``t0``, ``C``, ``ts``, ``t_anchor`` and ``phiL`` are
+    ignored, as R does not read them, so the ``par`` of an ELEFAN fit can be passed as it is.
+    """
+
+    Linf: float
+    """The asymptotic length."""
+    K: float
+    """The growth coefficient, per year."""
+    t0: float
+    """Ignored."""
+    C: float
+    """Ignored."""
+    ts: float
+    """Ignored."""
+    t_anchor: float
+    """Ignored."""
+    phiL: float
+    """Ignored."""
+
+
+class ZBevertonHolt(TypedDict):
+    """What :func:`z_beverton_holt` returns: the three values TropFishR's ``Z_BevertonHolt``
+    adds to ``param`` for length data."""
+
+    Lmean: float
+    """The mean length of the catch from the class nearest ``Lprime_tprime`` on."""
+    Lprime: float
+    """``Lprime_tprime`` less half the width of the first class."""
+    Z: float
+    """Total mortality, per year: ``K (Linf - Lmean) / (Lmean - Lprime)``."""
+
+
+class ZBevertonHoltAge(TypedDict):
+    """What :func:`z_beverton_holt_age` returns: the three values TropFishR's
+    ``Z_BevertonHolt`` adds to ``param`` for age data."""
+
+    tmean: float
+    """The mean age of the catch from the age nearest ``Lprime_tprime`` on."""
+    tprime: float
+    """``Lprime_tprime`` less half the step of the first age."""
+    Z: float
+    """Total mortality, per year: ``1 / (tmean - tprime)``."""
+
+
+class PowellWetherall(TypedDict):
+    """What :func:`powell_wetherall` returns: the values TropFishR's ``powell_wetherall`` adds
+    to ``param``, and the regression line its plot draws."""
+
+    Lmean_Lprime: npt.NDArray[np.float64]
+    """The mean length of the catch from each class on, less ``Lprime``; NaN where the mean is
+    missing. One per length class."""
+    Lprime: npt.NDArray[np.float64]
+    """Each class's mid-length less half the width of the first class."""
+    Linf_est: float
+    """``Linf``: ``-a/b``, from the line's intercept ``a`` and slope ``b``."""
+    se_Linf: float
+    """The standard error of ``Linf_est``."""
+    confidenceInt_Linf: tuple[float, float]
+    """The 95% confidence interval of ``Linf_est``."""
+    ZK: float
+    """Z/K: ``-(1 + b)/b``."""
+    se_ZK: float
+    """The standard error of ``ZK``: that of the slope."""
+    confidenceInt_ZK: tuple[float, float]
+    """The 95% confidence interval of ``ZK``."""
+    intercept: float
+    """``summary(lm)$coefficients[1]``: the line's intercept ``a``."""
+    slope: float
+    """``summary(lm)$coefficients[2]``: the line's slope ``b``."""
+    r_squared: float
+    """``summary(lm)$r.squared``."""
+    df_residual: int
+    """The residual degrees of freedom."""

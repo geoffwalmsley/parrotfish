@@ -1,6 +1,6 @@
-// The JavaScript API of mEmpirical, catchCurve and catchCurveAge: the conversions, the defaults
-// (undefined and null), the options, the results' keys and the kind of every error. R parity is
-// in mortality.test.mjs.
+// The JavaScript API of mEmpirical, catchCurve, catchCurveAge, zBevertonHolt, zBevertonHoltAge and
+// powellWetherall: the conversions, the defaults (undefined and null), the options, the results'
+// keys and the kind of every error. R parity is in mortality.test.mjs.
 
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
@@ -232,4 +232,115 @@ test("catchCurveAge", () => {
   throwsKind(() => pf.catchCurveAge(AGES, { regInt: [2, 6], binSize: 2 }), "BinSizeWithAges");
   throwsKind(() => pf.catchCurveAge({ ...AGES, midLengths: [1] }, { regInt: [2, 6] }), "InvalidArgument", /no option 'midLengths'/);
   throwsKind(() => pf.catchCurveAge(AGES, { regInt: [2, 6], M: "high" }), "InvalidArgument", /M must be a number/);
+});
+
+// ---- zBevertonHolt --------------------------------------------------------------------------
+
+const ZBH = { midLengths: [10, 12, 14, 16, 18], catch: [100, 80, 60, 40, 20] };
+const ZBH_PAR = { Linf: 30, K: 0.5 };
+
+test("zBevertonHolt: the result", () => {
+  const z = pf.zBevertonHolt(ZBH, ZBH_PAR, { LprimeTprime: 14 });
+  assert.deepEqual(Object.keys(z), ["Lmean", "Lprime", "Z"]);
+  const lmean = (60 * 14 + 40 * 16 + 20 * 18) / 120;
+  assert.ok(Math.abs(z.Lmean - lmean) < 1e-12);
+  assert.equal(z.Lprime, 13);
+  assert.ok(Math.abs(z.Z - (0.5 * (30 - lmean)) / (lmean - 13)) < 1e-12);
+  // an ELEFAN fit's par, null catchColumns, NaN Linf
+  const fitPar = { Linf: 30, K: 0.5, tAnchor: 0.3, C: 0, ts: 0, phiL: 2.65, t0: null };
+  assert.deepEqual(pf.zBevertonHolt(ZBH, fitPar, { LprimeTprime: 14, catchColumns: null }), z);
+  assert.ok(Number.isNaN(pf.zBevertonHolt(ZBH, { Linf: NaN, K: 0.5 }, { LprimeTprime: 14 }).Z));
+});
+
+test("zBevertonHolt: LfqData and catch columns", () => {
+  const second = [1, 2, 3, 4, 5];
+  const data = ZBH.catch.flatMap((c, i) => [c, second[i]]);
+  const lfq = pf.LfqData.fromArrays({ midLengths: ZBH.midLengths, dates: ["2024-01-15", "2024-04-15"], catch: { data, shape: [5, 2] } });
+  try {
+    assert.deepEqual(pf.zBevertonHolt(lfq, ZBH_PAR, { LprimeTprime: 14, catchColumns: 1 }), pf.zBevertonHolt(ZBH, ZBH_PAR, { LprimeTprime: 14 }));
+    const summed = { midLengths: ZBH.midLengths, catch: ZBH.catch.map((c, i) => c + second[i]) };
+    assert.deepEqual(
+      pf.zBevertonHolt(lfq, ZBH_PAR, { LprimeTprime: 14, catchColumns: [1, 2] }),
+      pf.zBevertonHolt(summed, ZBH_PAR, { LprimeTprime: 14 }),
+    );
+    throwsKind(() => pf.zBevertonHolt(lfq, ZBH_PAR, { LprimeTprime: 14 }), "CatchColumnsRequired", /^Please provide numbers/);
+    throwsKind(() => pf.zBevertonHolt(lfq, ZBH_PAR, { LprimeTprime: 14, catchColumns: [] }), "CatchColumnsRequired");
+    throwsKind(() => pf.zBevertonHolt(lfq, ZBH_PAR, { LprimeTprime: 14, catchColumns: 3 }), "InvalidCatchColumn");
+    throwsKind(() => pf.zBevertonHolt(lfq, ZBH_PAR, { LprimeTprime: 14, catchColumns: 0 }), "InvalidArgument", /counted from 1/);
+    assert.equal(lfq.nSamples, 2, "the LfqData is still the caller's");
+  } finally {
+    lfq.free();
+  }
+  // a vector ignores catchColumns, as in R
+  assert.deepEqual(pf.zBevertonHolt(ZBH, ZBH_PAR, { LprimeTprime: 14, catchColumns: 5 }), pf.zBevertonHolt(ZBH, ZBH_PAR, { LprimeTprime: 14 }));
+});
+
+test("zBevertonHolt: R's stops and invalid arguments", () => {
+  throwsKind(() => pf.zBevertonHolt({ ...ZBH, catch: [80, 60, 40, 20] }, ZBH_PAR, { LprimeTprime: 14 }), "CatchLengthMismatch");
+  throwsKind(() => pf.zBevertonHolt(ZBH, ZBH_PAR, { LprimeTprime: NaN }), "NoPrimeClass");
+  throwsKind(() => pf.zBevertonHolt(ZBH, { Linf: 30 }, { LprimeTprime: 14 }), "InvalidArgument", /par needs Linf and K/);
+  throwsKind(() => pf.zBevertonHolt(ZBH, { Linf: 30, K: null }, { LprimeTprime: 14 }), "InvalidArgument", /par needs Linf and K/);
+  throwsKind(() => pf.zBevertonHolt(ZBH, { ...ZBH_PAR, Winf: 1 }, { LprimeTprime: 14 }), "InvalidArgument", /has no parameter 'Winf'/);
+  throwsKind(() => pf.zBevertonHolt(ZBH, ZBH_PAR, {}), "InvalidArgument", /options.LprimeTprime is missing/);
+  throwsKind(() => pf.zBevertonHolt(ZBH, ZBH_PAR), "InvalidArgument", /options must be an object/);
+  throwsKind(() => pf.zBevertonHolt(ZBH, ZBH_PAR, { Lprime_tprime: 14 }), "InvalidArgument", /has no option 'Lprime_tprime'/);
+  throwsKind(() => pf.zBevertonHolt(ZBH, ZBH_PAR, { LprimeTprime: "14" }), "InvalidArgument", /LprimeTprime must be a number/);
+});
+
+test("zBevertonHoltAge", () => {
+  const z = pf.zBevertonHoltAge(AGES, { LprimeTprime: 3 });
+  assert.deepEqual(Object.keys(z), ["tmean", "tprime", "Z"]);
+  assert.equal(z.tprime, 2.5);
+  const tmean = (3 * 600 + 4 * 300 + 5 * 140 + 6 * 70) / (600 + 300 + 140 + 70);
+  assert.ok(Math.abs(z.tmean - tmean) < 1e-12);
+  assert.deepEqual(pf.zBevertonHoltAge({ ...AGES, age: ["1", "2", "3", "4", "5", "6+"] }, { LprimeTprime: 3 }), z);
+  const matrix = { age: AGES.age, catch: { data: AGES.catch.flatMap((c) => [c, c]), shape: [6, 2] } };
+  assert.deepEqual(pf.zBevertonHoltAge(matrix, { LprimeTprime: 3, catchColumns: 2 }), z);
+  throwsKind(() => pf.zBevertonHoltAge(matrix, { LprimeTprime: 3 }), "CatchColumnsRequired");
+  throwsKind(() => pf.zBevertonHoltAge({ midAge: AGES.age, catch: AGES.catch }, { LprimeTprime: 3 }), "InvalidArgument", /has no option 'midAge'/);
+});
+
+// ---- powellWetherall ------------------------------------------------------------------------
+
+test("powellWetherall: the result", () => {
+  const pw = pf.powellWetherall(ZBH, { regInt: [1, 4] });
+  assert.deepEqual(Object.keys(pw), [
+    "Lmean_Lprime",
+    "Lprime",
+    "Linf_est",
+    "se_Linf",
+    "confidenceInt_Linf",
+    "ZK",
+    "se_ZK",
+    "confidenceInt_ZK",
+    "intercept",
+    "slope",
+    "rSquared",
+    "dfResidual",
+  ]);
+  assert.ok(pw.Lmean_Lprime instanceof Float64Array && pw.Lprime instanceof Float64Array);
+  assert.deepEqual(Array.from(pw.Lprime), [9, 11, 13, 15, 17]);
+  assert.ok(Math.abs(pw.Linf_est - 20) < 1e-12 && Math.abs(pw.ZK - 2) < 1e-12);
+  assert.ok(Math.abs(pw.slope + 1 / 3) < 1e-12);
+  assert.equal(pw.dfResidual, 2);
+  assert.equal(pw.confidenceInt_ZK.length, 2);
+  // in either order; rows beyond the classes are missing
+  assert.ok(Math.abs(pf.powellWetherall(ZBH, { regInt: [4, 1] }).Linf_est - pw.Linf_est) < 1e-12);
+  assert.equal(pf.powellWetherall(ZBH, { regInt: [1, 9] }).dfResidual, 3);
+});
+
+test("powellWetherall: R's stops and invalid arguments", () => {
+  throwsKind(() => pf.powellWetherall(ZBH, { regInt: [2, 2] }), "LineNotFinite");
+  throwsKind(() => pf.powellWetherall(ZBH, { regInt: [7, 9] }), "RegressionNoCases");
+  throwsKind(() => pf.powellWetherall({ ...ZBH, catch: [80, 60, 40, 20] }, { regInt: [1, 4] }), "CatchLengthMismatch");
+  const matrix = { midLengths: ZBH.midLengths, catch: { data: ZBH.catch.flatMap((c) => [c, 1]), shape: [5, 2] } };
+  throwsKind(() => pf.powellWetherall(matrix, { regInt: [1, 4] }), "CatchColumnsRequired");
+  assert.deepEqual(
+    Array.from(pf.powellWetherall(matrix, { regInt: [1, 4], catchColumns: 1 }).Lmean_Lprime),
+    Array.from(pf.powellWetherall(ZBH, { regInt: [1, 4] }).Lmean_Lprime),
+  );
+  throwsKind(() => pf.powellWetherall(ZBH, {}), "InvalidArgument", /options.regInt is missing/);
+  throwsKind(() => pf.powellWetherall(ZBH, { regInt: [1, 2, 3] }), "InvalidArgument", /regInt must be \[first, last\]/);
+  throwsKind(() => pf.powellWetherall(ZBH, { regInt: [0, 3] }), "InvalidArgument", /counted from 1/);
+  throwsKind(() => pf.powellWetherall(ZBH, { reg_int: [1, 3] }), "InvalidArgument", /has no option 'reg_int'/);
 });
