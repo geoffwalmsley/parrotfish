@@ -24,6 +24,9 @@
 //!   `powell_wetherall`, `Linf` and Z/K from the mean length above each length.
 //! - `selectOgive(sList, Lt, Lc)` ([`selectivity::select_ogive`]): `select_ogive`, the
 //!   fraction of each length the gear retains.
+//! - `vpaAge(data, par, options)` and `vpaLength(data, par, options)` ([`vpa::vpa_age`],
+//!   [`vpa::vpa_length`]): `VPA`, virtual population analysis and cohort analysis of age and
+//!   of length data, with R's warnings and printed messages.
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -78,6 +81,7 @@ pub mod growth;
 pub mod lfq;
 pub mod mortality;
 pub mod selectivity;
+pub mod vpa;
 
 pub use lfq::LfqData;
 
@@ -961,6 +965,99 @@ export interface SelectivityList {
   tc?: number | null;
 }
 
+/**
+ * The parameters of `vpaAge` and `vpaLength` (R: `param$par`, or `param`), by TropFishR's
+ * names. Left out or `null` is R's `NULL`: VPA stops without `M`, `a` and `b` (for age data
+ * too), the length-based VPA without `Linf` and `K`. `NaN` is R's `NA`.
+ */
+export interface VpaPar {
+  /** `M`: natural mortality, per year; one per class, or one for all (else the first, with R's message). */
+  M?: number | Float64Array | readonly (number | null | undefined)[] | null;
+  /** `a`: the length-weight relationship `W = a L^b`, in kg (or g with `LWUnit: "g"`). */
+  a?: number | null;
+  /** `b`: the length-weight relationship's exponent. */
+  b?: number | null;
+  /** `Linf`: the asymptotic length (length data; read but not used for age data). */
+  Linf?: number | null;
+  /** `K`: the growth coefficient, per year (length data; read but not used for age data). */
+  K?: number | null;
+  /** Ignored: R reads it but does not use it. */
+  t0?: number | null;
+  /** Ignored, as `t0`. */
+  C?: number | null;
+  /** Ignored, as `t0`. */
+  ts?: number | null;
+  /** Ignored, so that the `par` of an ELEFAN fit can be passed as it is. */
+  tAnchor?: number | null;
+  /** Ignored. */
+  phiL?: number;
+}
+
+/** Options of `vpaAge` and `vpaLength`: the arguments of TropFishR's `VPA`, with its defaults. */
+export interface VpaOptions {
+  /**
+   * `catch_columns`: the columns of a catch matrix to use, counted from 1 as in R; several are
+   * summed. Needed for a catch matrix of length data; for age data, without them a matrix is
+   * followed as the real cohort on its diagonal. Default none (R's `NA`).
+   */
+  catchColumns?: number | readonly number[] | null;
+  /**
+   * `catch_unit`, as R spells it: `null` (R's `NA`, numbers, with R's warning), `"'000"`
+   * (thousands), `"'000000"` (millions), or for length data the catch in weight of each class,
+   * `"kg"` or `"tons"`; R's other spellings too. Default `null`.
+   */
+  catchUnit?: string | null;
+  /** `catch_corFac`: a raising factor for the catch. Default none. */
+  catchCorFac?: number | null;
+  /** `terminalF`: the fishing mortality of the last class, above 0. Wins over `terminalE`. */
+  terminalF?: number | null;
+  /** `terminalE`: the exploitation rate of the last class, between 0 and 1. */
+  terminalE?: number | null;
+  /** `analysis_type`: the VPA, or the cohort analysis (Pope's for ages, Jones' for lengths). Default `"VPA"`. */
+  analysisType?: "VPA" | "CA";
+  /** `algorithm`: R's `optimise()` (`"new"`, the default) or Sparre and Venema's trial and error. */
+  algorithm?: "new" | "old";
+  /** `plus_group`: the last class is a plus group. Default `true`. */
+  plusGroup?: boolean;
+  /** `LW_unit`: the unit of the weight in the length-weight relationship. Default `"kg"`. */
+  LWUnit?: "kg" | "g";
+}
+
+/**
+ * What `vpaAge` and `vpaLength` return: the outputs TropFishR's `VPA` adds to `param`, one
+ * value per class, by R's names, and R's warnings and printed messages.
+ */
+export interface Vpa {
+  /** `classes.num`: the ages or mid-lengths as numbers (the text up to a `+`). */
+  classesNum: Float64Array;
+  /** `catch.cohort` (age data): the catch used, before `catchCorFac` and `catchUnit`; `null` for length data. */
+  catchCohort: Float64Array | null;
+  /** `catch_numbers`: the catch in numbers. */
+  catch_numbers: Float64Array;
+  /** `FM_calc`: the fishing mortality, per year. */
+  FM_calc: Float64Array;
+  /** `Z`: total mortality, `M + FM_calc`. */
+  Z: Float64Array;
+  /** `survivors_L1`: the numbers entering each class. */
+  survivors_L1: Float64Array;
+  /** `survivors_L2`: the numbers leaving each class (0 for the last). */
+  survivors_L2: Float64Array;
+  /** `annualMeanNr`: the mean number in each class over the year. */
+  annualMeanNr: Float64Array;
+  /** `natLoss`: the numbers dying of natural causes. */
+  natLoss: Float64Array;
+  /** `meanBodyWeight`: the mean body weight, kg (length data; else `null`). */
+  meanBodyWeight: Float64Array | null;
+  /** `meanBiomassTon`: the mean biomass, tonnes (length data; else `null`). */
+  meanBiomassTon: Float64Array | null;
+  /** `yieldTon`: the yield, tonnes (length data; else `null`). */
+  yieldTon: Float64Array | null;
+  /** R's warnings, word for word and in R's order. */
+  warnings: string[];
+  /** What R prints (`writeLines`), word for word and in R's order; two have two lines. */
+  messages: string[];
+}
+
 /** Options of `elefanGaBoot`: the arguments of TropFishR's `ELEFAN_GA_boot`, with its defaults. */
 export interface ElefanGaBootOptions extends Omit<ElefanGaOptions, "progress"> {
   /** `popSize`: default 60. */
@@ -1402,7 +1499,21 @@ export type ParrotfishErrorKind =
   | "MissingSelectivityParameter"
   | "CatchColumnsRequired"
   | "NoPrimeClass"
-  | "LineNotFinite";
+  | "LineNotFinite"
+  | "VpaNoTerminal"
+  | "VpaTerminalFNotPositive"
+  | "VpaTerminalEOutOfRange"
+  | "VpaTerminalNotFinite"
+  | "VpaMissingLengthWeight"
+  | "VpaMissingM"
+  | "VpaCatchInWeightForAges"
+  | "UnknownCatchUnit"
+  | "VpaCatchMatrixWithoutColumns"
+  | "VpaMissingLinf"
+  | "VpaMissingK"
+  | "VpaNoCatch"
+  | "VpaOneClass"
+  | "VpaMissingCondition";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`

@@ -171,14 +171,14 @@ pub fn m_empirical(
 // ---- catchCurve: the arguments -------------------------------------------------------------
 
 /// The catch as the core borrows it, owned: R's vector, matrix or data frame.
-enum OwnedCatch {
+pub(crate) enum OwnedCatch {
     Vector(Vec<f64>),
     Matrix(Array2<f64>),
     Frame(Array2<f64>),
 }
 
 impl OwnedCatch {
-    fn view(&self) -> Catch<'_> {
+    pub(crate) fn view(&self) -> Catch<'_> {
         match self {
             Self::Vector(v) => Catch::Vector(v),
             Self::Matrix(m) => Catch::Matrix(m.view()),
@@ -189,7 +189,7 @@ impl OwnedCatch {
 
 /// The catch: a `Float64Array` or array of numbers (R's vector), a `Matrix` (R's matrix, a row
 /// per class), or `{ columns }`, an array of columns (R's data frame).
-fn catch_arg(value: &JsValue) -> Result<OwnedCatch, JsValue> {
+pub(crate) fn catch_arg(value: &JsValue) -> Result<OwnedCatch, JsValue> {
     const WHAT: &str = "catch";
     if value.is_object()
         && !Array::is_array(value)
@@ -225,7 +225,7 @@ fn catch_arg(value: &JsValue) -> Result<OwnedCatch, JsValue> {
 
 /// The length data: an `LfqData` (read through its `toArrays()`, so it stays the caller's), or
 /// `{ midLengths, catch }`.
-fn length_data(value: &JsValue) -> Result<(Vec<f64>, OwnedCatch), JsValue> {
+pub(crate) fn length_data(value: &JsValue) -> Result<(Vec<f64>, OwnedCatch), JsValue> {
     const WHAT: &str = "data";
     convert::object(value, WHAT)?;
     let to_arrays = convert::get(value, "toArrays", WHAT)?;
@@ -252,13 +252,13 @@ fn length_data(value: &JsValue) -> Result<(Vec<f64>, OwnedCatch), JsValue> {
 }
 
 /// The ages: numbers, or text such as `"7+"`.
-enum OwnedAges {
+pub(crate) enum OwnedAges {
     Numeric(Vec<f64>),
     Labels(Vec<String>),
 }
 
 /// `age`: numbers (`NaN`, `null` or `undefined` where missing) or strings, R's text ages.
-fn ages_arg(value: &JsValue) -> Result<OwnedAges, JsValue> {
+pub(crate) fn ages_arg(value: &JsValue) -> Result<OwnedAges, JsValue> {
     if Array::is_array(value) {
         let array = Array::from(value);
         if array.length() > 0 && array.iter().all(|a| a.is_string()) {
@@ -339,7 +339,7 @@ fn r_number(value: &JsValue, what: &str) -> Result<usize, JsValue> {
 
 /// `catchColumns`: a column number or an array of them, counted from 1 as in R, as 0-based
 /// indices; `None` (left out or `null`) is R's `NA`.
-fn catch_columns_arg(value: Option<JsValue>) -> Result<Option<Vec<usize>>, JsValue> {
+pub(crate) fn catch_columns_arg(value: Option<JsValue>) -> Result<Option<Vec<usize>>, JsValue> {
     match value {
         None => Ok(None),
         Some(v) if v.as_f64().is_some() => Ok(Some(vec![r_number(&v, "catchColumns")?])),

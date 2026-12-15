@@ -34,6 +34,8 @@ import {
   zBevertonHoltAge,
   vbgf,
   version,
+  vpaAge,
+  vpaLength,
   type BootFit,
   type BootSummary,
   type BootUniSummary,
@@ -90,6 +92,9 @@ import {
   type ZBevertonHoltAge,
   type ZBevertonHoltOptions,
   type ZBevertonHoltPar,
+  type Vpa,
+  type VpaOptions,
+  type VpaPar,
 } from "../../pkg-node/parrotfish_wasm.js";
 import {
   ElefanGaWorker,
@@ -592,3 +597,40 @@ const selectivityKinds: ParrotfishErrorKind[] = [
 ];
 
 export { zbhLmean, zbhTmean, pwLinf, pwPoints, pwCi, sel, selectivityKinds };
+
+// vpaAge and vpaLength
+const vpaPar: VpaPar = { M: 0.2, a: 0.00984, b: 2.926 };
+const vpaOptions: VpaOptions = { terminalE: 0.5, catchColumns: [1, 2], catchUnit: "'000", analysisType: "CA", LWUnit: "g" };
+const vpaA: Vpa = vpaAge({ age: ["0", "1", "2+"], catch: [599, 678, 1097] }, vpaPar, { terminalF: 0.4 });
+vpaAge({ age: [0, 1, 2], catch: { data: [1, 2, 3, 4, 5, 6], shape: [3, 2] } }, { M: [0.2, 0.3, 0.4], a: 0.01, b: 3 }, vpaOptions);
+const vpaL: Vpa = vpaLength(lfq, { M: 0.3, a: 1e-5, b: 3, Linf: 65, K: 0.25, tAnchor: 0.4, phiL: 2.9 }, { terminalE: 0.5, catchColumns: 1 });
+vpaLength({ midLengths: [10, 15], catch: [5, 2] }, { M: 0.3, a: 1e-5, b: 3, Linf: 65, K: 0.25 });
+const vpaFm: Float64Array = vpaA.FM_calc;
+const vpaWeights: Float64Array | null = vpaL.meanBodyWeight;
+const vpaCohort: Float64Array | null = vpaA.catchCohort;
+const vpaWarnings: string[] = vpaA.warnings;
+const vpaMessages: string[] = vpaL.messages;
+// @ts-expect-error: analysisType takes R's values
+vpaAge({ age: [1], catch: [1] }, vpaPar, { terminalE: 0.5, analysisType: "vpa" });
+// @ts-expect-error: LWUnit is kg or g
+vpaLength(lfq, vpaPar, { terminalE: 0.5, LWUnit: "t" });
+// @ts-expect-error: par takes TropFishR's names
+vpaLength(lfq, { m: 0.2 }, { terminalE: 0.5 });
+const vpaKinds: ParrotfishErrorKind[] = [
+  "VpaNoTerminal",
+  "VpaTerminalFNotPositive",
+  "VpaTerminalEOutOfRange",
+  "VpaTerminalNotFinite",
+  "VpaMissingLengthWeight",
+  "VpaMissingM",
+  "VpaCatchInWeightForAges",
+  "UnknownCatchUnit",
+  "VpaCatchMatrixWithoutColumns",
+  "VpaMissingLinf",
+  "VpaMissingK",
+  "VpaNoCatch",
+  "VpaOneClass",
+  "VpaMissingCondition",
+];
+
+export { vpaFm, vpaWeights, vpaCohort, vpaWarnings, vpaMessages, vpaKinds };
