@@ -16,8 +16,8 @@ results or behaviour.
 | `VBGF(param, L = L)` | `parrotfish_core::growth::age_at_length` | Ported: age at length, with the lookup table for `C != 0` or `D != 1` | 27/27 reference cases; every age bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
-| `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R |
-| `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R |
+| `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
+| `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS); 1032/1038 on wasm32 (6 confidence-interval bounds within 7.1e-15, from `qt`, #103) |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
@@ -42,7 +42,7 @@ results or behaviour.
 | `bootUniSummary` (internal) | `parrotfish_core::boot::boot_uni_summary`, `BootUniSummary` | Ported: `maxDen` (the mode of `ks::kde()`), `median`, `CI` | 16/16 reference cases (9701 values); every value bit-identical to R on x86_64 Linux, 9616/9701 on aarch64 macOS (85 densities of one case within 4.3e-13, relative: `KDE`) |
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R on x86_64 Linux, 6290/6291 on aarch64 macOS (the other within 8.9e-16; `maxDen` of 1 of the 42 summaries from R's resamples, see "Kernel density") |
-| `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
+| `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
 | `VPA` (without `landings` and `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, R's warnings and messages (not `landings`, #109; `boot`, #110; the plot) | 89/89 reference cases (5602 values); every value bit-identical to R on x86_64 Linux and aarch64 macOS |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
@@ -51,17 +51,20 @@ The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
 `age_at_length`), `M_empirical` (`parrotfish.mortality.m_empirical`), `catchCurve`
 (`catch_curve` for length data, `catch_curve_age` for age data), `lfqRestructure`
 (`parrotfish.elefan.restructure`), `lfqFitCurves` (`fit_curves`), `ELEFAN` (`fit_rsa`),
-`ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), and the bootstrap (#80, #101): `lfqResample`
+`ELEFAN_GA` (`fit_ga`) and `ELEFAN_SA` (`fit_sa`), the bootstrap (#80, #101): `lfqResample`
 (`parrotfish.lfq_resample`), `ELEFAN_GA_boot` (`parrotfish.elefan.fit_ga_boot`), `ELEFAN_SA_boot`
 (`fit_sa_boot`), `bootSummary` (`boot_summary`), `bootUniSummary`
 (`parrotfish.boot.boot_uni_summary`) and `catchCurve(boot = )`
-(`parrotfish.mortality.catch_curve_boot`). It runs their reference cases (37, 73, 26 and 27, 33,
-85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21) through Python (see "Python API"). The
+(`parrotfish.mortality.catch_curve_boot`), and (#117) `Z_BevertonHolt`
+(`parrotfish.mortality.z_beverton_holt`, `z_beverton_holt_age`), `powell_wetherall`
+(`powell_wetherall`) and `select_ogive` (`parrotfish.selectivity.select_ogive`). It runs their
+reference cases (37, 73, 26 and 27, 33, 85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21,
+and 39, 38 and 49) through Python (see "Python API"). The
 WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
 `readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`,
 `catchCurveAge`, `lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`,
 `lfqResample`, `elefanGaBoot`, `elefanSaBoot`, `bootSummary`, `bootUniSummary`,
-`catchCurveBoot`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
+`catchCurveBoot`, `zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall`, `selectOgive`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
 and `elefanSaBoot`) off the main thread, and runs the same reference cases through JavaScript
 (see "WebAssembly API"); `ELEFAN_SA`'s and `ELEFAN_SA_boot`'s through JavaScript at `PATH`.
 Every value of these is bit-identical to R's on wasm32 but those that call functions the port
@@ -157,12 +160,15 @@ crates/
     src/growth.rs             vbgf, age_at_length
     src/mortality.rs          m_empirical, catch_curve, catch_curve_age
     src/mortality/boot.rs     catch_curve_boot (catchCurve(boot = ))
+    src/mortality/beverton_holt.rs  z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt)
+    src/mortality/powell_wetherall.rs  powell_wetherall
+    src/selectivity.rs        select_ogive
     src/elefan.rs             restructure, fit_curves, fit_rsa, fit_ga, fit_sa
     src/elefan/boot.rs        fit_ga_boot (ELEFAN_GA_boot), boot_summary (bootSummary)
     src/elefan/sa_boot.rs     fit_sa_boot (ELEFAN_SA_boot)
     src/boot.rs               boot_uni_summary (bootUniSummary); reading a boot object (boot_raw, seed)
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
-    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, elefan.py, boot.py, _core.pyi (types), py.typed
+    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, selectivity.py, elefan.py, boot.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, fits, and R parity of each function
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
@@ -174,6 +180,9 @@ crates/
     src/growth.rs             vbgf, ageAtLength (VBGF)
     src/mortality.rs          mEmpirical (M_empirical), catchCurve, catchCurveAge (catchCurve)
     src/mortality/boot.rs     catchCurveBoot (catchCurve(boot = ))
+    src/mortality/beverton_holt.rs  zBevertonHolt, zBevertonHoltAge (Z_BevertonHolt)
+    src/mortality/powell_wetherall.rs  powellWetherall
+    src/selectivity.rs        selectOgive (select_ogive)
     src/boot.rs               bootUniSummary; reading a boot object (bootRaw, seed)
     src/elefan/               ELEFAN, a module per TropFishR function, as in parrotfish-core
       restructure.rs          lfqRestructure
@@ -1968,6 +1977,10 @@ on all cores, with the same results (see "Performance").
 | `bootSummary(res, CI, agemax)` (internal; `ELEFAN_GA_boot`'s `maxDen`, `median`, `CI`, `multiCI`) | `parrotfish.elefan.boot_summary(boot, *, ci=95.0, agemax=None)` | `elefan::boot_summary` |
 | `bootUniSummary(x, CI)` (internal) | `parrotfish.boot.boot_uni_summary(x, ci=95.0)` | `boot::boot_uni_summary` |
 | `catchCurve(param, boot = boot, cumulative, calc_ogive, reg_int, agerange, natMort, robustReg, yearSel, yearCombine, binSize, CI)` | `parrotfish.mortality.catch_curve_boot(lfq, boot, *, cumulative=False, calc_ogive=False, reg_int=None, agerange=None, nat_mort=None, robust_reg=False, year_sel=None, year_combine=False, bin_size=None, ci=95.0)` | `mortality::catch_curve_boot` |
+| `Z_BevertonHolt(param, catch_columns = NA, Lprime_tprime)`, `param` with `midLengths` | `parrotfish.mortality.z_beverton_holt(data, par, *, Lprime_tprime, catch_columns=None)` | `mortality::z_beverton_holt` |
+| the same, `param` with `age` (or `midAge`) | `parrotfish.mortality.z_beverton_holt_age(data, *, Lprime_tprime, catch_columns=None)` | `mortality::z_beverton_holt_age` |
+| `powell_wetherall(param, catch_columns = NA, reg_int = NULL)` | `parrotfish.mortality.powell_wetherall(data, *, reg_int, catch_columns=None)` | `mortality::powell_wetherall` |
+| `select_ogive(s_list, Lt, Lc = NA)` | `parrotfish.selectivity.select_ogive(s_list, Lt, Lc=None)` | `selectivity::select_ogive` |
 | `stop()` | `parrotfish.ParrotfishError`, a `ValueError`, with the Rust message | `parrotfish_core::Error` |
 
 Names are Python's (`snake_case`); docstrings give TropFishR's. Each function returns a
@@ -2122,6 +2135,30 @@ about as fields: `reg_int` (each resample's points, from 1, or `None`), `skip` (
 (`parrotfish.boot`, `BootUniSummary`) gives `max_den`, `median` and `ci`, `bootUniSummary`'s
 summary of one estimate.
 
+**Mean length and selectivity** (#117). `z_beverton_holt(data, par, *, Lprime_tprime,
+catch_columns=None)` takes `data` as `catch_curve` does (an `LfqData` or a dict of
+`mid_lengths` and `catch`), and `par` with R's `param$Linf` and `param$K`, both required (NaN is
+R's `NA`; `t0`, `C`, `ts`, `t_anchor` and `phiL` are ignored, so an ELEFAN fit's `par` can be
+passed as it is, and any other key raises). `z_beverton_holt_age(data, *, Lprime_tprime,
+catch_columns=None)` takes `catch_curve_age`'s dict of `age` and `catch` (R's `midAge` is `age`
+here). `Lprime_tprime` keeps R's name, as a symbol, and has no default, as in R. They return
+`ZBevertonHolt`, `{"Lmean", "Lprime", "Z"}`, and `ZBevertonHoltAge`, `{"tmean", "tprime",
+"Z"}`: R's names of the values it adds to `param`. `powell_wetherall(data, *, reg_int,
+catch_columns=None)` takes `data` likewise and `reg_int`, the first and last class of the
+regression counted from 1, required (R's default asks on a plot). It returns `PowellWetherall`:
+R's `Lmean_Lprime` and `Lprime` (float64 arrays), `Linf_est`, `se_Linf`, `confidenceInt_Linf`,
+`ZK`, `se_ZK` and `confidenceInt_ZK` (pairs), and the line R's plot draws, which a plot needs
+and R does not return: `intercept` and `slope` (`summary(lm)$coefficients[1]` and `[2]`, read
+by position as R reads them), `r_squared` and `df_residual`. `catch_columns` counts from 1 and
+is required for a catch matrix, as in `catch_curve`. `parrotfish.selectivity.select_ogive(s_list,
+Lt, Lc=None)` takes R's `s_list` as a dict: `selec_type` and `mesh_sizes` (R's `selecType` and
+`meshSizes`, in snake case), `Lc`, `L50`, `L75`, `select_p1` and `select_p2` (R's names, as
+symbols); `None` or a key left out is missing from R's list, NaN R's `NA`; `tc`, which no curve
+reads, is ignored, any other key raises. `Lt` is anything numpy reads (a number is one length),
+`Lc` a float or `None` (R's `NA`); it returns a float64 array. `Lt` and `Lc` keep R's capitals,
+as `age_at_length`'s `L`. The results are converted in one function each
+(`src/mortality/beverton_holt.rs`, `powell_wetherall.rs`, `src/selectivity.rs`).
+
 ### Conversions
 
 - **Arrays** go through `numpy.asarray(x, dtype="float64")`, so lists, any numeric dtype, any
@@ -2241,11 +2278,12 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 `read_measurements_csv`, `read_measurements_csv_text`, `vbgf`, `age_at_length`, `m_empirical`,
 `catch_curve`, `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`,
 `lfq_resample`, `fit_ga_boot`, `fit_sa_boot`, `boot_summary`, `boot_uni_summary`,
-`catch_curve_boot`); each
+`catch_curve_boot`, `z_beverton_holt`, `z_beverton_holt_age`, `powell_wetherall`,
+`select_ogive`); each
 family of methods is a Python module that re-exports its functions and defines the `TypedDict`s
 of their results, as `parrotfish-core` has a module per family: `parrotfish.lfq` (also
 re-exported at the top level, as the data the families share), `parrotfish.growth`,
-`parrotfish.mortality`, `parrotfish.elefan` and `parrotfish.boot` (what the bootstrap functions
+`parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.elefan` and `parrotfish.boot` (what the bootstrap functions
 share, as the core's `boot`). A new binding follows the same pattern: the
 functions in a Rust module of `parrotfish-py/src/` named after the core's, R's arguments in
 `snake_case` with R's defaults (the first, the data, positional; the rest keyword-only),
@@ -2281,8 +2319,15 @@ there is a selection ogive, whether it has `L50` to `L95`, R's names of its valu
 `EXACT`; the estimates, the re-binned classes and catch, the points, the lines' coefficients,
 `r.squared`, Z, `se`, the confidence interval, `FM` and the selection ogive `CLOSE`; R's stops as
 `ParrotfishError` with the core's message for them. A data frame catch (`whiting`'s) goes in as a
-pandas DataFrame. 0.3 s (measured 2026-12-15, aarch64 macOS, debug build). `test_mortality.py`
-tests the arguments, defaults, result keys and errors of the three functions.
+pandas DataFrame. It also runs all 39 `Z_BevertonHolt` and 38 `powell_wetherall` cases (#117) at
+the tiers of `tests/parity/beverton_holt.rs` and `powell_wetherall.rs`: the values `CLOSE`, R's
+stops as `ParrotfishError` with the core's message for them. 0.5 s (measured 2026-12-15, aarch64
+macOS, debug build). `test_mortality.py` tests the arguments, defaults, result keys and errors of
+the six functions. `test_parity_selectivity.py` (#117) runs all 49 `select_ogive` cases at the
+tiers of `tests/parity/selectivity.rs` (the selection `CLOSE`, the knife edge's 0 and 1
+identical; R's stop for an unknown curve; the cases where R returns an empty selection, or the
+knife edge's zeros, for a parameter missing from `s_list` as `MissingSelectivityParameter`), and
+`test_selectivity.py` the arguments and errors of `select_ogive`.
 
 `test_parity_boot.py` (#80) runs all 15 `lfqResample`, 10 `ELEFAN_GA_boot`, 13 `bootSummary`, 16
 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons
@@ -2390,6 +2435,10 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `bootSummary(boot, { CI, agemax })`, giving `{ names, RnMax, maxDen, median, CI, multiCI, density, warning }` | `elefan::boot_summary` | `bootSummary(res, CI, agemax)` (internal): `ELEFAN_GA_boot`'s `maxDen`, `median`, `CI`, `multiCI`, `Rn_max` |
 | `bootUniSummary(x, { CI })`, giving `{ maxDen, median, CI }` | `boot::boot_uni_summary` | `bootUniSummary(x, CI)` (internal) |
 | `catchCurveBoot(lfq, boot, { cumulative, calcOgive, regInt, agerange, natMort, robustReg, yearSel, yearCombine, binSize, CI })` | `mortality::catch_curve_boot` | `catchCurve(param, boot = boot, ...)`: the columns it adds to `bootRaw`, their `maxDen`, `median` and `CI`, and its `misc` |
+| `zBevertonHolt(lfq \| { midLengths, catch }, { Linf, K }, { LprimeTprime, catchColumns })`, giving `{ Lmean, Lprime, Z }` | `mortality::z_beverton_holt` | `Z_BevertonHolt(param, catch_columns, Lprime_tprime)` |
+| `zBevertonHoltAge({ age, catch }, { LprimeTprime, catchColumns })`, giving `{ tmean, tprime, Z }` | `mortality::z_beverton_holt_age` | the same, `param` with `age` |
+| `powellWetherall(lfq \| { midLengths, catch }, { regInt, catchColumns })`, giving `{ Lmean_Lprime, Lprime, Linf_est, se_Linf, confidenceInt_Linf, ZK, se_ZK, confidenceInt_ZK, intercept, slope, rSquared, dfResidual }` | `mortality::powell_wetherall` | `powell_wetherall(param, catch_columns, reg_int)`: the values it adds to `param`, and the line its plot draws |
+| `selectOgive({ selecType, Lc, L50, L75, meshSizes, select_p1, select_p2 }, Lt, Lc)`, giving a `Float64Array` | `selectivity::select_ogive` | `select_ogive(s_list, Lt, Lc)` |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -2422,8 +2471,11 @@ Conventions, which later functions keep:
   everything else is camelCase (`bestFitness`, `lowPar`, `relAge`). `mEmpirical`'s inputs and
   the selection ogive's symbols keep R's names exactly, underscores included (`K_l`, `K_w`,
   `GSI`, `ln_1_S_1`), as in Python: their camelCase (`KL`, `ln1S1`) would lose the subscripts
-  the literature writes. Point and column numbers (`regInt`, `catchColumns`) count from 1, as
-  in R and in Python (see "Python API"). `lfqRestructure`'s `asp`
+  the literature writes; so do `powellWetherall`'s results (`Lmean_Lprime`, `Linf_est`,
+  `se_ZK`, `confidenceInt_Linf`) and `selectOgive`'s `select_p1`, `select_p2` and `Lt`, while
+  R's camelCase names stay as they are (`selecType`, `meshSizes`) and `Z_BevertonHolt`'s
+  `Lprime_tprime` becomes `LprimeTprime`, an option (#117). Point and column numbers (`regInt`,
+  `catchColumns`) count from 1, as in R and in Python (see "Python API"). `lfqRestructure`'s `asp`
   (#16) stays as it is, as Python's `asp` does. Parameter objects (`par`, `lowPar`, `upPar`)
   are keyed by those names; any other key is an error, so a misspelt parameter (`linf`) cannot
   silently take its default, where R ignores it; `par` may carry `phiL`, which `lfqFitCurves`
@@ -2710,8 +2762,10 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `lfq.test.mjs` | All 37 `lfqCreate` cases (each also from plain arrays) and all 73 `lfqModify` cases at the tiers of `tests/parity.rs`: the mid-lengths, dates and catch `EXACT`, bit for bit; R's stops as their kinds; the four cases where R returns no samples or length classes as `EmptySelection` or `PlusGroupAcrossSamples` |
 | `vbgf.test.mjs` | All 26 `VBGF` and 27 `VBGF(L = )` cases, the lengths and ages `CLOSE`, R's stops as their kinds; each also from a plain array with `null` for `NaN` |
 | `lfq-growth-api.test.mjs` | The conversions, defaults (`undefined` and `null`), options and error kinds of `lfqCreate`, `readMeasurementsCsv`, `lfqModify`, `vbgf` and `ageAtLength`; the `line` of a CSV error with CRLF line ends and after blank lines |
-| `mortality.test.mjs` | All 33 `M_empirical` and 85 `catchCurve` cases at the tiers of `tests/parity.rs`: the row names, body lengths, each line's first and last point and degrees of freedom, whether there is an ogive, whether it has `L50` to `L95`, R's names of its values and its `warning` `EXACT`; the estimates, re-binned classes and catch, points, lines and ogive `CLOSE`; R's stops as their kinds; `whiting`'s data frame as `{ columns }`. 0.15 s |
-| `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning` |
+| `mortality.test.mjs` | All 33 `M_empirical` and 85 `catchCurve` cases at the tiers of `tests/parity.rs`: the row names, body lengths, each line's first and last point and degrees of freedom, whether there is an ogive, whether it has `L50` to `L95`, R's names of its values and its `warning` `EXACT`; the estimates, re-binned classes and catch, points, lines and ogive `CLOSE`; R's stops as their kinds; `whiting`'s data frame as `{ columns }`. Also all 39 `Z_BevertonHolt` and 38 `powell_wetherall` cases (#117), the values `CLOSE` and R's stops as their kinds. 0.15 s |
+| `mortality-api.test.mjs` | The conversions, defaults, options, result keys and error kinds of `mEmpirical`, `catchCurve` (an `LfqData` stays the caller's) and `catchCurveAge` (its ogive without lengths), and the ogive's `warning`; of `zBevertonHolt`, `zBevertonHoltAge` and `powellWetherall` (#117) |
+| `selectivity.test.mjs` | All 49 `select_ogive` cases (#117) at the tiers of `tests/parity/selectivity.rs`: the selection `CLOSE` (the knife edge's 0 and 1 identical), R's stop as `UnknownSelectionCurve`, a parameter missing from `s_list` as `MissingSelectivityParameter` where R returns an empty selection or the knife edge's zeros |
+| `selectivity-api.test.mjs` | The conversions, defaults (`undefined`, `null` and `NaN` for `Lc`), results and error kinds of `selectOgive` |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
 | `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 13 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
 | `boot-api.test.mjs` | The options, defaults, result keys and error kinds of `elefanGaBoot`, `ElefanGaBootRun` (stopped after every step of a small run: `elefanGaBoot` stopped by `progress` there), `bootSummary`, `bootUniSummary`, `lfqResample` and `catchCurveBoot`; the seed; `progress` (stops after, during and at the end of a resample; exceptions) |
@@ -2750,7 +2804,12 @@ cases, 6040 of 6291 values bit-identical (every `maxDen`, regression interval, s
 knife-edge flag; the rest within `CLOSE`, from `catch_curve`'s own `log` and `exp`, #103).
 All 9 `ELEFAN_SA_boot` cases (#101) match R, every value bit-identical (14581: each resample's
 data, estimates, `ncohort`, evaluations, `phiL` and `Rn_max`, resample 1's score trace, the
-summaries). Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
+summaries). All 39 `Z_BevertonHolt` and 49 `select_ogive` cases (#117) match R, every value
+bit-identical (87 and 18657); all 38 `powell_wetherall` cases match R at `CLOSE`, 1032 of 1038
+values bit-identical, the other 6 bounds of `confidenceInt_Linf` and `confidenceInt_ZK`
+(`pw_column_na`, `pw_vector_na`, `pw_frame_no_columns`) within 7.1e-15 absolutely: `qt`'s maths
+library calls, not routed through the port yet (#103; bit-identical on aarch64 macOS, whose
+libm happens to agree there). Measured 2026-12-15, Node.js 24, with `PARROTFISH_FULL_PARITY=1`.
 
 Size, measured 2026-12-09 (`wasm-pack build --release --target web`, wasm-pack 0.15.1,
 wasm-bindgen 0.2.130, wasm-opt version 130, Rust 1.97.1, the workspace's release profile: `lto`,
@@ -2774,6 +2833,9 @@ R's `lm`, `qt` and `pbeta` and `catchCurve`'s re-binning: 607,007 bytes, 256,774
 `elefanSaBoot` and `ElefanSaBootRun` (#101) add 20 KB (6 KB gzipped): 830,386 bytes, 348,982
 gzipped, up from 810,636 and 343,118 on `main` after #112 (measured 2026-12-15 with wasm-pack
 0.12.1 on both).
+`zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall` and `selectOgive` (#117) add 17 KB (7 KB
+gzipped): 847,166 bytes, 355,909 gzipped, up from #101's 830,386 and 348,982 (`main` has bound
+nothing since; measured 2026-12-15 with wasm-pack 0.12.1).
 
 ## Web app
 
@@ -4306,6 +4368,9 @@ density (`KDE`).
 | `catchCurve(boot = )` | 6258/6291 | 6290/6291 | 6040/6291 (#80) |
 | `pt`, `qt`, `pbeta` | 19080/19175 | 19080/19175 | not bound |
 | `bootUniSummary` | 9616/9701 | 9616/9701 | 64/64 (#80: the summaries) |
+| `Z_BevertonHolt` | (ported after) | 87/87 | 87/87 (#117) |
+| `powell_wetherall` | (ported after) | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) |
+| `select_ogive` | (ported after) | 18657/18657 | 18657/18657 (#117) |
 
 Every `rrandom`, `M_empirical`, `lfqCreate`, `lfqModify`, `optimise` and `ascharacter` value was
 bit-identical before and still is. All 60 of R's statistical `ELEFAN_SA` runs now replay bit
@@ -4569,7 +4634,7 @@ nonsense from:
 | `VBGF(L = )` with `C > 1` and a missing length, or a missing `D` | `which.min` finds no length and drops it, so the ages no longer line up with the lengths | `MissingLengthNonMonotonic`, `MissingVbgfParameter` |
 | `VBGF(L = )`'s lookup table of more than 10^7 ages (`MAX_LOOKUP_AGES`, about 10^4 years) | Computed up to 2^31 - 1, as memory allows | `InvalidLookupTable`, `LookupTableError::TooMany` |
 | `VBGF(L = )`'s lookup table of a single age with `C <= 1` (`t0 - 1` within rounding of `tmax + 10`) | Returns a result of the wrong length | `InvalidLookupTable`, `LookupTableError::TooFew` |
-| `catchCurve`'s `catch_columns` or `reg_int` not whole, below 1 or NA | Stops ("catch_columns has to contain column numbers ...", "reg_int has to contain ...") | Not representable (`usize`); 0-based, so R's column or point 1 is Rust's 0. The bindings (#79) count from 1, as R, and raise `ParrotfishError` or throw `InvalidArgument` for these before the core runs (R stops after re-binning) |
+| `catchCurve`'s `catch_columns` or `reg_int` not whole, below 1 or NA | Stops ("catch_columns has to contain column numbers ...", "reg_int has to contain ...") | Not representable (`usize`); 0-based, so R's column or point 1 is Rust's 0. The bindings (#79) count from 1, as R, and raise `ParrotfishError` or throw `InvalidArgument` for these before the core runs (R stops after re-binning); so do those of `Z_BevertonHolt` and `powell_wetherall` (#117) for their `catch_columns` |
 | `reg_int` and `auto = TRUE` together | `reg_int` is checked (and can stop R), then `auto` replaces it | Not representable: `RegressionPoints` is one or the other; the bindings raise or throw `InvalidArgument` |
 | `reg_num` other than the number of lines in `reg_int` | Fewer: the extra lines are ignored (but count for the ogive's `grep()`); more: "subscript out of bounds", or a single `reg_int` vector used for every line | Not representable: one line per pair; an empty list is `NoRegressionLine` |
 | `reg_int` and `auto` both missing | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable; the bindings raise or throw `InvalidArgument` ("choose the points of the regression line") |
@@ -4589,9 +4654,11 @@ nonsense from:
 | GenSA's options `ELEFAN_SA` cannot reach (`threshold.stop`, `smooth = FALSE`, `high.dim = FALSE`, `simple.function`, a constraint function) | As GenSA | Not ported |
 | A parameter of the curve missing from `select_ogive`'s `s_list` (`L50` or `Lc`, `L75`, `select_p1`, `select_p2`, `meshSizes`) | Computes with `NULL`: an empty selection (`numeric(0)`), or all zeros for the knife edge | `MissingSelectivityParameter` (8 `selectogive_*_missing_*` cases) |
 | `Z_BevertonHolt`'s catch of integers (`synLFQ5`'s) | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (`CatchLengthMismatch`) |
-| `Z_BevertonHolt` without `Linf`, `K` (length data) or `Lprime_tprime` | `NULL` gives `Z = numeric(0)`; a missing `Lprime_tprime` stops ("argument ... is missing, with no default") | Not representable: `f64` arguments |
+| `Z_BevertonHolt` without `Linf`, `K` (length data) or `Lprime_tprime` | `NULL` gives `Z = numeric(0)`; a missing `Lprime_tprime` stops ("argument ... is missing, with no default") | Not representable: `f64` arguments. The bindings (#117) raise `ParrotfishError` or throw `InvalidArgument` ("par needs Linf and K") for a `Linf` or `K` left out or `None`/`null`, and require `Lprime_tprime` (`LprimeTprime`) |
+| An unknown name in `Z_BevertonHolt`'s `param` or `select_ogive`'s `s_list` (a typo such as `l50`) | Ignored | Not representable (`f64` arguments, `SelectivityParams`); the bindings (#117) raise or throw `InvalidArgument`, and ignore what R does not read but a caller may pass: `t0`, `C`, `ts`, `t_anchor` (`tAnchor`) and `phiL` of an ELEFAN fit's `par`, and `s_list`'s `tc` |
+| `select_ogive`'s `s_list` without `selecType` | `switch(NULL, ...)` stops ("EXPR must be a length 1 vector") | Not representable: `SelectivityParams::selec_type` is required; the bindings (#117) raise or throw `InvalidArgument` |
 | `powell_wetherall`'s catch of integers | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (no case) |
-| `powell_wetherall`'s `reg_int` not whole, below 1, NA, or not two numbers | Fractions are truncated by indexing, 0 and negatives drop rows, NA stops in `:`; other than two numbers stops ("You have to provide 2 numbers in reg_int.") | Not representable (`(usize, usize)`, 0-based) |
+| `powell_wetherall`'s `reg_int` not whole, below 1, NA, or not two numbers | Fractions are truncated by indexing, 0 and negatives drop rows, NA stops in `:`; other than two numbers stops ("You have to provide 2 numbers in reg_int.") | Not representable (`(usize, usize)`, 0-based). The bindings (#117) count from 1, as R, and raise or throw `InvalidArgument` for numbers below 1 or not whole and for other than two |
 | `powell_wetherall` without `reg_int` | Asks for points on a plot (`identify()`), or returns `NULL` outside an interactive session | Not representable: `reg_int` is required |
 | `VPA`'s `param` without `a` (or with `par` but no `a` in it) | `res$a` matches `res$age` (or `par$agemax`) partially, and is taken as `a` | Not representable: `VpaParams::a` is given or `None`; `vpa_whiting_a_partial` passes R's ages as NaN, which age data does not use |
 | `VPA` of length data without `K` | Computes NA from an empty `K` (`1/NULL`), with `optimise()`'s warnings | `VpaMissingK` |
