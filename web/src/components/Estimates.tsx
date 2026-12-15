@@ -1,15 +1,23 @@
 // Estimates (DESIGN.md, Components; board docs/design/results.html): a fit's estimates, R's
 // names first, `Linf` and `K` leading, by the number rules (`Linf` 2 decimals with its unit, `K`
 // 3 and per year, `t_anchor` 3 with its day, `C`, `ts` and `phiL` 2, `Rn` 3). The numbers are the
-// package's `GaFit`; this only formats them.
+// package's `GaFit` or `SaFit`; this only formats them.
 
 import type { GaFit } from "parrotfish-wasm";
 import type { ReactNode } from "react";
 import { dayOfYear, fixed } from "../app/format";
 
+/** The estimates a fit gives (`GaFit` and `SaFit` both have them). */
+export type Estimated = Pick<
+  GaFit,
+  "Linf" | "K" | "tAnchor" | "C" | "ts" | "phiL" | "RnMax" | "seasonalised"
+>;
+
 export interface EstimatesProps {
-  fit: GaFit;
+  fit: Estimated;
   unit: string;
+  /** The fit's TropFishR function, for the table's caption. */
+  method?: string;
 }
 
 function Row({
@@ -42,10 +50,10 @@ function Unit({ children }: { children: string }) {
   return <span className="ml-1 text-xs font-normal text-text-muted">{children}</span>;
 }
 
-export function Estimates({ fit, unit }: EstimatesProps) {
+export function Estimates({ fit, unit, method = "ELEFAN_GA" }: EstimatesProps) {
   return (
     <table className="mt-2 w-full border-collapse">
-      <caption className="sr-only">The estimates of ELEFAN_GA</caption>
+      <caption className="sr-only">The estimates of {method}</caption>
       <tbody>
         <Row r="Linf" label="Asymptotic length" lead>
           {fixed(fit.Linf, 2)}

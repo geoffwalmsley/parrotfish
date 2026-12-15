@@ -1,9 +1,12 @@
 // The rail's section 4 Fit (DESIGN.md, Layout and Behaviour; boards docs/design/fit.html and
-// results.html; #24): the method, `seasonalised`, the bounds (`low_par`, `up_par`, TropFishR's
-// defaults filled in, Reset), the genetic algorithm's settings (`popSize`, `maxiter`, `run`,
-// `pmutation`, `pcrossover`, `elitism` with its automatic value), the `seed`, and "Run ELEFAN_GA".
-// A setting the GA would reject is marked at its field, and the button says how many to fix.
-// While the fit runs the fields are locked (read-only, still readable).
+// results.html; #24, #107): the method, `seasonalised`, the bounds (`low_par`, `up_par`,
+// TropFishR's defaults filled in, Reset), then for `ELEFAN_GA` the genetic algorithm's settings
+// (`popSize`, `maxiter`, `run`, `pmutation`, `pcrossover`, `elitism` with its automatic value) and
+// the `seed`; for `ELEFAN_SA` the starting values (`init_par`) beside the bounds, the simulated
+// annealing's settings (`SA_time`, `maxit`, `nb.stop.improvement`, `SA_temp`) and GenSA's seed;
+// and "Run ELEFAN_GA" or "Run ELEFAN_SA". A setting the fit would reject is marked at its field,
+// and the button says how many to fix. While the fit runs the fields are locked (read-only, still
+// readable).
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { Analysis } from "../../app/analysis";
@@ -12,10 +15,15 @@ import {
   currentRun,
   defaultBounds,
   defaultElitism,
+  type FitMethod,
   type GaField,
   type GaParam,
+  GENSA_MAXIT,
+  GENSA_SEED,
   R_NAME,
-  readFit,
+  readSettings,
+  SA_INIT,
+  type SaField,
   searched,
   useFitStore,
 } from "../../app/fit";
@@ -30,6 +38,7 @@ import {
   ChevronDownIcon,
   RailSection,
   RField,
+  WarnIcon,
 } from "../../components";
 import type { Parrotfish } from "../../wasm/parrotfish";
 
@@ -37,12 +46,23 @@ function Name({ children }: { children: string }) {
   return <span className="font-mono">{children}</span>;
 }
 
-/** A fold inside the section ("Bounds", "Genetic algorithm"). */
-function Disclosure({ title, children }: { title: string; children: React.ReactNode }) {
+/**
+ * A fold inside the section ("Bounds", "Genetic algorithm"). `hidden` keeps it (and whether it
+ * is open) while another method is chosen.
+ */
+function Disclosure({
+  title,
+  hidden = false,
+  children,
+}: {
+  title: string;
+  hidden?: boolean;
+  children: React.ReactNode;
+}) {
   const [open, setOpen] = useState(true);
   const id = useId();
   return (
-    <div className="mt-3">
+    <div className="mt-3" hidden={hidden}>
       <button
         type="button"
         aria-expanded={open}
@@ -69,6 +89,47 @@ const GA_FIELDS: { field: GaField; label: string }[] = [
   { field: "elitism", label: "Elites" },
 ];
 
+/** `ELEFAN_SA`'s settings, by R's names (the seed has a field of its own). */
+const SA_FIELDS: {
+  field: Exclude<SaField, "seed">;
+  r: string;
+  label: string;
+  unit?: string;
+  /** Across both columns: R's name is too long for one. */
+  wide?: boolean;
+}[] = [
+  { field: "saTime", r: "SA_time", label: "Time limit", unit: "s" },
+  { field: "maxit", r: "maxit", label: "Steps" },
+  { field: "saTemp", r: "SA_temp", label: "Start temperature" },
+  {
+    field: "nbStopImprovement",
+    r: "nb.stop.improvement",
+    label: "Stop after no gain for",
+    unit: "steps",
+    wide: true,
+  },
+];
+
+/** What an empty SA field means (R's `NULL`), shown in it. */
+const SA_EMPTY: Partial<Record<SaField, string>> = {
+  saTime: "none",
+  maxit: `${GENSA_MAXIT} (GenSA)`,
+  nbStopImprovement: "never",
+};
+
+/** The line under "Run ELEFAN_SA": how long it runs, and when the same seed repeats a run. */
+function saNote(saTime: string, maxit: string, again: boolean): string {
+  const steps = maxit.trim() === "" ? String(GENSA_MAXIT) : maxit.trim();
+  const timed = saTime.trim() !== "";
+  if (again)
+    return timed
+      ? "Stops by time (SA_time): the same seed gives the same estimates only if as many steps run. Clear SA_time and set maxit to repeat a run."
+      : "With the same seed and maxit, the same estimates.";
+  return timed
+    ? `Up to ${saTime.trim()} s or ${steps} steps, whichever ends first.`
+    : `Up to ${steps} steps.`;
+}
+
 export function FitSection({
   data,
   analysis,
@@ -82,7 +143,7 @@ export function FitSection({
   const phase = useFitStore((s) => s.phase);
   const run = useFitStore(currentRun);
   const nRuns = useFitStore((s) => s.runs.length);
-  const { setSettings, setGa, setBound, resetBounds } = useFitStore.getState();
+  const { setSettings, setGa, setSa, setBound, resetBounds } = useFitStore.getState();
   const ma = useWorkspaceStore((s) => s.ma);
   const addlSqrt = useWorkspaceStore((s) => s.addlSqrt);
   const running = phase.phase === "running";
@@ -97,22 +158,25 @@ export function FitSection({
   const mids = data.lfq.midLengths;
   const defaults = defaultBounds(mids);
   const maValue = analysis?.fieldErrors.ma ? null : parseNumber(ma);
-  const read = readFit(settings, { ma: maValue, addlSqrt }, mids);
+  const read = readSettings(settings, { ma: maValue, addlSqrt }, mids);
+  const method = settings.method;
+  const sa = method === "ELEFAN_SA";
   const rows = searched(settings.seasonalised).map((p: GaParam) => ({
     key: p,
     r: R_NAME[p],
     low: settings.low[p] ?? String(defaults.low[p]),
     up: settings.up[p] ?? String(defaults.up[p]),
+    init: sa ? (settings.init[p] ?? String(SA_INIT[p])) : undefined,
     error: read.errors.bounds[p],
   }));
   const popSize = parseNumber(settings.ga.popSize);
   const last = mids[mids.length - 1] ?? Number.NaN;
 
   const summary = running
-    ? "ELEFAN_GA · fitting"
+    ? `${method} · fitting`
     : run
-      ? `ELEFAN_GA · run #${run.id}, Rn ${fixed(run.fit.RnMax, 3)}`
-      : "ELEFAN_GA · not run";
+      ? `${run.method} · run #${run.id}, Rn ${fixed(run.fit.RnMax, 3)}`
+      : `${method} · not run`;
 
   const onRun = () => {
     if (pf && read.options) startFit(pf, data, read);
@@ -152,14 +216,16 @@ export function FitSection({
           disabled={blocked}
           onClick={onRun}
         >
-          {again ? "Run again" : "Run ELEFAN_GA"}
+          {again ? "Run again" : `Run ${method}`}
         </Button>
         <p className="mt-1.5 mb-0 text-xs text-text-muted" aria-live="polite">
           {read.count > 0
             ? `Fix the ${read.count === 1 ? "setting" : `${read.count} settings`} marked to run.`
-            : again
-              ? "With the same seed, the same estimates. Clear the seed for a new run."
-              : `Up to ${settings.ga.maxiter} generations of ${settings.ga.popSize}.`}
+            : sa
+              ? saNote(settings.sa.saTime, settings.sa.maxit, again)
+              : again
+                ? "With the same seed, the same estimates. Clear the seed for a new run."
+                : `Up to ${settings.ga.maxiter} generations of ${settings.ga.popSize}.`}
         </p>
       </>
     );
@@ -172,12 +238,14 @@ export function FitSection({
       open={open}
       onToggle={() => setOpen(!open)}
       done={Boolean(run)}
-      aside={<Name>ELEFAN_GA</Name>}
+      aside={<Name>{method}</Name>}
       summary={summary}
       folded={
         <>
           <p className="m-0 text-xs text-text-muted">
-            Set the bounds and the GA settings, then run.
+            {sa
+              ? "Set the start, the bounds and the annealing, then run."
+              : "Set the bounds and the GA settings, then run."}
           </p>
           <Button block className="mt-2" onClick={() => setOpen(true)}>
             Set up the fit <ChevronDownIcon size={12} />
@@ -191,17 +259,15 @@ export function FitSection({
         </label>
         <select
           id="fit-method"
-          value="ELEFAN_GA"
+          value={method}
           disabled={running}
-          onChange={() => {}}
+          onChange={(event) => setSettings({ method: event.target.value as FitMethod })}
           className="h-[30px] min-w-0 rounded-control border border-border-strong bg-surface px-1.5 text-base text-text"
         >
           <option value="ELEFAN_GA">ELEFAN_GA</option>
+          <option value="ELEFAN_SA">ELEFAN_SA</option>
           <option value="ELEFAN" disabled>
             ELEFAN (not in the app yet)
-          </option>
-          <option value="ELEFAN_SA" disabled>
-            ELEFAN_SA (not in the app yet)
           </option>
         </select>
       </div>
@@ -216,15 +282,38 @@ export function FitSection({
         </span>
       </Checkbox>
 
-      <Disclosure title="Bounds">
+      <Disclosure title={sa ? "Start and bounds" : "Bounds"}>
         <BoundsTable
           rows={rows}
           readOnly={running}
+          withInit={sa}
           onChange={(side, key, text) => setBound(side, key as GaParam, text)}
         />
+        {read.method === "ELEFAN_SA"
+          ? read.outside.map((o) => (
+              <p
+                key={o.param}
+                className="mt-1 mb-0 flex items-start gap-1 text-xs text-text-muted"
+                role="status"
+              >
+                <WarnIcon size={14} className="mt-px flex-none text-warning" />
+                <span>
+                  <Name>init_par</Name> of <Name>{R_NAME[o.param]}</Name> ({plain(o.init)}) is
+                  outside its bounds: GenSA scores the start with a penalty, as in R.
+                </span>
+              </p>
+            ))
+          : null}
         <p className="mt-1.5 mb-0 text-xs text-text-muted">
-          TropFishR's defaults: <Name>Linf</Name> 0.5 to 1.5 × the largest mid-length (
-          {plain(last * 0.5)} to {plain(last * 1.5)}), <Name>K</Name> 0.01 to 1, the rest 0 to 1.{" "}
+          TropFishR's defaults:{" "}
+          {sa ? (
+            <>
+              <Name>init_par</Name> <Name>Linf</Name> 50 whatever the data, <Name>K</Name> and{" "}
+              <Name>t_anchor</Name> 0.5, <Name>C</Name> and <Name>ts</Name> 0; bounds{" "}
+            </>
+          ) : null}
+          <Name>Linf</Name> 0.5 to 1.5 × the largest mid-length ({plain(last * 0.5)} to{" "}
+          {plain(last * 1.5)}), <Name>K</Name> 0.01 to 1, the rest 0 to 1.{" "}
           <button
             type="button"
             disabled={running}
@@ -236,7 +325,33 @@ export function FitSection({
         </p>
       </Disclosure>
 
-      <Disclosure title="Genetic algorithm">
+      {sa ? (
+        <Disclosure title="Simulated annealing">
+          <div className="grid grid-cols-2 gap-x-3">
+            {SA_FIELDS.map(({ field, r, label, unit, wide }) => (
+              <div key={field} className={wide ? "col-span-2" : undefined}>
+                <RField
+                  stacked
+                  r={r}
+                  label={label}
+                  unit={unit}
+                  value={settings.sa[field]}
+                  onChange={(text) => setSa({ [field]: text })}
+                  readOnly={running}
+                  error={read.errors.sa[field]}
+                  placeholder={SA_EMPTY[field]}
+                />
+              </div>
+            ))}
+          </div>
+          <p className="mt-1.5 mb-0 text-xs text-text-muted">
+            Empty is R's <Name>NULL</Name>: no time limit, GenSA's {GENSA_MAXIT} steps, never stop
+            early.
+          </p>
+        </Disclosure>
+      ) : null}
+
+      <Disclosure title="Genetic algorithm" hidden={sa}>
         <div className="grid grid-cols-2 gap-x-3">
           {GA_FIELDS.map(({ field, label }) => (
             <RField
@@ -258,15 +373,28 @@ export function FitSection({
         </div>
       </Disclosure>
 
-      <RField
-        r="seed"
-        label="Random seed"
-        value={settings.seed}
-        onChange={(seed) => setSettings({ seed })}
-        readOnly={running}
-        hint="Empty: a new seed, reported with the result."
-        error={read.errors.seed}
-      />
+      {sa ? (
+        <RField
+          r="seed"
+          label="GenSA's seed"
+          value={settings.sa.seed}
+          onChange={(seed) => setSa({ seed })}
+          readOnly={running}
+          placeholder={String(GENSA_SEED)}
+          hint={`R's GenSA always uses ${GENSA_SEED}; another seed runs here and in Python only.`}
+          error={read.errors.sa.seed}
+        />
+      ) : (
+        <RField
+          r="seed"
+          label="Random seed"
+          value={settings.seed}
+          onChange={(seed) => setSettings({ seed })}
+          readOnly={running}
+          hint="Empty: a new seed, reported with the result."
+          error={read.errors.seed}
+        />
+      )}
 
       {action}
 

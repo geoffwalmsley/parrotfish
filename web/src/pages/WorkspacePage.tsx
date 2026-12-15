@@ -3,12 +3,21 @@
 // plot (the rest, at least 640px) and the estimates (320px). Below 1024px they stack, in the same
 // order. #23 built the rail's sections 1 Data, 2 Restructure and 3 Growth curves, the plot of the
 // restructured data with the curves, and the estimates' empty state; #24 the rail's section 4 Fit,
-// the progress panel under the plot, and the results in the estimates column.
+// the progress panel under the plot, and the results in the estimates column; #107 the same for
+// ELEFAN_SA.
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import tropfishrCommit from "../../../reference/TROPFISHR_COMMIT?raw";
 import { type Analysis, analyse, type CurvePar, type FittedCurves } from "../app/analysis";
-import { clock, currentRun, type FitRun, howItEnded, seconds, useFitStore } from "../app/fit";
+import {
+  clock,
+  currentRun,
+  type FitRun,
+  howItEnded,
+  type SaRun,
+  seconds,
+  useFitStore,
+} from "../app/fit";
 import { cancelFit, stopFit } from "../app/fitRunner";
 import { fileStem, fixed, plain } from "../app/format";
 import { hrefOf, navigate } from "../app/routes";
@@ -63,7 +72,8 @@ function curvesLabel(
 ): string | null {
   if (fitting || !analysis.par || !analysis.fit) return null;
   if (analysis.curves === "fitted" && run) {
-    const stopped = run.stoppedAt !== null ? ` (stopped at generation ${run.stoppedAt})` : "";
+    const unit = run.method === "ELEFAN_SA" ? "step" : "generation";
+    const stopped = run.stoppedAt !== null ? ` (stopped at ${unit} ${run.stoppedAt})` : "";
     return `Fitted${stopped}: ${fittedList(run)}`;
   }
   return `Entered curves: ${parList(analysis.par, seasonal)}`;
@@ -138,6 +148,7 @@ function Estimates({
 }) {
   const phase = useFitStore((s) => s.phase.phase);
   const run = useFitStore(currentRun);
+  const maxOf = (r: FitRun) => (r.method === "ELEFAN_SA" ? r.maxit : r.options.maxiter);
   const runs = useFitStore((s) => s.runs);
   const select = useFitStore((s) => s.select);
   let body: ReactNode;
@@ -156,17 +167,18 @@ function Estimates({
     body = (
       <>
         <p className="mt-1 mb-0 text-xs text-text-muted">
-          <Name>ELEFAN_GA</Name> · {run.data.fileName} · <Name>MA</Name> {run.options.ma} · seed{" "}
+          <Name>{run.method}</Name> · {run.data.fileName} · <Name>MA</Name> {run.options.ma} · seed{" "}
           <span className="font-mono">{run.options.seed}</span> · run #{run.id}
         </p>
         {run.stoppedAt !== null ? (
           <p className="mt-1.5 mb-0">
             <Badge tone="warning">
-              Stopped at generation {run.stoppedAt} of {run.options.maxiter}
+              Stopped at {run.method === "ELEFAN_SA" ? "step" : "generation"} {run.stoppedAt} of{" "}
+              {maxOf(run)}
             </Badge>
           </p>
         ) : null}
-        <EstimatesTable fit={run.fit} unit={run.data.unit} />
+        <EstimatesTable fit={run.fit} unit={run.data.unit} method={run.method} />
         <ExportPanel
           run={run}
           versions={versionsOf(pf ?? null)}
@@ -202,11 +214,55 @@ function useTicking(on: boolean): void {
   }, [on]);
 }
 
+/** The progress panel of a finished or stopped `ELEFAN_SA` run. */
+function SaProgressPanel({ run }: { run: SaRun }) {
+  const { keep, discard } = useFitStore.getState();
+  const stopped = run.stoppedAt !== null;
+  return (
+    <FitProgress
+      method="ELEFAN_SA"
+      state={stopped ? "stopped" : "finished"}
+      pending={stopped && !run.kept}
+      iter={run.fit.iter}
+      maxiter={run.maxit}
+      best={run.best}
+      temperature={run.temperature}
+      evaluations={run.evaluations}
+      saTime={run.options.saTime}
+      elapsedMs={run.elapsedMs}
+      seed={run.options.seed}
+      time={seconds(run.elapsedMs)}
+      ended={howItEnded(run)}
+      onKeep={() => keep(run.id)}
+      onDiscard={() => discard(run.id)}
+    />
+  );
+}
+
 /** The progress panel under the plot: the fit running, or the run shown, or a failure. */
 function Progress({ run }: { run: FitRun | null }) {
   const phase = useFitStore((s) => s.phase);
   const { keep, discard } = useFitStore.getState();
   useTicking(phase.phase === "running");
+  if (phase.phase === "running" && phase.method === "ELEFAN_SA") {
+    const elapsedMs = performance.now() - phase.startedAt;
+    return (
+      <FitProgress
+        method="ELEFAN_SA"
+        state="running"
+        iter={phase.last?.iter ?? 0}
+        maxiter={phase.maxit}
+        best={phase.best}
+        temperature={phase.last?.temperature ?? null}
+        evaluations={phase.last?.evaluations ?? 0}
+        saTime={phase.saTime}
+        elapsedMs={elapsedMs}
+        seed={phase.seed}
+        time={clock(elapsedMs)}
+        onStop={stopFit}
+      />
+    );
+  }
   if (phase.phase === "running") {
     return (
       <FitProgress
@@ -240,6 +296,7 @@ function Progress({ run }: { run: FitRun | null }) {
     );
   }
   if (!run) return null;
+  if (run.method === "ELEFAN_SA") return <SaProgressPanel run={run} />;
   const stopped = run.stoppedAt !== null;
   return (
     <FitProgress
@@ -264,6 +321,7 @@ function Workspace({ data }: { data: LoadedData }) {
   const { pf, error } = useParrotfish();
   const run = useFitStore(currentRun);
   const fitting = useFitStore((s) => s.phase.phase === "running");
+  const fittingMethod = useFitStore((s) => (s.phase.phase === "running" ? s.phase.method : null));
   const plotElement = useRef<PlotlyHTMLElement | null>(null);
   const ma = useWorkspaceStore((s) => s.ma);
   const addlSqrt = useWorkspaceStore((s) => s.addlSqrt);
@@ -393,7 +451,7 @@ function Workspace({ data }: { data: LoadedData }) {
       <main className="min-w-0 px-5 pt-4 pb-6">
         <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-xl" style={{ letterSpacing: "-0.01em" }}>
-            {fitting ? "Fitting ELEFAN_GA" : "Restructured data"}
+            {fittingMethod ? `Fitting ${fittingMethod}` : "Restructured data"}
           </h1>
           {subtitle ? <span className="text-sm text-text-muted">{subtitle}</span> : null}
         </div>

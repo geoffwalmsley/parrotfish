@@ -1,7 +1,8 @@
 // ExportPanel (DESIGN.md, Components; board docs/design/results.html): a run's exports and code.
 // "Estimates and settings (CSV)" (the primary action), "Settings (JSON)" and "Plot (SVG)"; then
 // "Run it in R", the TropFishR call that gives the same estimates, with Copy, and the Python call
-// to copy (DESIGN.md, decision 5).
+// to copy (DESIGN.md, decision 5). For an `ELEFAN_SA` run R repeats only GenSA's seed and a run
+// its time limit did not end; the line under the call says so.
 
 import { useState } from "react";
 import { copyText, saveText } from "../app/download";
@@ -11,10 +12,11 @@ import {
   GA_VERSION,
   pythonCall,
   rCall,
+  repeatNote,
   settingsJson,
   type Versions,
 } from "../app/exports";
-import type { FitRun } from "../app/fit";
+import { type FitRun, GENSA_SEED, GENSA_VERSION } from "../app/fit";
 import { Button } from "./Button";
 import { CopyIcon, DownloadIcon } from "./icons";
 
@@ -29,6 +31,7 @@ export function ExportPanel({ run, versions, onSvg }: ExportPanelProps) {
   const [copied, setCopied] = useState("");
   const name = exportName(run);
   const r = rCall(run);
+  const note = repeatNote(run);
   const copy = async (text: string, what: string) => {
     const ok = await copyText(text);
     setCopied(ok ? `Copied the ${what} call.` : `Could not copy: select the ${what} code instead.`);
@@ -86,8 +89,25 @@ export function ExportPanel({ run, versions, onSvg }: ExportPanelProps) {
         <pre className="m-0 font-mono text-xs leading-normal whitespace-pre">{r}</pre>
       </section>
       <p className="mt-2 mb-0 text-xs text-text-muted">
-        Same data, settings and seed: the same estimates in TropFishR (commit{" "}
-        <span className="font-mono">{versions.tropfishr.slice(0, 7)}</span>, GA {GA_VERSION}).
+        {note === "seed" ? (
+          <>
+            TropFishR's GenSA always uses seed <span className="font-mono">{GENSA_SEED}</span>, so R
+            gives other estimates for seed <span className="font-mono">{run.options.seed}</span>.
+            Python gives these.
+          </>
+        ) : note === "time" ? (
+          <>
+            The time limit (<span className="font-mono">SA_time</span>) ended this run: another
+            computer, or R, stops at another step. Set <span className="font-mono">maxit</span> to
+            repeat a run.
+          </>
+        ) : (
+          <>
+            Same data, settings and seed: the same estimates in TropFishR (commit{" "}
+            <span className="font-mono">{versions.tropfishr.slice(0, 7)}</span>,{" "}
+            {run.method === "ELEFAN_SA" ? `GenSA ${GENSA_VERSION}` : `GA ${GA_VERSION}`}).
+          </>
+        )}{" "}
         Python:{" "}
         <button
           type="button"

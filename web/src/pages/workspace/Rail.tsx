@@ -148,7 +148,7 @@ function CurvesSection({
           : source === "entered"
             ? "Entered"
             : source === "fitted"
-              ? "Fitted (ELEFAN_GA)"
+              ? `Fitted (${run?.method ?? "ELEFAN_GA"})`
               : "None"
       }
     >
@@ -176,10 +176,12 @@ function CurvesSection({
       {source === "fitted" && run && !locked ? (
         <>
           <p className="mt-2 mb-0 text-xs text-text-muted">
-            The curves of run #{run.id}: <Name>ELEFAN_GA</Name>, seed{" "}
+            The curves of run #{run.id}: <Name>{run.method}</Name>, seed{" "}
             <span className="font-mono">{run.options.seed}</span>, <Name>MA</Name> {run.options.ma}
-            {run.stoppedAt !== null ? `, stopped at generation ${run.stoppedAt}` : ""}. Its
-            estimates are in the right-hand column.
+            {run.stoppedAt !== null
+              ? `, stopped at ${run.method === "ELEFAN_SA" ? "step" : "generation"} ${run.stoppedAt}`
+              : ""}
+            . Its estimates are in the right-hand column.
           </p>
           {analysis?.fitError ? (
             <p role="alert" className="mt-2 mb-0 flex items-start gap-1 text-xs text-danger">

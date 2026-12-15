@@ -1,11 +1,14 @@
 // FitProgress (DESIGN.md, Components and Behaviour; board docs/design/fit.html and
-// results.html): the progress panel under the plot. Running: generation g of `maxiter`, a bar, the
-// best and mean `Rn`, the `run` counter, the seed, the time, the fitness chart (`GA::plot`'s best
-// and mean per generation) and Stop. Then finished, stopped (with Keep and Discard) or failed.
-// The fitness values are the package's (`GaProgress`, `GaFit.bestFitness`, `meanFitness`).
+// results.html): the progress panel under the plot. Running `ELEFAN_GA`: generation g of
+// `maxiter`, a bar, the best and mean `Rn`, the `run` counter, the seed, the time, the fitness
+// chart (`GA::plot`'s best and mean per generation) and Stop. Running `ELEFAN_SA` (#107): step k
+// of `maxit`, the bar against `maxit` and the clock against `SA_time`, the best `Rn`, the
+// temperature, the evaluations, the seed, the best `Rn` per temperature step and Stop. Then
+// finished, stopped (with Keep and Discard) or failed. The values are the package's
+// (`GaProgress`, `GaFit.bestFitness`, `meanFitness`; `SaProgress`).
 
 import { useMemo } from "react";
-import { fixed } from "../app/format";
+import { fixed, grouped } from "../app/format";
 import { Plot } from "../plot/Plot";
 import type { Data } from "../plot/plotly";
 import { readToken } from "../plot/plotTheme";
@@ -16,17 +19,14 @@ import { ErrorIcon } from "./icons";
 
 export type FitProgressState = "running" | "finished" | "stopped" | "failed";
 
-export interface FitProgressProps {
+interface Common {
   state: FitProgressState;
-  /** The generations run so far, or in all. */
+  /** The generations (temperature steps) run so far, or in all. */
   iter: number;
+  /** `maxiter` (`ELEFAN_GA`) or `maxit` (`ELEFAN_SA`). */
   maxiter: number;
-  /** Best and mean fitness (`Rn`) per generation. */
+  /** Best fitness (`Rn`) per generation or step. */
   best: readonly number[];
-  mean: readonly number[];
-  /** The GA's `run` counter at the last generation, and the `run` setting it stops at. */
-  runCount: number;
-  run: number;
   seed: number;
   /** Elapsed time, formatted ("0:02 elapsed", or "3.1 s" once ended). */
   time: string;
@@ -41,50 +41,90 @@ export interface FitProgressProps {
   onDiscard?: () => void;
 }
 
+interface GaDetail {
+  method?: "ELEFAN_GA";
+  /** Mean fitness per generation. */
+  mean: readonly number[];
+  /** The GA's `run` counter at the last generation, and the `run` setting it stops at. */
+  runCount: number;
+  run: number;
+}
+
+interface SaDetail {
+  method: "ELEFAN_SA";
+  /** The last step's temperature, and the evaluations of the score so far. */
+  temperature: number | null;
+  evaluations: number;
+  /** `SA_time` in seconds, or null; and the time so far, for the bar while running. */
+  saTime: number | null;
+  elapsedMs: number;
+}
+
+export type FitProgressProps = Common & (GaDetail | SaDetail);
+
+/** The unit of a fit's progress: a generation of the GA, a temperature step of GenSA. */
+function unitOf(p: FitProgressProps): string {
+  return p.method === "ELEFAN_SA" ? "step" : "generation";
+}
+
+/** A temperature to 3 significant digits, as R prints it short (`1e+05` as `100000`). */
+function temperatureText(t: number | null): string {
+  if (t === null || !Number.isFinite(t)) return "—";
+  return String(Number(t.toPrecision(3)));
+}
+
 function Name({ children }: { children: string }) {
   return <span className="font-mono">{children}</span>;
 }
 
-/** `GA::plot(fit)`: best (solid, with points) and mean (dashed) fitness per generation. */
+/**
+ * `GA::plot(fit)`: best (solid, with points) and mean (dashed) fitness per generation; for
+ * `ELEFAN_SA` (no `mean`), the best score after each temperature step. Its x axis runs to
+ * `maxiter` for the GA; GenSA's `maxit` (5000 by default) is mostly cut short by `SA_time`, so
+ * the SA's axis follows the steps run.
+ */
 function FitnessChart({
   best,
   mean,
   maxiter,
 }: {
   best: readonly number[];
-  mean: readonly number[];
+  mean: readonly number[] | null;
   maxiter: number;
 }) {
   const { theme } = useTheme();
+  const unit = mean ? "Generation" : "Temperature step";
   const { data, layout } = useMemo(() => {
     void theme;
     const x = best.map((_, i) => i + 1);
-    const traces: Data[] = [
-      {
+    const traces: Data[] = [];
+    if (mean)
+      traces.push({
         type: "scatter",
         mode: "lines",
         x,
         y: [...mean],
         line: { color: readToken("--plot-mean"), width: 1.5, dash: "dash" },
         hoverinfo: "skip",
-      },
-      {
-        type: "scatter",
-        mode: "lines+markers",
-        x,
-        y: [...best],
-        line: { color: readToken("--plot-best"), width: 2 },
-        marker: { color: readToken("--plot-best"), size: 4 },
-        hovertemplate: "Generation %{x}<br>Best Rn %{y:.4f}<extra></extra>",
-      },
-    ];
+      });
+    traces.push({
+      type: "scatter",
+      mode: mean || best.length <= 200 ? "lines+markers" : "lines",
+      x,
+      y: [...best],
+      line: { color: readToken("--plot-best"), width: 2 },
+      marker: { color: readToken("--plot-best"), size: 4 },
+      hovertemplate: `${unit} %{x}<br>Best Rn %{y:.4f}<extra></extra>`,
+    });
     return {
       data: traces,
       layout: {
         margin: { l: 52, r: 14, t: 8, b: 40 },
         xaxis: {
-          range: [0.5, Math.max(maxiter, 2) + 0.5] as [number, number],
-          title: { text: "Generation", font: { size: 12, color: readToken("--color-text-muted") } },
+          range: mean
+            ? ([0.5, Math.max(maxiter, 2) + 0.5] as [number, number])
+            : ([0.5, Math.max(best.length, 2) + 0.5] as [number, number]),
+          title: { text: unit, font: { size: 12, color: readToken("--color-text-muted") } },
         },
         yaxis: {
           title: { text: "Rn", font: { size: 12, color: readToken("--color-text-muted") } },
@@ -92,11 +132,12 @@ function FitnessChart({
         },
       },
     };
-  }, [best, mean, maxiter, theme]);
+  }, [best, mean, maxiter, theme, unit]);
+  const units = mean ? "generations" : "steps";
   const label =
     best.length > 0
-      ? `Fitness per generation: ${best.length} of ${maxiter} generations, best Rn ${fixed(best[best.length - 1] as number, 4)}.`
-      : `Fitness per generation: no generation yet, of ${maxiter}.`;
+      ? `Fitness per ${unit.toLowerCase()}: ${best.length} of ${maxiter} ${units}, best Rn ${fixed(best[best.length - 1] as number, 4)}.`
+      : `Fitness per ${unit.toLowerCase()}: no ${mean ? "generation" : "step"} yet, of ${maxiter}.`;
   return (
     <div className="flex flex-wrap items-end gap-4">
       <Plot
@@ -112,15 +153,17 @@ function FitnessChart({
             aria-hidden="true"
             className="mr-1.5 inline-block h-0 w-[22px] border-t-2 border-plot-best align-middle"
           />
-          Best of the generation
+          {mean ? "Best of the generation" : "Best so far, per step"}
         </span>
-        <span>
-          <i
-            aria-hidden="true"
-            className="mr-1.5 inline-block h-0 w-[22px] border-t-2 border-dashed border-plot-mean align-middle"
-          />
-          Mean of the generation
-        </span>
+        {mean ? (
+          <span>
+            <i
+              aria-hidden="true"
+              className="mr-1.5 inline-block h-0 w-[22px] border-t-2 border-dashed border-plot-mean align-middle"
+            />
+            Mean of the generation
+          </span>
+        ) : null}
       </div>
     </div>
   );
@@ -139,36 +182,58 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
 function announcement(p: FitProgressProps): string {
   const best = p.best.at(-1);
   const rn = best === undefined ? "" : `, best Rn ${fixed(best, 4)}`;
+  const unit = unitOf(p);
   switch (p.state) {
     case "running": {
       const tens = Math.floor(p.iter / 10) * 10;
-      return tens > 0 ? `Fitting: generation ${tens} of ${p.maxiter}${rn}.` : "Fitting started.";
+      return tens > 0 ? `Fitting: ${unit} ${tens} of ${p.maxiter}${rn}.` : "Fitting started.";
     }
     case "finished":
       return `Fit finished: ${p.ended}${rn}.`;
     case "stopped":
-      return `Fit stopped at generation ${p.iter} of ${p.maxiter}${rn}.`;
+      return `Fit stopped at ${unit} ${p.iter} of ${p.maxiter}${rn}.`;
     case "failed":
       return `The fit failed: ${p.message}`;
   }
 }
 
+/** The progress bar's share: generations of `maxiter`; for `ELEFAN_SA`, steps of `maxit` or time of `SA_time`, whichever is further. */
+function share(p: FitProgressProps): number {
+  if (p.state === "finished") return 1;
+  const steps = p.maxiter > 0 ? p.iter / p.maxiter : 0;
+  if (p.method !== "ELEFAN_SA" || p.saTime === null) return Math.min(1, steps);
+  return Math.min(1, Math.max(steps, p.elapsedMs / 1000 / p.saTime));
+}
+
+/** `SA_time` as the clock shows it: `1:00`. */
+function limitClock(seconds: number): string {
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 export function FitProgress(props: FitProgressProps) {
-  const { state, iter, maxiter, best, mean, runCount, run, seed, time, pending } = props;
+  const { state, iter, maxiter, best, seed, time, pending } = props;
+  const sa = props.method === "ELEFAN_SA" ? props : null;
+  const ga = props.method === "ELEFAN_SA" ? null : props;
+  const unit = unitOf(props);
   const last = best.length;
   let head: React.ReactNode;
   if (state === "running") {
     head = (
       <>
         <h2 className="text-md">
-          Fitting: generation {iter} of {maxiter}
+          Fitting: {unit} {iter} of {maxiter}
         </h2>
         <Badge tone="accent">Running</Badge>
         <span className="flex-1" />
-        <span className="text-sm text-text-muted">{time} elapsed</span>
+        <span className="text-sm text-text-muted">
+          {sa && sa.saTime !== null
+            ? `${time} of ${limitClock(sa.saTime)} (SA_time)`
+            : `${time} elapsed`}
+        </span>
         <Button
           onClick={props.onStop}
-          title="Stop after this generation and keep the result (Escape)"
+          title={`Stop after this ${unit} and keep the result (Escape)`}
         >
           Stop
         </Button>
@@ -178,7 +243,7 @@ export function FitProgress(props: FitProgressProps) {
     head = (
       <>
         <h2 className="text-md">
-          Fit stopped at generation {iter} of {maxiter}
+          Fit stopped at {unit} {iter} of {maxiter}
         </h2>
         <Badge tone="warning">Stopped</Badge>
       </>
@@ -218,9 +283,19 @@ export function FitProgress(props: FitProgressProps) {
       {state === "stopped" && pending ? (
         <>
           <p className="mt-2 mb-0 text-sm">
-            The result is the best of the {iter} generations run: the same as a run with{" "}
-            <Name>{`maxiter = ${iter}`}</Name>. It is shown and exported as stopped. Keep it, or
-            discard it.
+            {sa ? (
+              <>
+                The result is the best of the {iter} steps run: the same as a run with{" "}
+                <Name>{`maxit = ${iter + 1}`}</Name> and no <Name>SA_time</Name> (GenSA's last step
+                only ends the run).
+              </>
+            ) : (
+              <>
+                The result is the best of the {iter} generations run: the same as a run with{" "}
+                <Name>{`maxiter = ${iter}`}</Name>.
+              </>
+            )}{" "}
+            It is shown and exported as stopped. Keep it, or discard it.
           </p>
           <div className="mt-2.5 flex gap-2">
             <Button variant="primary" onClick={props.onKeep}>
@@ -241,33 +316,54 @@ export function FitProgress(props: FitProgressProps) {
         </>
       ) : (
         <>
-          <div
-            role="progressbar"
-            aria-label="Generations"
-            aria-valuemin={0}
-            aria-valuemax={maxiter}
-            aria-valuenow={iter}
-            className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-sunken"
-          >
-            <i
-              className="block h-full bg-accent"
-              style={{ width: `${state === "finished" ? 100 : (iter / maxiter) * 100}%` }}
-            />
-          </div>
+          {sa ? (
+            <div
+              role="progressbar"
+              aria-label={sa.saTime !== null ? "Steps and time" : "Steps"}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(share(props) * 100)}
+              aria-valuetext={`Step ${iter} of ${maxiter}${sa.saTime !== null && state === "running" ? `, ${time} of ${limitClock(sa.saTime)}` : ""}`}
+              className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-sunken"
+            >
+              <i className="block h-full bg-accent" style={{ width: `${share(props) * 100}%` }} />
+            </div>
+          ) : (
+            <div
+              role="progressbar"
+              aria-label="Generations"
+              aria-valuemin={0}
+              aria-valuemax={maxiter}
+              aria-valuenow={iter}
+              className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-sunken"
+            >
+              <i className="block h-full bg-accent" style={{ width: `${share(props) * 100}%` }} />
+            </div>
+          )}
           <dl className="mt-3 mb-1 flex flex-wrap gap-x-6 gap-y-2">
             <Stat label="Best Rn">{last ? fixed(best[last - 1] as number, 4) : "—"}</Stat>
-            <Stat label="Mean Rn">{last ? fixed(mean[last - 1] as number, 4) : "—"}</Stat>
-            <Stat label="No gain for">
-              {runCount} of {run}{" "}
-              <span className="text-xs font-normal text-text-muted">
-                (<Name>run</Name>)
-              </span>
-            </Stat>
+            {ga ? (
+              <>
+                <Stat label="Mean Rn">{last ? fixed(ga.mean[last - 1] as number, 4) : "—"}</Stat>
+                <Stat label="No gain for">
+                  {ga.runCount} of {ga.run}{" "}
+                  <span className="text-xs font-normal text-text-muted">
+                    (<Name>run</Name>)
+                  </span>
+                </Stat>
+              </>
+            ) : null}
+            {sa ? (
+              <>
+                <Stat label="Temperature">{temperatureText(sa.temperature)}</Stat>
+                <Stat label="Evaluations">{grouped(sa.evaluations)}</Stat>
+              </>
+            ) : null}
             <Stat label="Seed">
               <span className="font-mono">{seed}</span>
             </Stat>
           </dl>
-          <FitnessChart best={best} mean={mean} maxiter={maxiter} />
+          <FitnessChart best={best} mean={ga ? ga.mean : null} maxiter={maxiter} />
         </>
       )}
     </section>

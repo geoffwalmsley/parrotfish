@@ -6,7 +6,7 @@ TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in 
 "Web app"; this file does not repeat it.
 
 **Status: agreed (#20); the frame built (#21); Load built (#22); the workspace's plot built
-(#23); the fit and its results built (#24).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
+(#23); the fit and its results built (#24); `ELEFAN_SA` in the fit (#107).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
 light and dark themes with their toggle, the Plotly theme and its partial bundle, the `AppBar`,
 `Button` and `Badge` components, the workspace's frame and the accessibility tests. #22 built
 the load page. #23 built the workspace's *Restructured* state (`restructure.html`): the rail's
@@ -14,7 +14,9 @@ sections 1 Data, 2 Restructure and 3 Growth curves, `LfqPlot` with its toolbar, 
 hover, exports and table, and the estimates' empty state. #24 built the *Fitting* and *Results*
 states (`fit.html`, `results.html`): the rail's section 4 Fit, the progress panel with Stop, the
 stopped and finished states, the estimates column with its exports, the R and Python calls and
-this session's runs, and "Fitted" in section 3. The other screens are still
+this session's runs, and "Fitted" in section 3. #107 added `ELEFAN_SA` to the same states: its
+settings in section 4, the progress panel per temperature step, and its estimates, exports and
+calls. The other screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
@@ -120,8 +122,9 @@ Two pages, no wizard:
   - *Fitting*: the Fit section open, its settings locked (and sections 2 and 3 too); the
     progress panel under the plot, with Stop; no curves on the plot and the estimates column
     says the fit is running.
-  - *Stopped*: as *Results*, marked "Stopped at generation *g* of `maxiter`", with Keep and
-    Discard in the progress panel until one is chosen.
+  - *Stopped*: as *Results*, marked "Stopped at generation *g* of `maxiter`" (`ELEFAN_SA`:
+    "Stopped at step *k* of `maxit`"), with Keep and Discard in the progress panel until one is
+    chosen.
   - *Results*: the fitted curves on the plot (section 3 switches to "Fitted"), the estimates
     with the exports, the R and Python calls and this session's runs.
   - *Score surface* (Target, `surface.html`): with the ELEFAN method, the middle column shows
@@ -342,7 +345,7 @@ R's name.
 | `GA::plot(fit)` (`plot.score = TRUE`): best, mean and median fitness per generation | Best (solid, points) and mean (dashed) per generation, live | Progress panel | #24 |
 | `ELEFAN`'s `image()` of the score over `Linf` × `K`, with `terrain.colors` | Viridis heatmap, `K` on a log axis, the best cell marked ✕, click a cell to draw its curves | Score surface | Target |
 | `ELEFAN`'s K-scan (with `Linf_fix`): `Rn` over `K` | A line, `K` on a log axis | Score surface | Target |
-| `ELEFAN_SA`'s score per temperature step | As the GA's progress: the best `Rn` (`RnMax`) per temperature step | Progress panel | Target (`elefanSa` is in the package, #61) |
+| `ELEFAN_SA`'s score per temperature step | As the GA's progress: the best `Rn` so far after each temperature step (solid, points), no mean; x over the steps run | Progress panel | #107 |
 | `plotBoot`, `LinfK_scatterhist`: bootstrap densities | `Linf` × `K` scatter with marginal densities, the maximum-density estimate and the 95% interval | Results | Target (`ELEFAN_GA_boot` and `bootSummary` ported, #30, #53; no binding yet) |
 | `plot.catchCurve` | Catch curve with the selected points and the regression line | Mortality | Target (`catchCurve` ported, #29, #50, #51; no binding yet) |
 
@@ -431,14 +434,14 @@ first ticket whose board needs it, and added here.
 | `Checkbox` | A setting that is on or off (`addl.sqrt`, `seasonalised`, Shading) | on, off, disabled |
 | `RField` | A setting: R's name in mono, a plain label, the input, its unit, a hint, an error | number, select, read-only while fitting, invalid |
 | `OddStepper` | `MA`: − and + by 2, odd only, at least 1; the middle is a field too (↑ and ↓ step), and the core's message for a value it cannot take is shown at it | invalid |
-| `BoundsTable` | `low_par` and `up_par` per parameter, TropFishR's defaults filled in, "Reset" | invalid pair |
+| `BoundsTable` | `low_par` and `up_par` per parameter, TropFishR's defaults filled in, "Reset"; for `ELEFAN_SA` an `init_par` column first (#107) | invalid pair; a start outside its bounds (noted, not blocking) |
 | `RailSection` | A numbered step of the rail; folds to a one-line summary. Its heading is the fold's button (`aria-expanded`) | open, folded, done |
 | `Readout` | One computed value in the rail (`ASP`, `Rn` of the entered curves) | — |
 | `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted. `variant="check"` (#91): the load page's counts, `load.html`'s check, with no toolbar, the check's one-line legend and no caption |
-| `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
+| `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop. For `ELEFAN_SA` (#107): step *k* of `maxit`, the clock against `SA_time`, best `Rn`, temperature, evaluations, GenSA's seed, the best `Rn` per step | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
 | `Estimates` | The estimates table, R's names first (`Linf`, `K`, `t_anchor` with its day, `C`, `ts`, `phiL`, `Rn`); the column's header line and Stopped badge are the page's | seasonal or not; the empty and running states are the page's |
 | `ExportPanel` | CSV (primary), JSON, SVG; "Run it in R" with Copy; the Python call's "copy" link, as on the board | a copied status, announced |
-| `RunList` | This session's runs: #, seed, stopped at *g*, `Rn`, `Linf`, `K`; select to view | in memory only; cleared when other data is loaded |
+| `RunList` | This session's runs: #, the method, seed, stopped at *g* (or step *k*), `Rn`, `Linf`, `K`; select to view | in memory only; cleared when other data is loaded |
 | `DropZone` | Drop or choose a CSV (with `useFileDrop`, which the page listens with) | idle, dragging over, reading |
 | `DataCheck` | Summary line and checks (passed, worth a look), the samples left out with "Put it back" | — |
 | `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
@@ -462,16 +465,25 @@ first ticket whose board needs it, and added here.
   and exported as "Stopped at generation *g*", with Keep and Discard; its R and Python calls and
   its settings JSON say `maxiter = g`, so they give the same estimates. Cancelling (`signal`)
   ends the worker and keeps nothing; the app uses it only when a new run or leaving the page
-  replaces the fit.
+  replaces the fit. `ELEFAN_SA` reports each temperature step (`SaProgress`) the same way; Stop
+  after step *k* gives exactly the run with `maxit = k + 1` and no `SA_time`, and its calls and
+  JSON say so.
 - **The seed.** Empty means a new seed, drawn by the package when Run is pressed (`drawSeed`,
   from `crypto.getRandomValues`, as `elefanGa` draws one) and written into the seed field, so the
   progress panel shows it while the fit runs. "Run again" keeps the seed (same result); clearing
-  it draws a new one.
+  it draws a new one. `ELEFAN_SA`'s seed is GenSA's: 100377 by default, the seed R's GenSA always
+  uses, and nothing is drawn; another seed runs here and in Python, and the field and "Run it in
+  R" say R cannot repeat it. A run that `SA_time` ended is marked as not repeatable on another
+  computer; a run that ended before it has `SA_time = NULL` in its calls.
 - **The fit's settings.** The bounds show TropFishR's defaults (`Linf` 0.5 and 1.5 times the
   largest mid-length, `K` 0.01 to 1, the rest 0 to 1); a bound left at its default is not sent,
   and the package computes it. `elitism` left empty is TropFishR's default, shown as "*n* (auto)"
-  (`max(1, round(popSize * 0.05))`, R's rounding). The method select lists `ELEFAN` and
-  `ELEFAN_SA` as "not in the app yet". "Load settings (JSON)" reads a settings export back into
+  (`max(1, round(popSize * 0.05))`, R's rounding). The method select runs `ELEFAN_GA` and
+  `ELEFAN_SA`, and lists `ELEFAN` as "not in the app yet" (#108). `ELEFAN_SA` adds `init_par`
+  (R's default, `Linf` 50 whatever the data; a start outside its bounds is noted, as GenSA
+  scores it with a penalty) and its settings `SA_time` (60 s), `maxit`, `SA_temp` (`1e5`) and
+  `nb.stop.improvement`, where empty is R's `NULL`. The bounds and starts are shared between the
+  methods. "Load settings (JSON)" reads a settings export back into
   sections 2 and 4, and says when it was saved for other data. The fitted curves are drawn with
   the `MA` and `addl.sqrt` the fit ran with. The runs are this page's: other data clears them,
   and leaving the workspace cancels a running fit.
@@ -505,8 +517,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   the result so far, as Stop does) and closes menus; no keyboard traps.
 - **Plots:** each has an `aria-label` summary, the table view and a CSV, since Plotly's plots are
   not keyboard-accessible.
-- **Progress:** an `aria-live="polite"` region announces the fit every 10 generations and at the
-  end, not every generation.
+- **Progress:** an `aria-live="polite"` region announces the fit every 10 generations (or
+  temperature steps) and at the end, not every one.
 - **Forms:** every input has a visible label (R's name and the plain one), errors are tied to
   their field (`aria-describedby`) and announced.
 - **Motion:** none needed; under `prefers-reduced-motion` the live fitness line draws without
@@ -518,7 +530,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   Vitest browser run in Chrome (`web/tests/shell.browser.test.tsx`); each screen's ticket adds
   its screen and states (the workspace's views with curves and the table:
   `web/tests/workspace.browser.test.tsx`, #23; the fit folded, with errors, its results and a
-  stopped run: `web/tests/fit.browser.test.tsx`, #24).
+  stopped run: `web/tests/fit.browser.test.tsx`, #24; `ELEFAN_SA`'s settings, errors, results
+  and a stopped run: `web/tests/fitSa.browser.test.tsx`, #107).
 
 ## Rules
 
@@ -532,7 +545,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 - **Keep the plot in view** while the user changes settings and while a fit runs.
 - **Report the seed** with every result and in every export.
 - **Quote the core's error message verbatim**, then help in the app's words.
-- **Say how a fit ended:** Finished (and why: `maxiter` or `run`), or Stopped at generation *g*,
+- **Say how a fit ended:** Finished (and why: `maxiter` or `run`; `ELEFAN_SA`: `maxit`, `SA_time`
+  or `nb.stop.improvement`), or Stopped at generation *g* (step *k*),
   on the screen and in the exports.
 - **Write short, plain sentences.** One idea each; a verb on every button; assume the reader works
   in a second language.
@@ -562,7 +576,6 @@ what the browser still lacks.
 | Screen | Where it goes | Needs |
 | --- | --- | --- |
 | Score surface and K-scan (`surface.html`) | Fit, method "ELEFAN"; the middle column shows the surface | #108 (`elefanRsa` and `ElefanRsaRun` are in the package, #61) |
-| ELEFAN_SA | Fit, method "ELEFAN_SA"; its settings in the Fit section; progress per temperature step | #107 (`elefanSa` and `ElefanSaRun` are in the package, #61) |
 | Individual measurements | Load: the long layout (`date,length,frequency`) is recognised, and asks for `bin_size` and `Lmin` before the check | `lfqCreate` (#26) bound in the package |
 | Modify the data | Rail, section 1: re-bin (`bin_size`), a plus group, dates and lengths to keep; the check summary updates | `lfqModify` (#27) bound in the package |
 | Natural mortality | Results: `M` from `M_empirical` with the fitted `Linf` and `K` and a temperature, method named | `M_empirical` (#28) bound in the package |

@@ -19,8 +19,8 @@ import {
   defaultBounds,
   defaultElitism,
   FIT_DEFAULTS,
-  type FitRun,
   type FitSettings,
+  type GaRun,
   howItEnded,
   readFit,
 } from "../src/app/fit";
@@ -58,7 +58,7 @@ const RESULT = row(resultCsv);
 const SYN4_MIDS = Float64Array.from({ length: 72 }, (_, i) => 20.5 + i);
 
 /** ELEFAN_GA's example on synLFQ4 (seed 1111), as the package returns it: R's numbers. */
-function exampleRun(overrides: Partial<FitRun> = {}): FitRun {
+function exampleRun(overrides: Partial<GaRun> = {}): GaRun {
   const fit = {
     Linf: PAR("Linf"),
     K: PAR("K"),
@@ -80,6 +80,7 @@ function exampleRun(overrides: Partial<FitRun> = {}): FitRun {
     meanFitness: new Float64Array(50),
   } as unknown as GaFit;
   return {
+    method: "ELEFAN_GA",
     id: 1,
     data: {
       fileName: "synLFQ4",
@@ -113,6 +114,7 @@ function exampleRun(overrides: Partial<FitRun> = {}): FitRun {
 }
 
 const EXAMPLE_SETTINGS: FitSettings = {
+  ...FIT_DEFAULTS,
   seasonalised: true,
   low: { Linf: "70", K: "0.25" },
   up: { Linf: "90", K: "0.7" },
@@ -393,6 +395,8 @@ describe("the exports", () => {
     expect(read.settings.ma).toBe("11");
     expect(read.settings.addlSqrt).toBe(false);
     expect(read.settings.fit).toEqual({
+      ...FIT_DEFAULTS,
+      method: "ELEFAN_GA",
       seasonalised: true,
       low: { Linf: "70", K: "0.25", tAnchor: "0", C: "0", ts: "0" },
       up: { Linf: "90", K: "0.7", tAnchor: "1", C: "1", ts: "1" },
@@ -419,8 +423,8 @@ describe("the exports", () => {
   test("a file that is not the settings says so", () => {
     expect(readSettingsJson("{")).toEqual({ error: "This file is not JSON." });
     expect("error" in readSettingsJson('{"a": 1}')).toBe(true);
-    expect(readSettingsJson('{"format": "parrotfish settings", "method": "ELEFAN_SA"}')).toEqual({
-      error: "These settings are for ELEFAN_SA; the app runs ELEFAN_GA.",
+    expect(readSettingsJson('{"format": "parrotfish settings", "method": "ELEFAN"}')).toEqual({
+      error: "These settings are for ELEFAN; the app runs ELEFAN_GA and ELEFAN_SA.",
     });
   });
 

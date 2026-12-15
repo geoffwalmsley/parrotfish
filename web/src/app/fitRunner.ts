@@ -1,13 +1,14 @@
 // Running a fit in the ELEFAN worker (DESIGN.md, Behaviour, decisions 9 and 10;
-// TECHNICAL.md, "Fitting in a Web Worker"): the progress of each generation, redrawn at most once
-// a frame; Stop (`stopSignal`), which keeps the result so far, the run `maxiter` set to that
-// generation would give; and cancel (`signal`), which ends the worker and keeps nothing, used
-// only when a new run or leaving the page replaces the fit.
+// TECHNICAL.md, "Fitting in a Web Worker"): the progress of each generation (`ELEFAN_GA`) or
+// temperature step (`ELEFAN_SA`), redrawn at most once a frame; Stop (`stopSignal`), which keeps
+// the result so far, the run `maxiter = g` (or `maxit = k + 1`) would give; and cancel
+// (`signal`), which ends the worker and keeps nothing, used only when a new run or leaving the
+// page replaces the fit.
 
-import type { GaProgress } from "parrotfish-wasm";
+import type { GaProgress, SaProgress } from "parrotfish-wasm";
 import { elefanWorker } from "../wasm/elefanWorker";
 import type { Parrotfish } from "../wasm/parrotfish";
-import { type ReadFit, runData, useFitStore } from "./fit";
+import { GENSA_MAXIT, type ReadSa, type ReadSettings, runData, useFitStore } from "./fit";
 import type { LoadedData } from "./store";
 import { useWorkspaceStore } from "./workspace";
 
@@ -26,12 +27,17 @@ export function fitRunning(): boolean {
 }
 
 /**
- * Starts `elefanGa` in the worker with the settings read (`readFit`), on the data in use. The seed
- * typed, or one drawn by the package (`drawSeed`) and put in the seed field, so the progress panel
- * shows it and "Run again" repeats the run.
+ * Starts the fit chosen in section 4 with the settings read (`readSettings`), on the data in use.
+ * `ELEFAN_GA`: the seed typed, or one drawn by the package (`drawSeed`) and put in the seed field,
+ * so the progress panel shows it and "Run again" repeats the run. `ELEFAN_SA`: GenSA's seed as
+ * typed (100377, R's, by default); nothing is drawn.
  */
-export function startFit(pf: Parrotfish, data: LoadedData, read: ReadFit): void {
+export function startFit(pf: Parrotfish, data: LoadedData, read: ReadSettings): void {
   if (!read.options) return;
+  if (read.method === "ELEFAN_SA") {
+    startSa(data, read);
+    return;
+  }
   cancelFit();
   const store = useFitStore.getState();
   const seed = read.seed ?? pf.drawSeed();
@@ -40,6 +46,7 @@ export function startFit(pf: Parrotfish, data: LoadedData, read: ReadFit): void 
   const startedAt = performance.now();
   store.setPhase({
     phase: "running",
+    method: "ELEFAN_GA",
     seed,
     maxiter: options.maxiter,
     run: options.run,
@@ -58,7 +65,7 @@ export function startFit(pf: Parrotfish, data: LoadedData, read: ReadFit): void 
   const flush = () => {
     frame = 0;
     const phase = useFitStore.getState().phase;
-    if (active !== me || phase.phase !== "running") return;
+    if (active !== me || phase.phase !== "running" || phase.method !== "ELEFAN_GA") return;
     useFitStore.getState().setPhase({ ...phase, last, best: [...best], mean: [...mean] });
   };
 
@@ -80,6 +87,7 @@ export function startFit(pf: Parrotfish, data: LoadedData, read: ReadFit): void 
         cancelAnimationFrame(frame);
         const s = useFitStore.getState();
         s.addRun({
+          method: "ELEFAN_GA",
           data: runData(data),
           options,
           fit,
@@ -97,6 +105,7 @@ export function startFit(pf: Parrotfish, data: LoadedData, read: ReadFit): void 
         cancelAnimationFrame(frame);
         useFitStore.getState().setPhase({
           phase: "failed",
+          method: "ELEFAN_GA",
           message: error instanceof Error ? error.message : String(error),
           seed,
         });
@@ -104,7 +113,91 @@ export function startFit(pf: Parrotfish, data: LoadedData, read: ReadFit): void 
     );
 }
 
-/** Stop (and Escape): the fit ends after the generation it is in, and its result is kept. */
+/**
+ * `elefanSa` in the worker. Each temperature step's `SaProgress` is collected (the best score so
+ * far, for the chart); Stop ends the run after the step it is in, with the best fit so far
+ * (`stop` `"cancelled"`), which is the run with `maxit` set to that step plus one.
+ */
+function startSa(data: LoadedData, read: ReadSa): void {
+  const options = read.options;
+  if (!options) return;
+  cancelFit();
+  const store = useFitStore.getState();
+  const startedAt = performance.now();
+  const maxit = options.maxit ?? GENSA_MAXIT;
+  store.setPhase({
+    phase: "running",
+    method: "ELEFAN_SA",
+    seed: options.seed,
+    maxit,
+    saTime: options.saTime,
+    startedAt,
+    last: null,
+    best: [],
+  });
+
+  const me: Active = { stop: new AbortController(), cancel: new AbortController(), stopped: false };
+  active = me;
+  const best: number[] = [];
+  let last: SaProgress | null = null;
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    const phase = useFitStore.getState().phase;
+    if (active !== me || phase.phase !== "running" || phase.method !== "ELEFAN_SA") return;
+    useFitStore
+      .getState()
+      .setPhase({ ...phase, maxit: last?.maxit ?? maxit, last, best: [...best] });
+  };
+
+  elefanWorker()
+    .elefanSa(data.lfq, options, {
+      onProgress: (step) => {
+        best.push(step.RnMax);
+        last = step;
+        if (!frame) frame = requestAnimationFrame(flush);
+      },
+      signal: me.cancel.signal,
+      stopSignal: me.stop.signal,
+    })
+    .then(
+      (fit) => {
+        if (active !== me) return;
+        active = null;
+        cancelAnimationFrame(frame);
+        const s = useFitStore.getState();
+        const step = last as SaProgress | null;
+        s.addRun({
+          method: "ELEFAN_SA",
+          data: runData(data),
+          options,
+          fit,
+          stoppedAt: me.stopped && fit.stop === "cancelled" ? fit.iter : null,
+          kept: false,
+          best: [...best],
+          temperature: step?.temperature ?? null,
+          evaluations: fit.scoreTrace.length,
+          maxit: step?.maxit ?? maxit,
+          elapsedMs: performance.now() - startedAt,
+        });
+        s.setPhase({ phase: "idle" });
+        useWorkspaceStore.getState().set({ curveSource: "fitted" });
+      },
+      (error: unknown) => {
+        if (active !== me) return;
+        active = null;
+        cancelAnimationFrame(frame);
+        useFitStore.getState().setPhase({
+          phase: "failed",
+          method: "ELEFAN_SA",
+          message: error instanceof Error ? error.message : String(error),
+          seed: options.seed,
+        });
+      },
+    );
+}
+
+/** Stop (and Escape): the fit ends after the generation or step it is in; its result is kept. */
 export function stopFit(): void {
   if (!active || active.stopped) return;
   active.stopped = true;
