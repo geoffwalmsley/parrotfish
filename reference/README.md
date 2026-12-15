@@ -67,8 +67,9 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
 | `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
 | `powellwetherall` | [`cases/powellwetherall.csv`](cases/powellwetherall.csv) | `powell_wetherall` (with `reg_int`) | `parrotfish_core::mortality::powell_wetherall` |
-| `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, without `landings` and `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
+| `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, with and without `landings`; without `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
 | `predictmod_ypr` | [`cases/predictmod_ypr.csv`](cases/predictmod_ypr.csv) | `predict_mod(type = "ypr")` (with `ypr` and `ypr_sel`) | `parrotfish_core::prediction::predict_mod_ypr` |
+| `lfqraise` | [`cases/lfqraise.csv`](cases/lfqraise.csv) | `lfqRaise` | `parrotfish_core::vpa::lfq_raise` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -461,12 +462,19 @@ stops: several years without `yearCombine`, a `yearSel` not in the data, `calc_o
 ### vpa
 
 Each case calls `VPA(param, ...)` with `plot = FALSE` on age or length-frequency data given as
-an R expression, without `landings` and `boot`.
+an R expression, without `boot`.
 
 | Column | Meaning |
 | --- | --- |
 | `source` | An R expression of the `param` list: `whiting`, `hake`, a `local({...})` block that changes one, or a `list(age = , ...)` or `list(midLengths = , ...)` by hand |
-| `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`, `terminalE`, `analysis_type`, `algorithm`, `plus_group`, `LW_unit` | `VPA`'s arguments, as R expressions; an empty cell leaves R's default |
+| `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`, `terminalE`, `analysis_type`, `algorithm`, `plus_group`, `LW_unit`, `landings`, `sampleWeight`, `raiseBy` | `VPA`'s arguments, as R expressions; an empty cell leaves R's default |
+
+`vpa_synlfq7()` (in `run_reference.R`) is the data of `VPA`'s example with landings and
+`test-lfqRaise.R`: `synLFQ7` with its growth, mortality and length-weight parameters (`a` in g)
+and a plus group below `Linf`. The cases with landings cover that example (VPA and CA),
+`test-lfqRaise.R`'s calls, `raiseBy = "year"`, measured sample weights, `catch_corFac`, landings
+of 0, two years (with and without `catch_columns`), `hake`'s catch vector, catch matrices and
+data frames without dates, fewer dates than samples, and the stops.
 
 Cases cover `VPA`'s four examples and `test-VPA.R`'s calls, the real cohort of a data frame and
 a matrix, several catch columns, the old algorithm, `plus_group = FALSE`, `terminalF` and both
@@ -474,6 +482,21 @@ terminal values, `catch_corFac`, every `catch_unit`, `M` per class or of another
 parameters in `par`, R's partial match of `res$a` to `res$age`, a single class, missing catches,
 cohorts longer and shorter than the ages, `M = 0`, F above 10, classes above `Linf`, mid-lengths
 through 15 digits, and every stop.
+
+### lfqraise
+
+Each case calls `lfqRaise(lfq, landings, sampleWeight, by, a, b, LW_unit)`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of the lfq list: `synLFQ7` with `par`, `lfq_toy()` (in `run_reference.R`: `test-lfqRaise.R`'s two samples), a `local({...})` block that changes one, or a `list(...)` by hand |
+| `landings`, `sampleWeight`, `by`, `a`, `b`, `LW_unit` | `lfqRaise`'s arguments, as R expressions; an empty cell leaves R's default |
+
+Cases cover `lfqRaise`'s two examples, `test-lfqRaise.R`'s calls and stops, named and unnamed
+landings by sample and by year (in another order than the years), measured and estimated sample
+weights, `a` and `b` from the arguments, `par` or the data, no dates or fewer than the samples,
+a catch vector and data frame, a missing count, fractional `b` and landings (the long double
+sums), and every stop but the one for data already raised.
 
 ### bootunisummary
 
@@ -823,6 +846,20 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `options.csv` | The other arguments (`name,value`; `NA` when not given, `catch_columns` as `a b`). The Rust test reads them |
 | `messages.txt` | What `VPA` prints (`writeLines`), when it prints |
 | `results.csv` | `output,i,value`: `classes.num`, `catch.cohort` (age data), `catch_numbers` (for age data `plot_mat`'s `catch` row), `FM_calc`, `Z`, `survivors_L1`, `survivors_L2`, `annualMeanNr`, `natLoss`, and for length data `meanBodyWeight`, `meanBiomassTon`, `yieldTon` (the script checks `plot_mat` holds these) |
+| `landings.csv`, `sampleweight.csv`, `dates.csv`, `raise.csv` | With landings only: the landings and `sampleWeight` (when given) as in `lfqraise`, the dates (`param$dates`, when the data has them) and `raiseBy` (`name,value`). The Rust test reads them |
+| `raising.csv` | With landings only: `res$raising`, as in `lfqraise` |
+
+`output/lfqraise/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `midlengths.csv`, `dates.csv` | The mid-lengths, and the dates (`date`, `YYYY-MM-DD`) when the data has them, of any length. The Rust test reads them |
+| `catch.csv` | The catch, as in `vpa`. The Rust test reads it |
+| `landings.csv`, `sampleweight.csv` | The landings, and `sampleWeight` when given: a column `value`, or `name,value` for a named vector. The Rust test reads them |
+| `lw.csv` | `a` and `b` as `lfqRaise` takes them (the argument, else `lfq$par`'s, else `lfq`'s; before `LW_unit`; `name,value`, no row for `NULL`). The Rust test reads them |
+| `options.csv` | `by` and `LW_unit` (`name,value`). The Rust test reads them |
+| `raised.csv` | The raised catch, as `catch.csv` (`catch` for a vector, `catch1, ...` for a matrix) |
+| `raising.csv` | `lfq$raising`: `sample` (or `year`), `landings`, `sampleWeight`, `estimated` (`TRUE`/`FALSE`), `factor` |
 
 `output/predictmod_ypr/<case>/`:
 
