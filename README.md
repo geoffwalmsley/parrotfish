@@ -22,7 +22,7 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical` and `catchCurve`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical` and `catchCurve`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24) |
 | Later | More of TropFishR: mortality, selectivity, yield per recruit | `M_empirical` and `catchCurve` in Rust, Python and JavaScript; the rest not started |
 
@@ -192,7 +192,7 @@ The bootstrap, as `ELEFAN_GA_boot`'s example (alba, 20 resamples): `fit_ga_boot`
 its fit:
 
 ```python
-from parrotfish.elefan import boot_summary, fit_ga_boot
+from parrotfish.elefan import boot_summary, fit_ga_boot, fit_sa_boot
 from parrotfish.mortality import catch_curve_boot
 
 boot = fit_ga_boot(alba, low_par={"Linf": 8, "K": 0.1, "t_anchor": 0},
@@ -202,6 +202,8 @@ boot["boot_raw"]   # R's bootRaw: Linf, K, t_anchor, phiL and agemax, a value pe
 print(boot_summary(boot)["max_den"])   # {'Linf': 10.272612177936754, 'K': 2.356582170971924, ...}
 cc = catch_curve_boot(alba, boot, year_combine=True, calc_ogive=True)
 print(cc["max_den"])   # {'Z': 2.0216087450431814, 'L50': 3.2982681623996726, 'L75': 3.92973052317401}
+sa_boot = fit_sa_boot(alba, low_par={"Linf": 8, "K": 0.1, "t_anchor": 0},   # ELEFAN_SA_boot, the same way
+                      up_par={"Linf": 15, "K": 5, "t_anchor": 1}, sa_time=1, ma=7, nresamp=20, seed=1)
 ```
 
 The same fit from JavaScript (`npm run build:web`; TECHNICAL.md, "WebAssembly API"), with the
@@ -211,7 +213,7 @@ Python API's names in camelCase:
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
   catchCurve, mEmpirical, readMeasurementsCsv, vbgf,
-  bootSummary, catchCurveBoot, elefanGaBoot, lfqResample,
+  bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
@@ -267,6 +269,9 @@ const boot = elefanGaBoot(alba, { lowPar: { Linf: 8, K: 0.1, tAnchor: 0 }, upPar
 console.log(bootSummary(boot).maxDen.Linf);   // 10.272612177936754
 const ccBoot = catchCurveBoot(alba, boot, { yearCombine: true, calcOgive: true });   // ccBoot.maxDen.Z, ...
 const resample = lfqResample(alba, { seed: 1 });   // an LfqData; { boot } gives each resample of a run
+// ELEFAN_SA_boot the same way (fits.elefanSaBoot in the worker; ElefanSaBootRun a step at a time):
+const saBoot = elefanSaBoot(alba, { lowPar: { Linf: 8, K: 0.1, tAnchor: 0 }, upPar: { Linf: 15, K: 5, tAnchor: 1 },
+  saTime: 1, ma: 7, nresamp: 20, seed: 1 });   // saTime per resample, measured with performance.now()
 ```
 
 ## Licence
