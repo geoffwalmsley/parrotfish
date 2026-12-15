@@ -1,9 +1,10 @@
-//! The `vpa` family: `VPA(param, ...)` for age and length-frequency data, without `landings`
-//! and `boot` (`reference/cases/vpa.csv`).
+//! The `vpa` family: `VPA(param, ...)` for age and length-frequency data, with and without
+//! `landings`, without `boot` (`reference/cases/vpa.csv`).
 //!
-//! `EXACT`: R's warnings and printed messages, in order, and its errors. `CLOSE`: every output
-//! (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, `survivors_L1`,
-//! `survivors_L2`, `annualMeanNr`, `natLoss`, `meanBodyWeight`, `meanBiomassTon`, `yieldTon`).
+//! `EXACT`: R's warnings and printed messages, in order, its errors, and the raising table's
+//! groups. `CLOSE`: every output (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`,
+//! `Z`, `survivors_L1`, `survivors_L2`, `annualMeanNr`, `natLoss`, `meanBodyWeight`,
+//! `meanBiomassTon`, `yieldTon`) and the raising table's numbers.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,9 +14,11 @@ use ndarray::Array2;
 use parrotfish_core::Error;
 use parrotfish_core::mortality::{AgeClasses, Catch};
 use parrotfish_core::vpa::{
-    Algorithm, AnalysisType, LwUnit, Vpa, VpaOptions, VpaParams, vpa_age, vpa_length,
+    Algorithm, AnalysisType, LwUnit, RaiseBy, Vpa, VpaLandings, VpaOptions, VpaParams, vpa_age,
+    vpa_length,
 };
 
+use crate::lfqraise::{compare_raising, raise_error_message, read_dates, read_per_group};
 use crate::{Case, Checked, CloseCount, parse_r_number, r_index, read_name_values, read_numbers};
 
 /// The classes of a case: mid-lengths, numeric ages or age labels.
@@ -27,7 +30,7 @@ enum Classes {
 
 /// How R holds the catch (catch.csv's header): a vector, a matrix or a data frame.
 #[derive(Clone, Copy, PartialEq)]
-enum CatchKind {
+pub(crate) enum CatchKind {
     Vector,
     Matrix,
     Frame,
@@ -49,8 +52,14 @@ fn read_classes(dir: &Path) -> Result<Classes, String> {
     }
 }
 
-fn read_catch(dir: &Path) -> Result<(Array2<f64>, CatchKind), String> {
-    let text = fs::read_to_string(dir.join("catch.csv")).map_err(|e| e.to_string())?;
+pub(crate) fn read_catch(dir: &Path) -> Result<(Array2<f64>, CatchKind), String> {
+    read_catch_at(&dir.join("catch.csv"))
+}
+
+/// A catch file R wrote (`write_catch`): a header of catch (a vector), catch1, ... (a matrix)
+/// or frame1, ... (a data frame), then a row per class.
+pub(crate) fn read_catch_at(path: &Path) -> Result<(Array2<f64>, CatchKind), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut lines = text.lines();
     let header = lines.next().ok_or("catch.csv: empty")?;
     let ncol = header.split(',').count();
@@ -136,6 +145,30 @@ fn read_options(dir: &Path) -> Result<VpaOptions, String> {
     Ok(options)
 }
 
+/// `landings`, `sampleWeight`, `raiseBy` and the dates, when the case has landings.
+fn read_landings(dir: &Path) -> Result<Option<VpaLandings>, String> {
+    let path = dir.join("landings.csv");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let mut landings = VpaLandings {
+        landings: read_per_group(&path)?,
+        dates: read_dates(dir)?,
+        ..VpaLandings::default()
+    };
+    let weight = dir.join("sampleweight.csv");
+    if weight.is_file() {
+        landings.sample_weight = Some(read_per_group(&weight)?);
+    }
+    for (name, value) in read_name_values(&dir.join("raise.csv"))? {
+        match name.as_str() {
+            "raiseBy" => landings.raise_by = value.parse::<RaiseBy>().map_err(|e| e.to_string())?,
+            other => return Err(format!("raise.csv: unknown argument {other}")),
+        }
+    }
+    Ok(Some(landings))
+}
+
 /// R's `stop()` message for the error Rust returned.
 fn same_error(rust: &Error, r: &str, kind: CatchKind) -> bool {
     let expected: String = match rust {
@@ -165,7 +198,10 @@ fn same_error(rust: &Error, r: &str, kind: CatchKind) -> bool {
         Error::VpaOneClass { optimise: true } => "invalid function value in 'optimize'".into(),
         Error::VpaOneClass { optimise: false } => "argument is of length zero".into(),
         Error::VpaMissingCondition => "missing value where TRUE/FALSE needed".into(),
-        _ => return false,
+        _ => match raise_error_message(rust) {
+            Some(message) => message,
+            None => return false,
+        },
     };
     expected == r
 }
@@ -179,9 +215,10 @@ fn lines_of(path: &Path) -> Vec<String> {
 
 pub(crate) fn check_vpa(_case: &Case, dir: &Path) -> Result<Checked, String> {
     let classes = read_classes(dir)?;
-    let (catch, kind) = read_catch(dir)?;
+    let (catch, mut kind) = read_catch(dir)?;
     let params = read_params(dir)?;
-    let options = read_options(dir)?;
+    let mut options = read_options(dir)?;
+    options.landings = read_landings(dir)?;
     let catch_view = match kind {
         CatchKind::Vector => Catch::Vector(catch.as_slice().ok_or("catch.csv: not contiguous")?),
         CatchKind::Matrix => Catch::Matrix(catch.view()),
@@ -196,6 +233,10 @@ pub(crate) fn check_vpa(_case: &Case, dir: &Path) -> Result<Checked, String> {
         }
     };
 
+    // lfqRaise's as.matrix() turns a data frame into a matrix
+    if options.landings.is_some() && kind == CatchKind::Frame {
+        kind = CatchKind::Matrix;
+    }
     let r_warnings = lines_of(&dir.join("warnings.txt"));
     let r_messages = lines_of(&dir.join("messages.txt"));
     if let Ok(r_error) = fs::read_to_string(dir.join("error.txt")) {
@@ -286,6 +327,15 @@ fn compare_vpa(
     }
     if let Some(name) = r.keys().next() {
         problems.push(format!("results.csv: unknown output {name}"));
+    }
+    let raising = dir.join("raising.csv");
+    match (&rust.raising, raising.is_file()) {
+        (None, false) => {}
+        (Some(rust_raising), true) => {
+            compare_raising(rust_raising, &raising, &mut count, &mut problems)?;
+        }
+        (Some(_), false) => problems.push("raising: R has none".into()),
+        (None, true) => problems.push("raising: Rust has none".into()),
     }
     let fm: Vec<String> = rust.fm_calc.iter().map(|f| format!("{f:.4}")).collect();
     let conditions = match (r_warnings.len(), r_messages.is_empty()) {

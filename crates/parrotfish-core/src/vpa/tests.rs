@@ -507,3 +507,132 @@ fn m_of_another_length_takes_the_first() {
     assert_eq!(res.z[2] - res.fm_calc[2], 0.3);
     assert_eq!(res.messages, [VpaMessage::MLengthMismatch]);
 }
+
+// ---- landings (lfqRaise) ----------------------------------------------------------------------
+
+fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, d).unwrap()
+}
+
+/// test-lfqRaise.R's toy data (W = 0.01 L^3 kg: 10 and 80 kg per fish) raised to 1000 and 200
+/// kg: factors 10 and 5.
+fn landings_options(dates: Vec<NaiveDate>) -> VpaOptions {
+    VpaOptions {
+        analysis_type: AnalysisType::Ca,
+        landings: Some(VpaLandings {
+            landings: vec![1000.0, 200.0].into(),
+            dates: Some(dates),
+            ..VpaLandings::default()
+        }),
+        ..VpaOptions::with_terminal_e(0.5)
+    }
+}
+
+#[test]
+fn landings_raise_and_sum_the_samples_of_a_year() {
+    let mid = [10.0, 20.0];
+    let catch = array![[2.0, 4.0], [1.0, 0.0]];
+    let p = params(&[0.2]);
+    let opts = landings_options(vec![date(2020, 3, 1), date(2020, 6, 1)]);
+    let res = vpa_length(&mid, Catch::Matrix(catch.view()), &p, &opts).unwrap();
+    // raised [[20, 20], [10, 0]], one year: the catch vector [40, 10], in numbers, without
+    // the catch_unit warning
+    let raised = [40.0, 10.0];
+    let plain = vpa_length(
+        &mid,
+        Catch::Vector(&raised),
+        &p,
+        &VpaOptions {
+            landings: None,
+            ..opts.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(plain.warnings, [VpaWarning::CatchUnitMissing]);
+    assert!(res.warnings.is_empty());
+    assert_eq!(res.catch_numbers, raised);
+    assert_eq!(res.fm_calc, plain.fm_calc);
+    assert_eq!(res.survivors_l1, plain.survivors_l1);
+    let raising = res.raising.unwrap();
+    assert_eq!(raising.group, ["2020-03-01", "2020-06-01"]);
+    assert_eq!(raising.factor, [10.0, 5.0]);
+    assert!(plain.raising.is_none());
+}
+
+#[test]
+fn landings_of_two_years_give_a_matrix_of_the_years() {
+    let mid = [10.0, 20.0];
+    let catch = array![[2.0, 4.0], [1.0, 0.0]];
+    let p = params(&[0.2]);
+    // the second sample is the earlier year: the columns are the years sorted
+    let opts = landings_options(vec![date(2021, 3, 1), date(2020, 6, 1)]);
+    assert_eq!(
+        vpa_length(&mid, Catch::Matrix(catch.view()), &p, &opts),
+        Err(Error::VpaCatchMatrixWithoutColumns)
+    );
+    let first_year = VpaOptions {
+        catch_columns: Some(vec![0]),
+        ..opts
+    };
+    let res = vpa_length(&mid, Catch::Matrix(catch.view()), &p, &first_year).unwrap();
+    assert_eq!(res.catch_numbers, [20.0, 0.0]);
+}
+
+#[test]
+fn landings_stops() {
+    let mid = [10.0, 20.0];
+    let catch = array![[2.0, 4.0], [1.0, 0.0]];
+    let p = params(&[0.2]);
+    let opts = landings_options(vec![date(2020, 3, 1), date(2020, 6, 1)]);
+    // checkTerminal first, then the landings for age data
+    let ages = ["1", "2"];
+    assert_eq!(
+        vpa_age(
+            AgeClasses::Labels(&ages),
+            Catch::Matrix(catch.view()),
+            &p,
+            &VpaOptions {
+                terminal_e: None,
+                ..opts.clone()
+            }
+        ),
+        Err(Error::VpaNoTerminal)
+    );
+    assert_eq!(
+        vpa_age(
+            AgeClasses::Labels(&ages),
+            Catch::Matrix(catch.view()),
+            &p,
+            &opts
+        ),
+        Err(Error::VpaLandingsForAges)
+    );
+    // no catch_unit with landings, before lfqRaise's stops
+    let with_unit = VpaOptions {
+        catch_unit: Some("kg".to_owned()),
+        ..opts.clone()
+    };
+    assert_eq!(
+        vpa_length(&mid, Catch::Matrix(catch.view()), &p, &with_unit),
+        Err(Error::VpaLandingsWithCatchUnit)
+    );
+    // lfqRaise stops before VPA's own checks: no a and b
+    let no_ab = VpaParams {
+        a: None,
+        b: None,
+        ..p.clone()
+    };
+    assert_eq!(
+        vpa_length(&mid, Catch::Matrix(catch.view()), &no_ab, &opts),
+        Err(Error::RaiseMissingLengthWeight)
+    );
+    // with measured sample weights lfqRaise needs no a and b, but VPA does
+    let mut weighed = opts;
+    if let Some(landings) = weighed.landings.as_mut() {
+        landings.sample_weight = Some(vec![100.0, 40.0].into());
+    }
+    assert_eq!(
+        vpa_length(&mid, Catch::Matrix(catch.view()), &no_ab, &weighed),
+        Err(Error::VpaMissingLengthWeight)
+    );
+}

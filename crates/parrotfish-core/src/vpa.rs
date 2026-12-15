@@ -18,9 +18,12 @@
 //!   grow through it from the VBGF (`dt`), and the mean body weight, biomass and yield of each
 //!   class.
 //!
-//! Not ported: `landings`, `sampleWeight` and `raiseBy` (`lfqRaise`, #109), `boot`
-//! (`VPA_boot`, #110) and the plot. The R behaviours reproduced on purpose are listed in
-//! TECHNICAL.md, "VPA".
+//! - [`lfq_raise`]: `lfqRaise` (`R/lfqRaise.R`), which raises the sampled numbers of fish to
+//!   the landings; `vpa_length` calls it for [`VpaOptions::landings`] (lines 249-265), and
+//!   sums the raised catch per year.
+//!
+//! Not ported: `boot` (`VPA_boot`, #110) and the plot. The R behaviours reproduced on purpose
+//! are listed in TECHNICAL.md, "VPA" and "lfqRaise".
 //!
 //! `exp` and `log` go through C's (`rnum::c_exp`, `rnum::c_log`: glibc's, as on R's reference
 //! platform), which R's byte code calls for a length-1 argument and `log()` for a vector; `^`
@@ -31,12 +34,16 @@
 use std::fmt;
 use std::str::FromStr;
 
+use chrono::NaiveDate;
 use ndarray::ArrayView2;
 
 use crate::error::{Error, Result};
 use crate::mortality::{AgeClasses, Catch};
 use crate::roptim::{DEFAULT_TOL, optimize};
 use crate::{rformat, rnum};
+
+mod raise;
+pub use raise::{PerGroup, RaiseBy, RaiseOptions, Raised, RaisedCatch, Raising, lfq_raise};
 
 /// `analysis_type`: how the fishing mortality of each class is found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -148,6 +155,26 @@ pub struct VpaOptions {
     pub plus_group: bool,
     /// `LW_unit`.
     pub lw_unit: LwUnit,
+    /// `landings`, `sampleWeight` and `raiseBy`: the sampled numbers of fish raised to the
+    /// landings with `lfqRaise` before the length-based VPA. `None` for R's `NULL`.
+    pub landings: Option<VpaLandings>,
+}
+
+/// `VPA`'s `landings`, `sampleWeight` and `raiseBy` (`R/VPA.R`, lines 249-265), and the dates
+/// they need.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VpaLandings {
+    /// `landings`: the total landings in kg, one value per sample or year.
+    pub landings: PerGroup,
+    /// `sampleWeight`: the measured weight of the samples in kg. `None` (R's `NULL`) estimates
+    /// it from `a` and `b`.
+    pub sample_weight: Option<PerGroup>,
+    /// `raiseBy`.
+    pub raise_by: RaiseBy,
+    /// `param$dates`, the sampling dates of the catch's columns (`None` for R's `NULL`; any
+    /// length): they name the samples, give the years of [`RaiseBy::Year`], and with one date
+    /// per column of a catch matrix the raised catch is summed per year.
+    pub dates: Option<Vec<NaiveDate>>,
 }
 
 impl VpaOptions {
@@ -271,6 +298,9 @@ pub struct Vpa {
     pub mean_biomass_ton: Option<Vec<f64>>,
     /// `yieldTon` (length data only).
     pub yield_ton: Option<Vec<f64>>,
+    /// `raising` (with [`VpaOptions::landings`] only): `lfqRaise`'s table of the landings,
+    /// sample weights and raising factors.
+    pub raising: Option<Raising>,
     /// R's warnings, in order.
     pub warnings: Vec<VpaWarning>,
     /// What R prints, in order.
@@ -286,7 +316,8 @@ pub struct Vpa {
 /// after the terminal values are taken from the last `M` of all the ages.
 ///
 /// Fails as R stops, in R's order: `checkTerminal` (neither terminal value, `terminalF <= 0`,
-/// `terminalE` outside `(0, 1)`, a terminal value not finite), `catch_columns` for a catch
+/// `terminalE` outside `(0, 1)`, a terminal value not finite), `landings`
+/// ([`Error::VpaLandingsForAges`]: R raises length data only), `catch_columns` for a catch
 /// vector or beyond the matrix, no `a` or `b`, no `M`, a catch vector of another length than
 /// the ages, a real cohort longer than the ages, a catch in weight or an unknown
 /// `catch_unit`, no catch ([`Error::VpaNoCatch`]), a single age for the VPA
@@ -303,6 +334,9 @@ pub fn vpa_age(
     // term <- checkTerminal(terminalF, terminalE)
     let terminal = check_terminal(options.terminal_f, options.terminal_e, &mut warnings)?;
     // param <- lwUnitA(param, LW_unit): a is not used for age data
+    if options.landings.is_some() {
+        return Err(Error::VpaLandingsForAges);
+    }
     let selected = select_catch(catch, options)?;
     let m = check_params(params)?;
 
@@ -444,6 +478,7 @@ pub fn vpa_age(
         mean_body_weight: None,
         mean_biomass_ton: None,
         yield_ton: None,
+        raising: None,
         warnings,
         messages,
     })
@@ -457,7 +492,15 @@ pub fn vpa_age(
 /// first two mid-lengths; with [`VpaOptions::plus_group`] the upper limit of the last class is
 /// `Linf`.
 ///
-/// Fails as R stops, in R's order: `checkTerminal`, `catch_columns` for a catch vector or
+/// With [`VpaOptions::landings`], the catch is first raised to the landings ([`lfq_raise`],
+/// with `a` in kg) and, for a catch matrix with a date per column, summed per year
+/// (`rowsum`): one year gives a catch vector, several a matrix of the years (sorted), for
+/// `catch_columns`. A data frame is a matrix after raising. R's warning for no `catch_unit` is
+/// not given: the raised catch is in numbers. The result has the raising table
+/// ([`Vpa::raising`]).
+///
+/// Fails as R stops, in R's order: `checkTerminal`, landings with a `catch_unit`, `lfqRaise`'s
+/// stops, `catch_columns` for a catch vector or
 /// beyond the matrix, no `a` or `b`, no `M`, a catch matrix without `catch_columns`, a catch of
 /// another length than the mid-lengths, no `Linf` with a plus group, an unknown `catch_unit`,
 /// no `Linf` without one, a missing upper limit or `Linf` (R's `if (NA)`, as for one class
@@ -478,6 +521,23 @@ pub fn vpa_length(
         LwUnit::Kg => a,
         LwUnit::G => a / 1000.0,
     });
+    // raise the sampled numbers of fish to the total catch
+    let raised = options
+        .landings
+        .as_ref()
+        .map(|landings| raise_catch(mid_lengths, catch, landings, a, params.b, options))
+        .transpose()?;
+    let (raised_catch, raising) = raised.unzip();
+    let catch = match &raised_catch {
+        Some(RaisedCatch::Vector(v)) => Catch::Vector(v),
+        Some(RaisedCatch::Matrix(m)) => Catch::Matrix(m.view()),
+        // the catch as given (ArrayView2 is invariant: reborrowed to the raised catch's lifetime)
+        None => match catch {
+            Catch::Vector(v) => Catch::Vector(v),
+            Catch::Matrix(m) => Catch::Matrix(m.reborrow()),
+            Catch::Frame(m) => Catch::Frame(m.reborrow()),
+        },
+    };
     let selected = select_catch(catch, options)?;
     let m = check_params(params)?;
     let (Some(a), Some(b)) = (a, params.b) else {
@@ -552,8 +612,11 @@ pub fn vpa_length(
                 ages: false,
             });
         }
+        // if(!raised) warning(...)
         None => {
-            warnings.push(VpaWarning::CatchUnitMissing);
+            if raising.is_none() {
+                warnings.push(VpaWarning::CatchUnitMissing);
+            }
             catch_cor
         }
     };
@@ -667,9 +730,43 @@ pub fn vpa_length(
         mean_body_weight: Some(mean_body_weight),
         mean_biomass_ton: Some(mean_biomass_ton),
         yield_ton: Some(yield_ton),
+        raising,
         warnings,
         messages,
     })
+}
+
+/// VPA's landings (`R/VPA.R`, lines 249-265): no `catch_unit`, then `lfqRaise(param,
+/// landings, sampleWeight, by = raiseBy, LW_unit = "kg")` with `a` already in kg (`lwUnitA`),
+/// and the raised catch of a matrix with a date per column summed per year.
+fn raise_catch(
+    mid_lengths: &[f64],
+    catch: Catch<'_>,
+    landings: &VpaLandings,
+    a: Option<f64>,
+    b: Option<f64>,
+    options: &VpaOptions,
+) -> Result<(RaisedCatch, Raising)> {
+    // if(!is.na(catch_unit)) stop(...)
+    if options.catch_unit.is_some() {
+        return Err(Error::VpaLandingsWithCatchUnit);
+    }
+    let dates = landings.dates.as_deref();
+    let raised = lfq_raise(
+        mid_lengths,
+        dates,
+        catch,
+        &RaiseOptions {
+            landings: landings.landings.clone(),
+            sample_weight: landings.sample_weight.clone(),
+            by: landings.raise_by,
+            a,
+            b,
+            lw_unit: LwUnit::Kg,
+        },
+    )?;
+    // sum the raised catches per year (columns = years)
+    Ok((raise::sum_per_year(raised.catch, dates), raised.raising))
 }
 
 /// The terminal values after `checkTerminal`: one of them, finite.

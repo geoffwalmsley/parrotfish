@@ -108,7 +108,8 @@ function rResults(dir) {
 }
 
 {
-  const cases = readCases("vpa");
+  // The bindings don't take landings yet (#134): those cases run in Rust only.
+  const cases = readCases("vpa").filter((c) => c.landings === "");
   test("vpa: 89 cases", () => assert.equal(cases.length, 89));
   const counts = new CloseCount();
   for (const c of cases) {

@@ -839,6 +839,85 @@ pub enum Error {
     #[error("a missing value where VPA needs TRUE or FALSE")]
     VpaMissingCondition,
 
+    /// `landings` for age data. R: "'landings' is only available for the length-based
+    /// VPA/CA."
+    #[error("landings are only available for the length-based VPA and cohort analysis")]
+    VpaLandingsForAges,
+
+    /// `landings` with a `catch_unit`. R: "With 'landings', the catch is raised to numbers of
+    /// fish: please leave catch_unit = NA."
+    #[error("with landings, the catch is raised to numbers of fish: leave catch_unit unset")]
+    VpaLandingsWithCatchUnit,
+
+    // ---- lfqRaise -------------------------------------------------------------------------
+    /// `by` (or `raiseBy`) is neither `"sample"` nor `"year"`
+    /// ([`RaiseBy`](crate::vpa::RaiseBy)'s `FromStr`). R's `match.arg` stops.
+    #[error("by must be \"sample\" or \"year\", got \"{0}\"")]
+    UnknownRaiseBy(String),
+
+    /// A catch with another number of rows than length classes. R: "The number of rows of the
+    /// catch matrix does not match the number of length classes."
+    #[error("the catch has {rows} rows, but there are {n_lengths} length classes")]
+    RaiseRowsMismatch {
+        /// Rows of the catch (its length for a vector).
+        rows: usize,
+        /// Number of mid-lengths.
+        n_lengths: usize,
+    },
+
+    /// `by = "year"` without one date per sample. R: "by = 'year' requires the dates of the
+    /// samples (lfq$dates)."
+    #[error("raising by year needs the date of every sample")]
+    RaiseByYearWithoutDates,
+
+    /// `landings` or `sampleWeight` without one value per sample (or year). R: "'landings' has
+    /// to have one value per sample (2), but has 1."
+    #[error("{name} has to have one value per {by} ({groups}), but has {len}")]
+    RaiseWrongLength {
+        /// `"landings"` or `"sampleWeight"`.
+        name: &'static str,
+        /// What gets one value.
+        by: crate::vpa::RaiseBy,
+        /// Number of samples or years.
+        groups: usize,
+        /// Number of values given.
+        len: usize,
+    },
+
+    /// Named `landings` or `sampleWeight`, by year, whose names miss a year. R: "The names of
+    /// 'landings' do not match the years of the lfq data (2020, 2021)."
+    #[error("the names of {name} do not match the years of the data ({})", .years.join(", "))]
+    RaiseNamesNotYears {
+        /// `"landings"` or `"sampleWeight"`.
+        name: &'static str,
+        /// The years of the data, sorted.
+        years: Vec<String>,
+    },
+
+    /// A missing, infinite or negative `landings` or `sampleWeight`. R: "'landings' has to be
+    /// finite and >= 0."
+    #[error("{name} has to be finite and >= 0")]
+    RaiseNotFinite {
+        /// `"landings"` or `"sampleWeight"`.
+        name: &'static str,
+    },
+
+    /// No `sampleWeight` and no `a` or `b`. R: "Please provide the sample weight
+    /// (sampleWeight) or the parameters of the length-weight relationship (a and b)."
+    #[error("raising needs the sample weight or the length-weight relationship's a and b")]
+    RaiseMissingLengthWeight,
+
+    /// Samples (or years) with no weight but positive landings. R: "The following samples
+    /// have no fish (or weight) but positive landings and cannot be raised: 2021-06-01."
+    #[error(
+        "these samples have no fish (or weight) but positive landings and cannot be raised: {}",
+        .groups.join(", ")
+    )]
+    RaiseNoFish {
+        /// The samples' (or years') names, as in the raising table.
+        groups: Vec<String>,
+    },
+
     // ---- predict_mod (ypr) -------------------------------------------------------------------
     /// `LW_unit` is neither `"kg"` nor `"g"` ([`LwUnit`](crate::vpa::LwUnit)'s `FromStr`). R:
     /// `match.arg` stops with "'arg' should be one of “kg”, “g”" (`lwUnitA`, `R/VPA.R`).

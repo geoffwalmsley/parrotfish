@@ -49,6 +49,9 @@
 //!   and in order; every output `CLOSE`.
 //! - `predict_mod` with `type = "ypr"` (`parity/prediction.rs`): `FM_change`, `Lc`, `tc`, every
 //!   column of `list_Lc_runs`, `df_Es` and `currents` `CLOSE`.
+//! - `lfqRaise` (`parity/lfqraise.rs`), and the raising table of `VPA` with landings: the
+//!   groups, `estimated`, whether the raised catch is a vector or a matrix, and R's errors
+//!   `EXACT`; the raised catch, landings, sample weights and factors `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -99,6 +102,8 @@ mod elefan_ga;
 mod elefansa;
 #[path = "parity/gensa.rs"]
 mod gensa;
+#[path = "parity/lfqraise.rs"]
+mod lfqraise;
 #[path = "parity/powell_wetherall.rs"]
 mod powell_wetherall;
 #[path = "parity/prediction.rs"]
@@ -164,7 +169,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 28] = [
+const FAMILIES: [Family; 29] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -304,6 +309,11 @@ const FAMILIES: [Family; 28] = [
         name: "predictmod_ypr",
         r_function: "predict_mod (type = \"ypr\")",
         check: prediction::check_predictmod_ypr,
+    },
+    Family {
+        name: "lfqraise",
+        r_function: "lfqRaise",
+        check: lfqraise::check_lfqraise,
     },
 ];
 
