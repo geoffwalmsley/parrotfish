@@ -66,6 +66,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `bootunisummary` | [`cases/bootunisummary.csv`](cases/bootunisummary.csv) | TropFishR's internal `bootUniSummary` (ks 1.15.3's univariate `kde`, KernSmooth 2.23-26's `dpik`) on given vectors | `parrotfish_core::boot::boot_uni_summary`, `kde_1d` |
 | `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
 | `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
+| `powellwetherall` | [`cases/powellwetherall.csv`](cases/powellwetherall.csv) | `powell_wetherall` (with `reg_int`) | `parrotfish_core::mortality::powell_wetherall` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -506,6 +507,25 @@ mid-lengths and catches, `1e+05`, unsorted classes, a single class, NA growth pa
 labels with a plus group (`whiting`), the choice of `age` over `midAge` and of the length
 branch over ages, and each way R stops.
 
+### powellwetherall
+
+Each case calls `powell_wetherall(param, catch_columns, reg_int = reg_int)`, with the plot on a
+null device (`pdf(NULL)`); the interactive choice of points (`identify()`) is not covered.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of `param`: a data set (`alba`) or a list with `midLengths` and `catch` |
+| `catch_columns` | An R expression; an empty cell leaves R's default (`NA`) |
+| `reg_int` | An R expression of the two row numbers |
+
+Cases cover `test-mortality.R` (`synLFQ3`), the ELEFAN vignette (`alba`), the `@examples`'
+`synLFQ5` (with a `reg_int`), a catch vector (with `catch_columns` ignored), one and several
+columns of a matrix and of a data frame (with missing catches), the whole matrix (one column, and
+several, where `plot()` stops) and the whole data frame (R's data frame arithmetic), `reg_int`
+reversed, past the last class, of two points and of one (where `abline()` stops), mid-lengths
+read through `as.character` (`1e+05`), unsorted and missing, a single class, no catch in the
+largest classes, every `Lprime` alike, an infinite mean, and each way R stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -736,6 +756,16 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `catch.csv` | The catch, as in `catchcurve`. The Rust test reads it |
 | `param.csv` | `Linf` and `K` (length data), `Lprime_tprime` and `catch_columns` (`name,value`; the columns separated by blanks, `NA` for R's default, empty for `numeric(0)`). The Rust test reads it |
 | `result.csv` | `Lmean`, `Lprime` and `Z` (or `tmean`, `tprime` and `Z`) as `name,value` |
+
+`output/powellwetherall/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `midlengths.csv` | The mid-lengths. The Rust test reads them |
+| `catch.csv` | The catch, as in `catchcurve`. The Rust test reads it |
+| `param.csv` | `catch_columns` and `reg_int` (`name,value`; numbers separated by blanks, `NA` for R's default, empty for `numeric(0)`). The Rust test reads it |
+| `points.csv` | `Lprime` and `Lmean_Lprime`, a row per length class |
+| `result.csv` | `Linf_est`, `se_Linf`, `confidenceInt_Linf_lo` and `_up`, `ZK`, `se_ZK`, `confidenceInt_ZK_lo` and `_up` as `name,value` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
