@@ -5,12 +5,15 @@
 //! parameters ELEFAN estimates; and `catchCurve` ([`catch_curve`](mod@catch_curve)): total mortality Z from the
 //! length-converted catch curve, with the selection ogive, and from the age-based catch curves;
 //! and the catch curve with bootstrapped growth parameters ([`catch_curve_boot`](mod@catch_curve_boot):
-//! `catchCurve(boot = )`).
+//! `catchCurve(boot = )`); and `Z_BevertonHolt` ([`beverton_holt`]): Z from the mean length or
+//! age of the catch.
 
+pub mod beverton_holt;
 pub mod catch_curve;
 pub mod catch_curve_boot;
 pub mod empirical;
 
+pub use beverton_holt::{ZBevertonHolt, z_beverton_holt, z_beverton_holt_age};
 pub use catch_curve::{
     AgeClasses, Catch, CatchCurve, CatchCurveGrowth, CatchCurveOptions, OGIVE_NOT_ESTIMATED,
     Rebinned, RegressionLine, RegressionPoints, SelectionOgive, catch_curve, catch_curve_age,

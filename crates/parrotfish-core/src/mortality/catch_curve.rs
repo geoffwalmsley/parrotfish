@@ -323,17 +323,7 @@ fn catch_curve_classes(
     growth: &CatchCurveGrowth,
     options: &CatchCurveOptions,
 ) -> Result<CatchCurve> {
-    // classes <- as.character(res$midLengths); classes.num <- as.numeric(do.call(rbind,
-    // strsplit(classes, split = "\\+"))[, 1]): the mid-lengths to 15 significant digits, and
-    // NA for those R writes with a positive exponent ("1e+05" splits into "1e" and "05")
-    let classes_num: Vec<f64> = mid_lengths
-        .iter()
-        .map(|&l| {
-            let class = rformat::as_character(l);
-            let first = class.split('+').next().unwrap_or_default();
-            rformat::as_numeric(first).unwrap_or(f64::NAN)
-        })
-        .collect();
+    let classes_num = length_classes(mid_lengths);
 
     let columns = checked_catch_columns(catch, options)?;
 
@@ -435,8 +425,45 @@ fn catch_curve_classes(
     })
 }
 
+/// The text of a class up to its first `+`, as a number: `as.numeric(do.call(rbind,
+/// strsplit(classes, split = "\\+"))[, 1])` for one class, NaN where R gives NA.
+fn first_number(class: &str) -> f64 {
+    let first = class.split('+').next().unwrap_or_default();
+    rformat::as_numeric(first).unwrap_or(f64::NAN)
+}
+
+/// `classes <- as.character(res$midLengths); classes.num <- as.numeric(do.call(rbind,
+/// strsplit(classes, split = "\\+"))[, 1])` (`catchCurve`, `Z_BevertonHolt`,
+/// `powell_wetherall`): the mid-lengths to 15 significant digits, and NA for those R writes
+/// with a positive exponent ("1e+05" splits into "1e" and "05").
+pub(super) fn length_classes(mid_lengths: &[f64]) -> Vec<f64> {
+    mid_lengths
+        .iter()
+        .map(|&l| first_number(&rformat::as_character(l)))
+        .collect()
+}
+
+/// The same of `res$age` (`catchCurve`, `Z_BevertonHolt`): the text up to the first +, so
+/// "7+" is 7 and "+7" is NA ("" and "7"). `strsplit("", ...)` is `character(0)`, which `rbind`
+/// drops, so the ages no longer line up with the catch: Rust rejects an empty label
+/// ([`Error::EmptyAgeLabel`]).
+pub(super) fn age_classes(ages: AgeClasses<'_>) -> Result<Vec<f64>> {
+    Ok(match ages {
+        AgeClasses::Numeric(ages) => ages
+            .iter()
+            .map(|&a| first_number(&rformat::as_character(a)))
+            .collect(),
+        AgeClasses::Labels(labels) => {
+            if let Some(index) = labels.iter().position(|l| l.is_empty()) {
+                return Err(Error::EmptyAgeLabel { index });
+            }
+            labels.iter().map(|l| first_number(l)).collect()
+        }
+    })
+}
+
 /// The number of samples (columns) of the catch.
-fn n_samples(catch: Catch<'_>) -> usize {
+pub(super) fn n_samples(catch: Catch<'_>) -> usize {
     match catch {
         Catch::Vector(_) => 1,
         Catch::Matrix(m) | Catch::Frame(m) => m.ncols(),
@@ -469,7 +496,7 @@ fn checked_catch_columns<'o>(
 
 /// `res$catch[, catch_columns]`: the column as it is, or the sum of the columns
 /// (`rowSums(na.rm = TRUE)`, in the order given).
-fn column_catch(m: ArrayView2<'_, f64>, columns: &[usize]) -> Vec<f64> {
+pub(super) fn column_catch(m: ArrayView2<'_, f64>, columns: &[usize]) -> Vec<f64> {
     match columns {
         [column] => m.column(*column).to_vec(),
         _ => (0..m.nrows())
@@ -606,26 +633,7 @@ pub fn catch_curve_age(
     if options.bin_size.is_some_and(|b| !b.is_nan()) {
         return Err(Error::BinSizeWithAges);
     }
-    // classes <- as.character(res$age); classes.num <- as.numeric(do.call(rbind,
-    // strsplit(classes, split = "\\+"))[, 1]): the text up to the first +, so "7+" is 7 and
-    // "+7" is NA ("" and "7"). strsplit("", ...) is character(0), which rbind drops, so the
-    // ages no longer line up with the catch: Rust rejects an empty label.
-    let first_number = |class: &str| {
-        let first = class.split('+').next().unwrap_or_default();
-        rformat::as_numeric(first).unwrap_or(f64::NAN)
-    };
-    let classes_num: Vec<f64> = match ages {
-        AgeClasses::Numeric(ages) => ages
-            .iter()
-            .map(|&a| first_number(&rformat::as_character(a)))
-            .collect(),
-        AgeClasses::Labels(labels) => {
-            if let Some(index) = labels.iter().position(|l| l.is_empty()) {
-                return Err(Error::EmptyAgeLabel { index });
-            }
-            labels.iter().map(|l| first_number(l)).collect()
-        }
-    };
+    let classes_num = age_classes(ages)?;
     let n = classes_num.len();
     if n == 0 {
         return Err(Error::EmptyData {

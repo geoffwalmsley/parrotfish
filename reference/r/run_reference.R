@@ -192,6 +192,13 @@
 #   Lt.csv         the lengths passed
 #   Lc.csv         the Lc argument, when the case gives one (else R's default NA)
 #   sel.csv        the selection of each length
+# zbevertonholt (Z_BevertonHolt, for length-frequency or age data):
+#   midlengths.csv the mid-lengths (length data), or ages.csv the ages (age data: age, else
+#                  midAge; numeric as age, text as label)
+#   catch.csv      the catch: a column (catch), or the matrix (catch1, ...) or data frame (frame1, ...)
+#   param.csv      Linf and K (length data), Lprime_tprime and catch_columns (name,value; columns
+#                  separated by blanks, empty for R's default NA)
+#   result.csv     Lmean and Lprime (or tmean and tprime) and Z (name,value)
 #
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
@@ -1725,6 +1732,62 @@ run_selectogive <- function(case) {
   cat(sprintf("%-26s %d lengths, %d selections\n", case$case, length(Lt), length(sel)))
 }
 
+# The classes and catch of a param list, in the files of catchCurve's runner:
+# midlengths.csv or ages.csv (the ages as text when R has them as text), and catch.csv.
+write_classes_catch <- function(dir, param, ages) {
+  if (is.null(ages)) {
+    stopifnot(is.numeric(param$midLengths))
+    writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
+  } else if (is.character(ages)) {
+    stopifnot(!any(grepl(",", ages)))
+    writeLines(c("label", ifelse(is.na(ages), "NA", ages)), file.path(dir, "ages.csv"))
+  } else {
+    writeLines(c("age", num(ages)), file.path(dir, "ages.csv"))
+  }
+  catch <- param$catch
+  if (is.matrix(catch) || is.data.frame(catch)) {
+    header <- paste0(if (is.data.frame(catch)) "frame" else "catch", seq_len(ncol(catch)))
+    catch <- as.matrix(catch)
+  } else {
+    stopifnot(is.numeric(catch))
+    catch <- matrix(catch, ncol = 1)
+    header <- "catch"
+  }
+  writeLines(c(paste(header, collapse = ","),
+               vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
+             file.path(dir, "catch.csv"))
+}
+
+# Z_BevertonHolt: source is an R expression giving the param list; catch_columns and
+# Lprime_tprime are R expressions (catch_columns empty: R's default NA).
+run_zbevertonholt <- function(case) {
+  dir <- case_dir("zbevertonholt", case$case)
+  param <- eval_r(case$source)
+  is_length <- "midLengths" %in% names(param)
+  # Z_BevertonHolt's choice (lines 110-111): age if the list has it, else midAge
+  ages <- if (is_length) NULL else if ("age" %in% names(param)) param$age else param$midAge
+  write_classes_catch(dir, param, ages)
+  catch_columns <- if (nzchar(case$catch_columns)) eval_r(case$catch_columns) else NA
+  Lprime_tprime <- eval_r(case$Lprime_tprime)
+  growth <- if (is_length) c(paste0("Linf,", num(param$Linf)), paste0("K,", num(param$K)))
+  writeLines(c("name,value", growth,
+               paste0("Lprime_tprime,", num(Lprime_tprime)),
+               paste0("catch_columns,", if (length(catch_columns) == 0) "" else
+                 paste(num(catch_columns), collapse = " "))),
+             file.path(dir, "param.csv"))
+
+  res <- call_r(dir, case$case, function()
+    Z_BevertonHolt(param, catch_columns = catch_columns, Lprime_tprime = Lprime_tprime))
+  if (is.null(res)) return(invisible())
+  names_out <- if (is_length) c("Lmean", "Lprime", "Z") else c("tmean", "tprime", "Z")
+  # the results are the last three elements (param's own come first)
+  out <- tail(res, 3)
+  stopifnot(identical(names(out), names_out), all(lengths(out) == 1))
+  writeLines(c("name,value", paste(names_out, num(unlist(out)), sep = ",")),
+             file.path(dir, "result.csv"))
+  cat(sprintf("%-26s Z %s\n", case$case, format(out$Z, digits = 8)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -1750,7 +1813,8 @@ RUNNERS <- list(
   bootsummary = run_bootsummary,
   catchcurve_boot = run_catchcurve_boot,
   bootunisummary = run_bootunisummary,
-  selectogive = run_selectogive
+  selectogive = run_selectogive,
+  zbevertonholt = run_zbevertonholt
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

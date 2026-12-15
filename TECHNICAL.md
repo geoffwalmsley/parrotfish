@@ -16,6 +16,7 @@ results or behaviour.
 | `VBGF(param, L = L)` | `parrotfish_core::growth::age_at_length` | Ported: age at length, with the lookup table for `C != 0` or `D != 1` | 27/27 reference cases; every age bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
+| `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
 | `lfqCreate` | `parrotfish_core::lfq::lfq_create` | Ported, with `plus_group = c(TRUE, <mid-length>)` (not the interactive plus group, `species`, `stock`, `comment`, `plot`) | 37/37 reference cases (47914 values); every mid-length, date and count bit-identical to R |
@@ -119,6 +120,7 @@ crates/
       boot_summary.rs         boot_summary, unwrap_circular (lfqBoot_internal.R: bootSummary, bootKde)
     src/mortality/            natural and total mortality
       empirical.rs            m_empirical (M_empirical.R)
+      beverton_holt.rs        z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt.R)
       catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; bootLfq; bootUniSummary from boot.rs)
     src/selectivity/          selection curves
@@ -135,6 +137,7 @@ crates/
     tests/parity/catchcurve_boot.rs  the catchcurve_boot family's comparison
     tests/parity/boot_uni_summary.rs  the bootunisummary family's comparison
     tests/parity/selectivity.rs  the selectogive family's comparison
+    tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -3312,6 +3315,63 @@ the bit (1 of the 42 summaries on aarch64 macOS, `L75` of `ccboot_alba_year`; 8 
 compares `bootUniSummary` of R's column with R's `maxDen` instead, and the summary line names
 those columns. The family adds 0.25 s to the parity test (debug build, aarch64 macOS).
 
+## Z_BevertonHolt
+
+`z_beverton_holt(mid_lengths, Catch, linf, k, lprime, catch_columns)` ports
+`Z_BevertonHolt(param, catch_columns = NA, Lprime_tprime)` (`R/Z_BevertonHolt.R`, lines 52-105
+at the pinned commit) for length-frequency data: total mortality from the mean length of the
+fish at and above `L'` (Beverton and Holt 1956). `z_beverton_holt_age(AgeClasses, Catch, tprime,
+catch_columns)` ports its age-based branch (lines 107-140), from the mean age.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$midLengths` | `mid_lengths` | The length classes; R takes the length branch whenever the list has them |
+| `param$age`, else `param$midAge` | `AgeClasses::Numeric(&[f64])`, `AgeClasses::Labels(&[&str])` (`z_beverton_holt_age`) | The ages (R takes `age` when the list has both) |
+| `param$catch` | `Catch::Vector`, `Catch::Matrix`, `Catch::Frame` (as `catchCurve`) | |
+| `param$Linf`, `param$K` | `linf`, `k` | Growth (from the list itself, not `param$par`); NaN gives a NaN Z |
+| `catch_columns` | `catch_columns: Option<&[usize]>` (0-based; `None` is R's `NA`) | The column of a catch matrix, or several summed |
+| `Lprime_tprime` | `lprime`, `tprime` | The length (age) from which the fish are fully exploited |
+| `Lmean`, `Lprime`, `Z` (`tmean`, `tprime`, `Z`) | `ZBevertonHolt { mean, prime, z }` | What R adds to `param` |
+
+The steps, with their lines in `Z_BevertonHolt.R`:
+
+1. Lines 56-62: a catch matrix (or data frame) needs `catch_columns` (R stops on
+   `is.na(catch_columns[1])`, so on an empty vector too), and gives its column, or the columns'
+   `rowSums(na.rm = TRUE)`; a column beyond it stops R's indexing. A catch vector is taken as it
+   is, whatever `catch_columns` says.
+2. Lines 67-71 (110-115): the classes, `as.numeric` of `as.character(classes)` up to a `+`, as
+   `catchCurve` does (`length_classes`, `age_classes`); the start is
+   `which.min(abs(classes.num - Lprime_tprime))` (`nearest_class`).
+3. Lines 77-79 (118-120): the catch and the classes must have the same length.
+4. Lines 84-85 (122-123): `Lprime = Lprime_tprime - (classes.num[2] - classes.num[1]) / 2`.
+5. Lines 89-96: `Lmean = sum(C * L, na.rm = TRUE) / sum(C, na.rm = TRUE)` over the classes from
+   the start (`rnum::sum`), and `Z = K * (Linf - Lmean) / (Lmean - Lprime)`. Lines 125-131:
+   `tmean = sum(C * t, na.rm = TRUE) / sum(C, na.rm = TRUE)` and `Z = 1 / (tmean - tprime)`.
+
+### R behaviour reproduced on purpose
+
+1. **The start is the first class nearest `Lprime_tprime`** (`which.min`, NAs left out): halfway
+   between two classes it is the lower one. The `synCAA1` example is such a tie (2.5 between
+   2.25 and 2.75); taking the last of ties fails it, `zbh_tie` and `zbh_age_tie`. With
+   `Lprime_tprime` NA, or no class with a value, `which.min` gives `integer(0)` and indexing
+   from it stops R ("argument of length 0", `NoPrimeClass`), after the length check.
+2. **`Lprime` is the given value less half the first class's width**, not the lower bound of the
+   class the mean starts from (`zbh_not_at_class`: the class 52.5, `Lprime` 54 - 2.5); the width
+   comes from the first two classes, so unsorted classes can make it negative (`zbh_unsorted`),
+   and a single class makes it NA (`zbh_single_class`).
+3. **The two sums leave out missing values separately**: a class with a missing mid-length (or
+   age, such as the label `+6`) but a catch counts in the denominator only
+   (`zbh_missing_midlength`, `zbh_age_labels`).
+4. **The classes are read as `catchCurve` reads them**: a mid-length R writes as `1e+05` is cut
+   at the `+` and missing (`zbh_scientific_midlength_cut`); `5+` is 5.
+
+### Parity
+
+Measured on the 39 cases (87 values: `Lmean` or `tmean`, `Lprime` or `tprime`, `Z`), all within
+`CLOSE`: every value bit-identical on aarch64 macOS and on x86_64 Linux (`rust:1.97.1-bookworm`
+in Docker, measured 2026-12-15 at TropFishR f64e2c1). The function uses `+ - * /` and R's
+`sum()` only, so no maths library enters.
+
 ## bootUniSummary
 
 `boot_uni_summary(x, ci)` (`parrotfish_core::boot`) ports TropFishR's internal
@@ -3689,7 +3749,7 @@ writes the outputs to `reference/output/`, which are committed (`reference/READM
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
 `catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`,
-`bootunisummary`, `selectogive`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
+`bootunisummary`, `selectogive`, `zbevertonholt`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
@@ -3723,7 +3783,7 @@ reference case and records here what changed.
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
 | `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `select_ogive`'s trawl ogive and gillnet curves; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -4227,6 +4287,8 @@ nonsense from:
 | GenSA's `control$seed` | Ignored: always 100377 | `ElefanSaOptions::seed`, `GenSaControl::seed`, honoured (default 100377, R's) |
 | GenSA's options `ELEFAN_SA` cannot reach (`threshold.stop`, `smooth = FALSE`, `high.dim = FALSE`, `simple.function`, a constraint function) | As GenSA | Not ported |
 | A parameter of the curve missing from `select_ogive`'s `s_list` (`L50` or `Lc`, `L75`, `select_p1`, `select_p2`, `meshSizes`) | Computes with `NULL`: an empty selection (`numeric(0)`), or all zeros for the knife edge | `MissingSelectivityParameter` (8 `selectogive_*_missing_*` cases) |
+| `Z_BevertonHolt`'s catch of integers (`synLFQ5`'s) | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (`CatchLengthMismatch`) |
+| `Z_BevertonHolt` without `Linf`, `K` (length data) or `Lprime_tprime` | `NULL` gives `Z = numeric(0)`; a missing `Lprime_tprime` stops ("argument ... is missing, with no default") | Not representable: `f64` arguments |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -4321,6 +4383,10 @@ The ported functions fail where R stops, with reworded messages:
 | `catchCurve(boot = )` (`ccAutoRegInt`) | "missing value where TRUE/FALSE needed" (`robustReg` and no finite point above 0.2; unreachable after a catch curve that did not stop, no case) | `RobustRegressionNoPoints` |
 | `optim(method = "BFGS")` | "initial value in 'vmmin' is not finite", "non-finite finite-difference value [i]", "non-finite value supplied by optim", "'ndeps' is of the wrong length" | `OptimStopped`, with R's message |
 | `select_ogive` | "`<type>` not recognised, possible curve types are "knife_edge", "trawl_ogive", "lognormal" and "normal_fixed"" (lines 128-130) | `UnknownSelectionCurve`, from `SelectionCurve::from_str` |
+| `Z_BevertonHolt` | "Please provide numbers indicating which column of the catch matrix should be analysed!" (a catch matrix without `catch_columns`) | `CatchColumnsRequired` |
+| `Z_BevertonHolt` | "subscript out of bounds" or "undefined columns selected" (a column beyond the catch matrix or data frame) | `InvalidCatchColumn` |
+| `Z_BevertonHolt` | "Ages and catch do not have the same length!" | `CatchLengthMismatch` |
+| `Z_BevertonHolt` | "argument of length 0" (`Lprime_tprime` NA, or no class with a value: `which.min()` is `integer(0)`) | `NoPrimeClass` |
 
 `bootSummary` itself does not stop where `bootKde` does: it warns and returns the medians and
 univariate intervals (see "bootSummary", reproduced behaviour 6). Inside the kernel density,
