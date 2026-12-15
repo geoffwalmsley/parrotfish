@@ -53,6 +53,7 @@ __all__ = [
     "fit_rsa",
     "fit_sa",
     "fit_sa_boot",
+    "grid",
     "lfq_create",
     "lfq_modify",
     "lfq_resample",
@@ -190,6 +191,9 @@ def fit_ga(
     seed: int | None = None,
     progress: Callable[[GaProgress], object] | None = None,
 ) -> GaFit: ...
+def grid(
+    from_: float, to: float, length_out: int, *, log: bool = False
+) -> npt.NDArray[np.float64]: ...
 def fit_rsa(
     lfq: LfqData,
     *,

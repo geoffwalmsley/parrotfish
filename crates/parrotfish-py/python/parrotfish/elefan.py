@@ -3,7 +3,8 @@
 Ports TropFishR's ``lfqRestructure`` (:func:`restructure`), the score of growth curves
 ``lfqFitCurves`` (:func:`fit_curves`), and its three fits: the response surface analysis and
 K-scan ``ELEFAN`` (:func:`fit_rsa`), the genetic algorithm ``ELEFAN_GA`` (:func:`fit_ga`) and
-the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`); the bootstrapped genetic algorithm
+the simulated annealing ``ELEFAN_SA`` (:func:`fit_sa`), with ``ELEFAN``'s grid as R computes
+it (:func:`grid`); the bootstrapped genetic algorithm
 ``ELEFAN_GA_boot`` (:func:`fit_ga_boot`) and simulated annealing ``ELEFAN_SA_boot``
 (:func:`fit_sa_boot`), with their summary ``bootSummary`` (:func:`boot_summary`).
 
@@ -24,6 +25,7 @@ from parrotfish._core import (
     fit_rsa,
     fit_sa,
     fit_sa_boot,
+    grid,
     restructure,
 )
 
@@ -58,6 +60,7 @@ __all__ = [
     "fit_rsa",
     "fit_sa",
     "fit_sa_boot",
+    "grid",
     "restructure",
 ]
 

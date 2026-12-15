@@ -65,6 +65,29 @@ pub fn elefan_rsa(lfq: &LfqData, options: Option<ElefanRsaOptionsArg>) -> Result
     Ok(rsa_fit(&fit))
 }
 
+/// A `linfRange` or `kRange` as `ELEFAN`'s default, its examples and the vignette write them:
+/// R's `seq(from, to, length.out = lengthOut)`, or with `log`, `exp(seq(log(from), log(to),
+/// length.out = lengthOut))`, evenly spaced on a log scale; ported in
+/// `parrotfish_core::elefan::grid`. Bit for bit R's values, for a grid typed as "from, to,
+/// steps" (JavaScript's `Math.exp` and `Math.log` are not R's).
+///
+/// `lengthOut` is a whole number of at least 0 (1 gives `from`); `log` defaults to `false`.
+/// Returns a `Float64Array`. Throws as R's `seq()` stops: an end that is not finite (on a log
+/// scale, an end of 0 or below) is "'from' must be a finite number" (or 'to').
+#[wasm_bindgen(js_name = elefanGrid, unchecked_return_type = "Float64Array")]
+pub fn elefan_grid(
+    from: f64,
+    to: f64,
+    #[wasm_bindgen(js_name = lengthOut, unchecked_param_type = "number")] length_out: JsValue,
+    log: Option<bool>,
+) -> Result<JsValue, JsValue> {
+    let n = convert::whole_number(&length_out, "lengthOut")?;
+    let n = u32::try_from(n).map_err(|_| invalid_argument("lengthOut is too large"))?;
+    let x = elefan::grid(from, to, n, log.unwrap_or(false))
+        .map_err(|e| crate::error::core_error(&e))?;
+    Ok(convert::float64_array(&x))
+}
+
 /// `elefanRsa` one cell of the grid at a time, for a Web Worker that returns to JavaScript's
 /// event loop between cells to read a message, and so can stop the fit and keep its result
 /// (`parrotfish_core::elefan::ElefanRun`).

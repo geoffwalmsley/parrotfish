@@ -1147,6 +1147,7 @@ numbers, and matches R exactly.
 | `Linf_fix` | `ElefanOptions::linf_fix` | K-scan at this `Linf`; `None` is R's `NA` (so is a NaN) |
 | `Linf_range` | `ElefanOptions::linf_range` | `None`: `seq(max(midLengths) - 5, max(midLengths) + 5, 1)` |
 | `K_range` | `ElefanOptions::k_range` | `None`: `default_k_range()`, `exp(seq(log(0.1), log(10), length.out = 100))` |
+| `seq(from, to, length.out = n)`, `exp(seq(log(from), log(to), length.out = n))` | `elefan::grid(from, to, n, log)` | A `Linf_range` or `K_range` as the default, the examples and the vignette write them (#128) |
 | `C`, `ts` | `ElefanOptions::c`, `ts` | Seasonality, fixed; default 0 |
 | `MA`, `addl.sqrt` | `ElefanOptions::restructure` | Passed to `lfq_restructure` |
 | `agemax`, `flagging.out` | `ElefanOptions::agemax`, `flagging_out` | Passed to `lfqFitCurves` |
@@ -1223,6 +1224,13 @@ The steps, with R's line numbers:
 10. **The default `K_range` uses R's vector `exp()`** on `seq(log(0.1), log(10), length.out =
     100)`, R's `seq` with `length.out` (`from + (1:98) * ((to - from)/99)`, with `to` itself at
     the end).
+    `elefan::grid` (#128) is the same arithmetic for any grid typed as "from, to, steps", with
+    R 4.6.1's `seq.default` for doubles in full. One or two steps give `c(from, to)[seq_len(n)]`,
+    `from == to` gives `rep.int(from, n)`, and a `to - from` that overflows is worked on `from/4`
+    and `to/4`, then times 4. On a log scale the ends' `log()` is C's (a scalar) and the `exp()`
+    is R's vector one. The parity test compares it with the `Linf_range` and `K_range` of every
+    `elefan` case written that way (`elefan_example_cross`, `elefan_example_cross_max`,
+    `elefan_example_optimise`, `elefan_vignette_cross`): 160 values, bit for bit.
 11. **With no positive peak (`ASP = 0`) every score is NaN**, `max()` of none is -Inf (R warns)
     and R stops on `[1, ]` (`elefan_no_peaks`).
 
@@ -1977,6 +1985,7 @@ on all cores, with the same results (see "Performance").
 | `lfqRestructure(lfq, MA = 5, addl.sqrt = FALSE)` | `parrotfish.elefan.restructure(lfq, ma=5, addl_sqrt=False)` | `elefan::lfq_restructure` |
 | `lfqFitCurves(lfqRestructure(lfq, MA, addl.sqrt), par, agemax = NULL, flagging.out = TRUE)` | `parrotfish.elefan.fit_curves(lfq, par=None, *, agemax=None, flagging_out=True, ma=5, addl_sqrt=False)` | `lfq_restructure`, then `FitCurvesData::new(..).fit(..)` |
 | `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` | `parrotfish.elefan.fit_rsa(lfq, *, linf_fix=None, linf_range=None, k_range=None, C=0.0, ts=0.0, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, method="optimise", cross_date=None, cross_mid_length=None, cross_max=False, progress=None)` | `elefan::elefan_with_progress` |
+| `seq(from, to, length.out = n)`, `exp(seq(log(from), log(to), length.out = n))` | `parrotfish.elefan.grid(from_, to, length_out, *, log=False)` | `elefan::grid` (#128: R's values bit for bit, which numpy's `linspace` and `geomspace` are not) |
 | `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)` | `parrotfish.elefan.fit_ga(lfq, *, seasonalised=False, low_par=None, up_par=None, pop_size=100, maxiter=200, run=50, pmutation=0.1, pcrossover=0.8, elitism=None, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=None, progress=None)` | `elefan::elefan_ga` |
 | `ELEFAN_SA(lfq, seasonalised, init_par, low_par, up_par, SA_time, maxit, nb.stop.improvement, SA_temp, MA, addl.sqrt, agemax, flagging.out)` | `parrotfish.elefan.fit_sa(lfq, *, seasonalised=False, init_par={"Linf": 50, "K": 0.5, "t_anchor": 0.5, "C": 0, "ts": 0}, low_par=None, up_par=None, sa_time=60.0, maxit=None, nb_stop_improvement=None, sa_temp=1e5, ma=5, addl_sqrt=False, agemax=None, flagging_out=True, seed=100377, progress=None)` | `elefan::elefan_sa_with` |
 | `lfqResample(lfq, sampSize = NA)` after `set.seed(seed)`, or for each of `boot$seed` | `parrotfish.lfq_resample(lfq, *, samp_size=None, seed=None, boot=None)` | `lfq::lfq_resample`, `lfq_resample_seeds` |
@@ -2372,7 +2381,8 @@ checks that the progress callback saw every generation with the result's best an
 `test_fit.py` tests the arguments, results and errors of both, the seed, progress, cancelling,
 Ctrl-C (`_thread.interrupt_main` from a timer thread) and the GIL.
 
-`test_parity_fit_rsa.py` runs the 25 `ELEFAN` cases at the tiers of the Rust comparison
+`test_parity_fit_rsa.py` runs the 25 `ELEFAN` cases, and `grid` against their `Linf_range` and
+`K_range` written as "from, to, steps" (160 values, `EXACT`), at the tiers of the Rust comparison
 (`tests/parity/elefan.rs`): `score_mat`'s names and the estimates' `Linf`, `K`, `C`, `ts`,
 `ncohort` and `agemax` `EXACT`; `score_mat`, `t_anchor`, `phiL` and `Rn_max` `CLOSE`, and each
 cell's `ESP` and `t_anchor` `CLOSE` to R's last evaluation of that cell (R's evaluations of the
@@ -2426,6 +2436,7 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `{ ESP, fASP, fESP, RnMax, agemax, ncohort, curves: { t, Lt, cohort, relAge }, anchors, hit }` | `FitCurves` | `ESP`, `fASP`, `fESP`, `Rn_max`, `agemax`, `ncohort`, `Lt` (`anchors`, `hit`: R's `tAs`, `hit`, internal) |
 | `elefanRsa(lfq, { linfFix, linfRange, kRange, C, ts, ma, addlSqrt, agemax, flaggingOut, method, crossDate, crossMidLength, crossMax, progress })` | `elefan::elefan_with_progress` | `ELEFAN(lfq, Linf_fix, Linf_range, K_range, C, ts, MA, addl.sqrt, agemax, flagging.out, method, cross.date, cross.midLength, cross.max)` |
 | `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, scoreMat, linfs, ks, linfNames, kNames, best, espMat, tAnchorMat, cancelled }` | `ElefanFit` | `par` (flat, and as R's list), `Rn_max`, `score_mat` and its dimnames; the grid, the best cell and each cell's `ESP` and `t_anchor` (internal in R) |
+| `elefanGrid(from, to, lengthOut, log)`, a `Float64Array` | `elefan::grid` | `seq(from, to, length.out = lengthOut)`, or `exp(seq(log(from), log(to), length.out = lengthOut))`: a `Linf_range` or `K_range` typed as "from, to, steps", bit for bit R's (#128: for the web app, whose `Math.exp` and `Math.log` are not R's) |
 | `elefanGa(lfq, { seasonalised, lowPar, upPar, popSize, maxiter, run, pmutation, pcrossover, elitism, ma, addlSqrt, agemax, flaggingOut, seed, progress })` | `elefan::elefan_ga` | `ELEFAN_GA(lfq, seasonalised, low_par, up_par, popSize, maxiter, run, pmutation, pcrossover, elitism, MA, addl.sqrt, agemax, flagging.out, seed)`; `progress` for `monitor` |
 | `{ Linf, K, tAnchor, C, ts, phiL, RnMax, par, ncohort, agemax, seasonalised, seed, lowPar, upPar }` | `ElefanGa` | `par` (flat, and as R's list), `Rn_max`, `ncohort`, `agemax`; the bounds searched (R's internal `min`, `max`) |
 | `{ iter, stop, bestFitness, meanFitness, solution, population, fitness }` (in the same object) | `Ga` | `fit` (not returned by R): `iter`, `summary[, c("max", "mean")]`, `solution`, `population`, `fitness` |
@@ -2534,6 +2545,7 @@ Conventions, which later functions keep:
   can throw, and grows with it: the fitting functions add `MissingLinf`, `InvalidCohortCount`,
   `LengthBinsUnsorted`, `InvalidSeed`, `InvalidGaSetting`, `NoFitness`,
   `TooFewPositiveProbabilities`, `InvalidCrossGrid`, `EmptyElefanGrid`, `NoElefanScore`,
+  `SeqNotFinite` (`elefanGrid`, #128),
   `InconsistentBounds`, `InfiniteBound` and `NonFiniteStart`; `lfqCreate`, `lfqModify`, `vbgf`
   and `ageAtLength` (#78) add the kinds of `parrotfish_core::lfq` and `growth`
   (`MeasurementsMismatch` to `PlusGroupAcrossSamples`, `MissingFirstAge` to
@@ -2764,7 +2776,7 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `restructure.test.mjs` | All 18 `lfqRestructure` cases, `mock_ma3`, `alba_ma7` and `synLFQ5_ma11` among them; each also through `toArrays` and `fromArrays` |
 | `fitcurves.test.mjs` | All 38 `lfqFitCurves` cases (659 parameter sets, and the curve points of the one-set cases), R's stops as their kinds |
 | `elefan_ga.test.mjs` | The `ELEFAN_GA` cases: everything the Rust test compares but the generator's state; `progress` sees each generation. `elefan_ga_defaults_synLFQ5` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1` (`npm run test:full`); the other 20 run in about 2 s |
-| `elefan_rsa.test.mjs` | All 25 `ELEFAN` cases at the tiers of `tests/parity/elefan.rs`: `scoreMat`'s names and the estimates' `Linf`, `K`, `C`, `ts`, `ncohort` and `agemax` `EXACT`; `scoreMat`, `tAnchor`, `phiL`, `RnMax`, and each cell's `ESP` and `tAnchor` (against R's last evaluation of the cell) `CLOSE`; R's stops as their kinds; `progress` sees every cell with the result's values. 0.9 s |
+| `elefan_rsa.test.mjs` | All 25 `ELEFAN` cases at the tiers of `tests/parity/elefan.rs`: `scoreMat`'s names and the estimates' `Linf`, `K`, `C`, `ts`, `ncohort` and `agemax` `EXACT`; `scoreMat`, `tAnchor`, `phiL`, `RnMax`, and each cell's `ESP` and `tAnchor` (against R's last evaluation of the cell) `CLOSE`; R's stops as their kinds; `progress` sees every cell with the result's values. `elefanGrid` against the `Linf_range` and `K_range` of every case written as "from, to, steps" (160 values, `EXACT`), and its stops. 0.9 s |
 | `elefan_sa.test.mjs` | The 15 `ELEFAN_SA` cases, each at `PATH` (see "Tolerance tiers"), and R's stops as their kinds. `sa_synlfq5_starts` and `sa_synlfq4_starts` run only with `PARROTFISH_FULL_PARITY=1`; the other 13 run in 1.8 s |
 | `elefan_sa_statistics.test.mjs` | Opt-in (`PARROTFISH_SA_STATISTICS=1`, on a release build in `pkg-node`; 62 s): #10's rules 2 and 3 for `elefanSa` on wasm32 (see "ELEFAN_SA", "Acceptance") |
 | `lfq.test.mjs` | All 37 `lfqCreate` cases (each also from plain arrays) and all 73 `lfqModify` cases at the tiers of `tests/parity.rs`: the mid-lengths, dates and catch `EXACT`, bit for bit; R's stops as their kinds; the four cases where R returns no samples or length classes as `EmptySelection` or `PlusGroupAcrossSamples` |
@@ -4884,6 +4896,7 @@ The ported functions fail where R stops, with reworded messages:
 | `ELEFAN_GA` (in its fitness, `lfqFitCurves`) | `lfqFitCurves`'s errors at the first individual that fails (a `K` bound of 0: `agemax` is infinite) | The same variants, from `elefan_ga` |
 | `optimize` | "invalid 'xmin' value", "invalid 'xmax' value" (not finite), "'xmin' not less than 'xmax'", "invalid 'tol' value" (not finite and positive) | `InvalidOptimizeInterval`, with R's message |
 | `ELEFAN` (`lfqFitCurves`) | The anchors' `seq()` stops for a cell (`K = 0`) | `InvalidCohortCount` |
+| `seq(from, to, length.out)` (`elefan::grid`) | "'from' must be a finite number", "'to' must be a finite number" (an end not finite; on a log scale, an end of 0 or below, whose `log()` is `-Inf` or `NaN`) | `SeqNotFinite` |
 | `ELEFAN` (cross, `seq`) | "'from' must be a finite number" (`K = 0`), "wrong sign in 'by' argument" (a negative `K`), "'by' argument is much too small" (a tiny `K`), for the lookup's anchors | `InvalidCrossGrid`, with `CohortSeqError` |
 | `ELEFAN` (`[1, ]`) | "subscript out of bounds" (no finite score: `ASP = 0`) | `NoElefanScore` |
 | `VBGF(L = )` | "Either length L or age t has to be provided to calculate the corresponding." (`L` empty, or `L[1]` NA) | `MissingFirstLength` |

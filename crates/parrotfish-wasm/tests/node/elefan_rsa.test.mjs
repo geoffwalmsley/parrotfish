@@ -191,6 +191,39 @@ for (const c of cases) {
   });
 }
 
+/** A case's `Linf_range` or `K_range` written as "from, to, steps", as `elefanGrid`'s arguments. */
+function gridExpr(expr) {
+  const e = expr.replace(/\s/g, "");
+  const m =
+    /^exp\(seq\((?:from=)?log\(([^()]+)\),(?:to=)?log\(([^()]+)\),length\.out=(\d+)\)\)$/.exec(e) ??
+    /^seq\((?:from=)?([^(),]+),(?:to=)?([^(),]+),length\.out=(\d+)\)$/.exec(e);
+  return m && [Number(m[1]), Number(m[2]), Number(m[3]), e.startsWith("exp(")];
+}
+
+test("elefanGrid gives R's Linf_range and K_range, bit for bit (#128)", (t) => {
+  let n = 0;
+  for (const c of cases) {
+    const args = readNamed(join(outputs, c.case, "args.csv"));
+    for (const name of ["Linf_range", "K_range"]) {
+      const grid = gridExpr(c[name]);
+      if (!grid || !args[name]) continue;
+      const r = args[name].map(rNumber);
+      const x = pf.elefanGrid(...grid);
+      assert.ok(x instanceof Float64Array);
+      assert.equal(x.length, r.length, `${c.case} ${name}`);
+      x.forEach((v, i) => assert.ok(sameBits(v, r[i]), `${c.case} ${name}[${i + 1}]: ${v} vs R ${r[i]}`));
+      n += x.length;
+    }
+  }
+  assert.ok(n >= 160);
+  t.diagnostic(`${n}/${n} grid values identical`);
+  assert.deepEqual([...pf.elefanGrid(3, 9, 2)], [3, 9]);
+  assert.deepEqual([...pf.elefanGrid(3, 9, 1, true)], [...pf.elefanGrid(3, 3, 1, true)]);
+  assert.throws(() => pf.elefanGrid(0, 4, 30, true), (e) => sameError(e, "'from' must be a finite number"));
+  assert.throws(() => pf.elefanGrid(1, Number.NaN, 3), (e) => sameError(e, "'to' must be a finite number"));
+  assert.throws(() => pf.elefanGrid(1, 2, 2.5), /lengthOut must be a whole number/);
+});
+
 test("elefan summary", (t) => {
   t.diagnostic(
     `ELEFAN through JavaScript: ${total.cases} fits match R; ` +

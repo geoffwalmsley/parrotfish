@@ -134,6 +134,8 @@ export function sameError(error, rMessage) {
         return rSays("If numeric probability of mutation must be between 0 and 1.");
       }
       return false;
+    case "SeqNotFinite":
+      return rSays(m);
     case "NoElefanScore":
       return rMessage === "subscript out of bounds";
     case "InconsistentBounds":

@@ -299,6 +299,12 @@ pub enum Error {
         reason: CohortSeqError,
     },
 
+    /// R's `seq(from, to, length.out)` stops: an end is not finite ([`crate::elefan::grid`]; on
+    /// a log scale, an end of 0 or below has no finite log). R: "'from' must be a finite
+    /// number" (or 'to').
+    #[error("'{0}' must be a finite number")]
+    SeqNotFinite(&'static str),
+
     /// `ELEFAN` got no `Linf` or no `K` value to score. R has no defined result.
     #[error("ELEFAN needs at least one Linf and one K value")]
     EmptyElefanGrid,

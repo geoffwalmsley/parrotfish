@@ -456,19 +456,37 @@ impl CMath for f64 {
     }
 }
 
-/// R's `seq(from, to, length.out = n)` for finite `from` and `to` and `n > 2`
-/// (`seq.default`): `rep.int(from, n)` if `from == to`, otherwise `c(from, from +
-/// seq_len(n - 2) * ((to - from)/(n - 1)), to)`.
+/// R's `seq(from, to, length.out = n)` for finite double `from` and `to` (R 4.6.1,
+/// `seq.default`):
+///
+/// - `n <= 2`: `c(from, to)[seq_len(n)]`, so `from` alone for 1 and nothing for 0;
+/// - `from == to`: `rep.int(from, n)`;
+/// - otherwise `c(from, from + seq_len(n - 2) * (del/n1), to)`, with `del <- to - from` and
+///   `n1 <- n - 1`; when `del` overflows, the same on `from/4` and `to/4`, times 4.
 #[allow(clippy::float_cmp)] // seq.default compares from == to exactly
 pub(crate) fn seq_length_out(from: f64, to: f64, n: u32) -> Vec<f64> {
+    if n <= 2 {
+        // as.vector(c(from, to))[seq_len(length.out)]
+        return [from, to][..n as usize].to_vec();
+    }
     if from == to {
         return vec![from; n as usize];
     }
-    let by = (to - from) / f64::from(n - 1);
-    let mut x = vec![from];
-    x.extend((1..n - 1).map(|i| from + f64::from(i) * by));
-    x.push(to);
-    x
+    let n1 = f64::from(n - 1);
+    let del = to - from;
+    if del.is_finite() {
+        let mut x = vec![from];
+        x.extend((1..n - 1).map(|i| from + f64::from(i) * (del / n1)));
+        x.push(to);
+        x
+    } else {
+        // from <- from/4; to <- to/4; c(from, from + seq_len(...) * ((to - from)/n1), to) * 4
+        let (from, to) = (from / 4.0, to / 4.0);
+        let mut x = vec![from];
+        x.extend((1..n - 1).map(|i| from + f64::from(i) * ((to - from) / n1)));
+        x.push(to);
+        x.into_iter().map(|v| v * 4.0).collect()
+    }
 }
 
 /// R's `round(x, digits)` for doubles (R 4.6.1, `src/nmath/fround.c`: `fround`, which
