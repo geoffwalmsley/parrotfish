@@ -6,7 +6,7 @@ use js_sys::Object;
 use wasm_bindgen::prelude::*;
 
 use crate::convert;
-use crate::error::{core_error, invalid_argument};
+use crate::error::core_error;
 
 pub mod create;
 pub mod modify;
@@ -60,17 +60,7 @@ impl LfqData {
             "midLengths",
             false,
         )?;
-        let dates = convert::string_vec(&convert::required(&arrays, "dates", WHAT)?, "dates")?
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                convert::parse_date(s).ok_or_else(|| {
-                    invalid_argument(&format!(
-                        "dates[{i}]: '{s}' is not a date in the form YYYY-MM-DD"
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let dates = convert::date_vec(&convert::required(&arrays, "dates", WHAT)?, "dates")?;
         let catch = convert::matrix_input(&convert::required(&arrays, "catch", WHAT)?, "catch")?;
         parrotfish_core::LfqData::new(mid_lengths, dates, catch)
             .map(|inner| Self { inner })

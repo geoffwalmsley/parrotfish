@@ -1,25 +1,34 @@
 //! Virtual population analysis ([`parrotfish_core::vpa`]): `vpaAge` and `vpaLength`,
-//! TropFishR's `VPA` for age composition and length-frequency data.
+//! TropFishR's `VPA` for age composition and length-frequency data; and `lfqRaise`, which
+//! raises the samples to the landings ([`raise`]).
 //!
 //! The data are taken as `catchCurveAge` and `catchCurve` take them (the helpers of
-//! [`crate::mortality`]); the result is converted in one function (`vpa_object`).
+//! [`crate::mortality`]), `vpaLength`'s with its dates; the result is converted in one
+//! function (`vpa_object`).
 
+pub mod raise;
+
+use chrono::NaiveDate;
 use js_sys::{Array, Object};
 use parrotfish_core::mortality::AgeClasses;
 use parrotfish_core::vpa::{
-    self as core, Algorithm, AnalysisType, LwUnit, Vpa, VpaOptions, VpaParams,
+    self as core, Algorithm, AnalysisType, LwUnit, Vpa, VpaLandings, VpaOptions, VpaParams,
 };
 use wasm_bindgen::prelude::*;
 
 use crate::convert;
 use crate::error::{core_error, invalid_argument};
 use crate::mortality::{
-    CatchCurveAgeDataArg, CatchCurveDataArg, OwnedAges, ages_arg, catch_arg, catch_columns_arg,
-    length_data,
+    CatchCurveAgeDataArg, OwnedAges, ages_arg, catch_arg, catch_columns_arg, dated_length_data,
 };
+use raise::{per_group_arg, raise_by_arg, raising_object};
 
 #[wasm_bindgen]
 extern "C" {
+    /// `LfqData | LfqRaiseData` in TypeScript: the length data of `vpaLength` and `lfqRaise`.
+    #[wasm_bindgen(typescript_type = "LfqData | LfqRaiseData")]
+    pub type LfqRaiseDataArg;
+
     /// `VpaPar` in TypeScript.
     #[wasm_bindgen(typescript_type = "VpaPar")]
     pub type VpaParArg;
@@ -71,8 +80,20 @@ fn par_arg(value: &JsValue) -> Result<VpaParams, JsValue> {
     })
 }
 
+/// `LWUnit`: R's `"kg"` (the default, when left out) or `"g"`, and R's prefix `"k"`, as
+/// `lwUnitA`'s `match.arg()` takes it (VPA.R, line 749).
+pub(crate) fn lw_unit_arg(value: Option<&str>) -> Result<LwUnit, JsValue> {
+    match value {
+        None | Some("kg" | "k") => Ok(LwUnit::Kg),
+        Some("g") => Ok(LwUnit::G),
+        Some(other) => Err(invalid_argument(&format!(
+            "options.LWUnit must be \"kg\" or \"g\" (or R's prefix \"k\"), got \"{other}\""
+        ))),
+    }
+}
+
 /// The options of `vpaAge` and `vpaLength`, in camelCase.
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 12] = [
     "catchColumns",
     "catchUnit",
     "catchCorFac",
@@ -82,10 +103,15 @@ const OPTIONS: [&str; 9] = [
     "algorithm",
     "plusGroup",
     "LWUnit",
+    "landings",
+    "sampleWeight",
+    "raiseBy",
 ];
 
-/// `VPA`'s options; those left out take R's defaults, and `null` is R's `NA`.
-fn options_arg(value: &JsValue) -> Result<VpaOptions, JsValue> {
+/// `VPA`'s options; those left out take R's defaults, and `null` is R's `NA`. `dates` are the
+/// data's, for `landings`; without `landings` (left out or `null`, R's `NULL`) `sampleWeight`
+/// and `raiseBy` are not read, as in R.
+fn options_arg(value: &JsValue, dates: Option<Vec<NaiveDate>>) -> Result<VpaOptions, JsValue> {
     const WHAT: &str = "VPA's options";
     let object = convert::options(value, &OPTIONS, WHAT)?;
     let get = |key: &str| match &object {
@@ -116,21 +142,24 @@ fn options_arg(value: &JsValue) -> Result<VpaOptions, JsValue> {
             )));
         }
     };
-    let lw_unit = match text("LWUnit")?.as_deref() {
-        // `lwUnitA`'s `match.arg()` (VPA.R, line 749) also takes the prefix "k"
-        None | Some("kg" | "k") => LwUnit::Kg,
-        Some("g") => LwUnit::G,
-        Some(other) => {
-            return Err(invalid_argument(&format!(
-                "options.LWUnit must be \"kg\" or \"g\" (or R's prefix \"k\"), got \"{other}\""
-            )));
-        }
-    };
+    let lw_unit = lw_unit_arg(text("LWUnit")?.as_deref())?;
     let plus_group = match get("plusGroup")? {
         v if v.is_undefined() => true,
         v => convert::boolean(&v, "options.plusGroup")?,
     };
     let number = |key: &str| convert::optional_number(&get(key)?, &format!("options.{key}"));
+    let landings = present("landings")?
+        .map(|landings| {
+            Ok::<_, JsValue>(VpaLandings {
+                landings: per_group_arg(&landings, "options.landings")?,
+                sample_weight: present("sampleWeight")?
+                    .map(|w| per_group_arg(&w, "options.sampleWeight"))
+                    .transpose()?,
+                raise_by: raise_by_arg(text("raiseBy")?.as_deref())?,
+                dates,
+            })
+        })
+        .transpose()?;
     Ok(VpaOptions {
         catch_columns: catch_columns_arg(present("catchColumns")?)?,
         catch_unit: text("catchUnit")?,
@@ -141,13 +170,13 @@ fn options_arg(value: &JsValue) -> Result<VpaOptions, JsValue> {
         algorithm,
         plus_group,
         lw_unit,
-        landings: None,
+        landings,
     })
 }
 
 /// The result as an object: R's names (`classes.num` and `catch.cohort` in camelCase), `null`
 /// for what R's result does not have (`catchCohort` for length data, the weights for age
-/// data), and R's warnings and printed messages as arrays of texts.
+/// data, `raising` without landings), and R's warnings and printed messages as arrays of texts.
 fn vpa_object(vpa: &Vpa) -> JsValue {
     let object = Object::new();
     let set = |key: &str, v: &[f64]| convert::set(&object, key, &convert::float64_array(v));
@@ -170,6 +199,11 @@ fn vpa_object(vpa: &Vpa) -> JsValue {
     optional("meanBodyWeight", &vpa.mean_body_weight);
     optional("meanBiomassTon", &vpa.mean_biomass_ton);
     optional("yieldTon", &vpa.yield_ton);
+    convert::set(
+        &object,
+        "raising",
+        &vpa.raising.as_ref().map_or(JsValue::NULL, raising_object),
+    );
     let warnings: Array = vpa
         .warnings
         .iter()
@@ -186,8 +220,8 @@ fn vpa_object(vpa: &Vpa) -> JsValue {
 }
 
 /// Virtual population analysis or Pope's cohort analysis of age composition data: TropFishR's
-/// `VPA(param, ...)` with `param$age`, ported in `parrotfish_core::vpa::vpa_age` (not
-/// `landings`, #109, `boot`, #110, or the plot).
+/// `VPA(param, ...)` with `param$age`, ported in `parrotfish_core::vpa::vpa_age` (not `boot`,
+/// #110, or the plot).
 ///
 /// `data` is `{ age, catch }` as `catchCurveAge` takes it: the ages numbers or strings (`"7+"`:
 /// R reads the text up to a `+`), the catch a vector (a pseudo cohort), a `Matrix` (a row per
@@ -196,9 +230,10 @@ fn vpa_object(vpa: &Vpa) -> JsValue {
 /// used, `t0`, `C`, `ts`, `tAnchor` and `phiL` ignored), each left out or `null` for R's
 /// `NULL`. `options` is `{ catchColumns, catchUnit, catchCorFac, terminalF, terminalE,
 /// analysisType, algorithm, plusGroup, LWUnit }` (`VpaOptions`), R's defaults when left out;
-/// one of `terminalF` and `terminalE` is needed. Returns `Vpa`, with R's warnings and printed
-/// messages. Throws as R stops, and where R has no defined result (TECHNICAL.md, "Input
-/// validation").
+/// one of `terminalF` and `terminalE` is needed. `landings` raise length data only: given
+/// here, they throw `VpaLandingsForAges`, as R stops. Returns `Vpa`, with R's warnings and
+/// printed messages. Throws as R stops, and where R has no defined result (TECHNICAL.md,
+/// "Input validation").
 #[wasm_bindgen(js_name = vpaAge, unchecked_return_type = "Vpa")]
 pub fn vpa_age(
     data: CatchCurveAgeDataArg,
@@ -211,7 +246,7 @@ pub fn vpa_age(
     let ages = ages_arg(&convert::required(&data, "age", "data")?)?;
     let catch = catch_arg(&convert::required(&data, "catch", "data")?)?;
     let params = par_arg(&par.into())?;
-    let options = options_arg(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
+    let options = options_arg(&options.map_or(JsValue::UNDEFINED, JsValue::from), None)?;
     let vpa = match &ages {
         OwnedAges::Numeric(a) => {
             core::vpa_age(AgeClasses::Numeric(a), catch.view(), &params, &options)
@@ -227,25 +262,32 @@ pub fn vpa_age(
 
 /// Length-based virtual population analysis or Jones' length-based cohort analysis:
 /// TropFishR's `VPA(param, ...)` with `param$midLengths`, ported in
-/// `parrotfish_core::vpa::vpa_length` (not `landings`, #109, `boot`, #110, or the plot).
+/// `parrotfish_core::vpa::vpa_length` (not `boot`, #110, or the plot).
 ///
-/// `data` as `catchCurve`'s (an `LfqData`, not consumed, or `{ midLengths, catch }`); a catch
-/// matrix needs `catchColumns`. `par` is `{ M, a, b, Linf, K }` (`VpaPar`; `t0`, `C`, `ts`,
+/// `data` as `catchCurve`'s (an `LfqData`, not consumed, or `{ midLengths, catch }`), and its
+/// `dates` (`LfqRaiseData`), which only `landings` uses; a catch matrix needs `catchColumns`.
+/// `par` is `{ M, a, b, Linf, K }` (`VpaPar`; `t0`, `C`, `ts`,
 /// `tAnchor` and `phiL` ignored, so the `par` of an ELEFAN fit can be passed as it is, with
 /// `M`, `a` and `b` added). `options` as `vpaAge`'s; `plusGroup` makes `Linf` the upper limit of
-/// the last class. Returns `Vpa`, with the mean body weight, biomass and yield of each class
-/// and R's warnings and printed messages. Throws as R stops, and where R has no defined
-/// result.
+/// the last class. With `landings` (and `sampleWeight`, `raiseBy`), the catch is the sampled
+/// numbers, raised to the landings first (`lfqRaise`) and, for a catch matrix with a date per
+/// column, summed per year: one year gives a catch vector, several a column per year for
+/// `catchColumns`. Returns `Vpa`, with the mean body weight, biomass and yield of each class,
+/// the `raising` table with landings, and R's warnings and printed messages. Throws as R
+/// stops, and where R has no defined result.
 #[wasm_bindgen(js_name = vpaLength, unchecked_return_type = "Vpa")]
 pub fn vpa_length(
-    data: CatchCurveDataArg,
+    data: LfqRaiseDataArg,
     par: VpaParArg,
     options: Option<VpaOptionsArg>,
 ) -> Result<JsValue, JsValue> {
-    let (mid_lengths, catch) = length_data(&data.into())?;
+    let data = dated_length_data(&data.into())?;
     let params = par_arg(&par.into())?;
-    let options = options_arg(&options.map_or(JsValue::UNDEFINED, JsValue::from))?;
-    let vpa = core::vpa_length(&mid_lengths, catch.view(), &params, &options)
+    let options = options_arg(
+        &options.map_or(JsValue::UNDEFINED, JsValue::from),
+        data.dates,
+    )?;
+    let vpa = core::vpa_length(&data.mid_lengths, data.catch.view(), &params, &options)
         .map_err(|e| core_error(&e))?;
     Ok(vpa_object(&vpa))
 }
