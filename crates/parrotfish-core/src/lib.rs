@@ -9,8 +9,9 @@
 //! ([`growth`], the von Bertalanffy growth function; [`rrandom`], R's random number generator;
 //! [`ga`], the GA package's genetic algorithm; [`gensa`], the simulated annealing of the R
 //! package GenSA; [`roptim`], R's optimiser; [`rformat`], R's conversions between numbers and
-//! strings; [`rnum`], R's arithmetic; [`rstats`], R's `lm()`, `pt()`, `qt()` and `pbeta()`), the
-//! data they share ([`LfqData`]) and the crate's [`Error`] are at the root.
+//! strings; [`rnum`], R's arithmetic; [`rstats`], R's `lm()`, `pt()`, `qt()`, `pbeta()` and
+//! `smooth.spline()`), the data they share ([`LfqData`]) and the crate's [`Error`] are at the
+//! root.
 //!
 //! ```
 //! use parrotfish_core::LfqData;

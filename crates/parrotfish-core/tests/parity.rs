@@ -52,6 +52,9 @@
 //! - `lfqRaise` (`parity/lfqraise.rs`), and the raising table of `VPA` with landings: the
 //!   groups, `estimated`, whether the raised catch is a vector or a matrix, and R's errors
 //!   `EXACT`; the raised catch, landings, sample weights and factors `CLOSE`.
+//! - R's `smooth.spline` and `predict` of it (`parity/smoothspline.rs`): the counts (`n`, the
+//!   unique `x`, `nk`), LINPACK's `info`, whether R warns, and R's errors `EXACT`; the fit, its
+//!   knots and coefficients and the predictions of every derivative `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -114,6 +117,8 @@ mod rrandom;
 mod sa_boot;
 #[path = "parity/selectivity.rs"]
 mod selectivity;
+#[path = "parity/smoothspline.rs"]
+mod smoothspline;
 #[path = "parity/vpa.rs"]
 mod vpa;
 
@@ -169,7 +174,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 29] = [
+const FAMILIES: [Family; 30] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -314,6 +319,11 @@ const FAMILIES: [Family; 29] = [
         name: "lfqraise",
         r_function: "lfqRaise",
         check: lfqraise::check_lfqraise,
+    },
+    Family {
+        name: "smoothspline",
+        r_function: "smooth.spline and predict (R's stats)",
+        check: smoothspline::check_smoothspline,
     },
 ];
 
@@ -608,6 +618,30 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
                 || r_message.contains("arguments imply differing number of rows")
                 || r_message.contains("replacement has 0 rows")
                 || r_message.contains("replacement has length zero")
+        }
+        // smooth.spline and predict() of it: R's messages word for word
+        Error::SmoothSplineLengthsDiffer { .. } => r_message == "'x' and 'y' lengths differ",
+        Error::SmoothSplineNotFinite => {
+            r_message == "missing or infinite values in inputs are not allowed"
+        }
+        Error::SmoothSplineTolNotPositive { .. } => {
+            r_message == "'tol' must be strictly positive and finite"
+        }
+        Error::SmoothSplineTooFewUniqueX { .. } => {
+            r_message == "need at least four unique 'x' values"
+        }
+        Error::SmoothSplineArgumentNotFinite { arg, .. } => {
+            r_message == format!("NA/NaN/Inf in foreign function call (arg {arg})")
+        }
+        Error::SmoothSplineLeveragesMissing { .. } => {
+            r_message == "NA lev[]; probably smoothing parameter 'spar' way too large!"
+        }
+        Error::SmoothSplineSparTooSmall { .. } => {
+            r_message == "smoothing parameter value too small"
+        }
+        Error::SmoothSplinePredictMissing { .. } => {
+            r_message == "vector size cannot be NA"
+                || r_message == "missing value where TRUE/FALSE needed"
         }
         _ => false,
     }

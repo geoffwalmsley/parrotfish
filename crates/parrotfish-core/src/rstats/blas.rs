@@ -1,6 +1,6 @@
 //! The reference BLAS routines R's `lm()` calls through LINPACK's `dqrdc2` and `dqrsl`, and
 //! LAPACK's `dpotri` through `chol2inv()`: `dnrm2`, `ddot`, `daxpy` and `dscal`, for unit
-//! strides.
+//! strides. `smooth.spline()` calls `ddot` and `daxpy` through LINPACK's `dpbfa` and `dpbsl`.
 //!
 //! Ported from R 4.6.1's own BLAS (`src/extra/blas/blas.f` and `blas2.f90`), which is netlib's
 //! reference BLAS of LAPACK 3.12: the R reference image links R to the same netlib 3.12.0

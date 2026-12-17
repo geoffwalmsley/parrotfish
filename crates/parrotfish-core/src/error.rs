@@ -985,6 +985,85 @@ pub enum Error {
         /// `"Fmax"`, `"F01"` or `"F05"`.
         point: &'static str,
     },
+
+    // ---- smooth.spline (R's stats) ---------------------------------------------------------
+    /// `smooth.spline()` with `x` and `y` of different lengths. R (`xy.coords`): "'x' and 'y'
+    /// lengths differ".
+    #[error("'x' and 'y' lengths differ ({x} and {y})")]
+    SmoothSplineLengthsDiffer {
+        /// The number of `x` values.
+        x: usize,
+        /// The number of `y` values.
+        y: usize,
+    },
+
+    /// `smooth.spline()` with an `x` or `y` that is NA, NaN or infinite. R: "missing or
+    /// infinite values in inputs are not allowed".
+    #[error("missing or infinite values in inputs are not allowed")]
+    SmoothSplineNotFinite,
+
+    /// `smooth.spline()`'s tolerance for ties, `1e-6 * IQR(x)`, is not positive and finite: no
+    /// `x`, one `x`, or `x` whose quartiles are equal (constant `x`, among others). R: "'tol'
+    /// must be strictly positive and finite". R checks this before it counts the unique `x`.
+    #[error("'tol' must be strictly positive and finite, got {tol}")]
+    SmoothSplineTolNotPositive {
+        /// `1e-6 * IQR(x)`.
+        tol: f64,
+    },
+
+    /// `smooth.spline()` with fewer than four `x` that differ by more than the tolerance. R:
+    /// "need at least four unique 'x' values".
+    #[error("need at least four unique 'x' values, got {unique}")]
+    SmoothSplineTooFewUniqueX {
+        /// The number of unique `x`.
+        unique: usize,
+    },
+
+    /// `smooth.spline()` would hand its Fortran a value that is not finite: the scaled `x`
+    /// (argument 3; the range of `x` overflows), the mean `y` of the unique `x` (argument 4),
+    /// their weighted sum of squares (argument 6; a `y * y` overflows) or `spar` (argument
+    /// 15). R: "NA/NaN/Inf in foreign function call (arg N)".
+    #[error("NA/NaN/Inf in foreign function call (arg {arg}): {what} is not finite")]
+    SmoothSplineArgumentNotFinite {
+        /// What is not finite, by its R name (`"xbar"`, `"ybar"`, `"yssw"`, `"spar"`).
+        what: &'static str,
+        /// The number of the argument in R's `.Fortran(C_rbart, ...)` call.
+        arg: u8,
+    },
+
+    /// `smooth.spline()` with a `spar` so large that the leverages are NaN (`lambda` is
+    /// infinite). R: "NA lev[]; probably smoothing parameter 'spar' way too large!".
+    #[error("NA lev[]; probably smoothing parameter 'spar' way too large! (spar = {spar})")]
+    SmoothSplineLeveragesMissing {
+        /// `spar`.
+        spar: f64,
+    },
+
+    /// `smooth.spline()` with a `spar` below 0.5 for which the penalised matrix is not
+    /// positive definite (LINPACK's `dpbfa` fails). R: "smoothing parameter value too small".
+    /// With a `spar` of 0.5 or more R warns instead and sets `df` to 1
+    /// ([`SmoothSpline::ier`](crate::rstats::SmoothSpline)).
+    #[error("smoothing parameter value too small (spar = {spar})")]
+    SmoothSplineSparTooSmall {
+        /// `spar`.
+        spar: f64,
+    },
+
+    /// `predict()` of a smoothing spline at an `x` that is NA or NaN. R stops: "vector size
+    /// cannot be NA" when another `x` lies inside the range of the data, "missing value where
+    /// TRUE/FALSE needed" otherwise.
+    #[error("x[{}] is missing: a smoothing spline cannot be predicted there", .index + 1)]
+    SmoothSplinePredictMissing {
+        /// The 0-based index of the first missing `x`.
+        index: usize,
+    },
+
+    /// `predict()` of a smoothing spline outside the range of the data, where the ends of
+    /// that range, scaled as R scales them (`(x - min) / range`), do not fall on 0 and 1. R's
+    /// `predict.smooth.spline.fit` would then call itself without end. No input is known to
+    /// reach this (TECHNICAL.md, "Differences between Rust and R").
+    #[error("the ends of the smoothing spline's range do not scale to 0 and 1")]
+    SmoothSplineEndOutsideRange,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in
