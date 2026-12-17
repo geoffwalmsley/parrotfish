@@ -8,6 +8,7 @@
 //! functions it calls, [`line_dict`], [`ogive_dict`], [`rebinned_dict`]), so a change of the
 //! core's result types changes one place.
 
+use chrono::NaiveDate;
 use ndarray::Array2;
 use numpy::{PyArray1, PyArrayMethods};
 use parrotfish_core::mortality::{
@@ -19,7 +20,7 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{IntoPyDict, PyDict, PyList, PyMapping, PyString};
 
-use crate::convert::{float_array, float_values, float_vec, matrix_array, repr};
+use crate::convert::{dates_vec, float_array, float_values, float_vec, matrix_array, repr};
 use crate::lfq::LfqData;
 use crate::{core_error, invalid};
 
@@ -248,6 +249,25 @@ pub(crate) fn data_mapping<'py>(
     classes: &str,
     expected: &str,
 ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    let items = data_items(value, classes, None, expected)?;
+    Ok((items.classes, items.catch))
+}
+
+/// The values of a data mapping: its classes, its catch and its optional key.
+struct DataItems<'py> {
+    classes: Bound<'py, PyAny>,
+    catch: Bound<'py, PyAny>,
+    optional: Option<Bound<'py, PyAny>>,
+}
+
+/// The values of a mapping with the keys `classes` and `catch` and, if it has it, the key
+/// `optional` (`dates`); any other key raises.
+fn data_items<'py>(
+    value: &Bound<'py, PyAny>,
+    classes: &str,
+    optional: Option<&str>,
+    expected: &str,
+) -> PyResult<DataItems<'py>> {
     let mapping = value.cast::<PyMapping>().map_err(|_| {
         PyTypeError::new_err(format!(
             "data must be {expected} with '{classes}' and 'catch', got {}",
@@ -257,7 +277,7 @@ pub(crate) fn data_mapping<'py>(
                 .map_or_else(|_| "?".into(), |n| n.to_string())
         ))
     })?;
-    let (mut found_classes, mut catch) = (None, None);
+    let (mut found_classes, mut catch, mut found_optional) = (None, None, None);
     for item in mapping.items()?.iter() {
         let (key, v): (Bound<'_, PyAny>, Bound<'_, PyAny>) = item.extract()?;
         let key: String = key
@@ -266,15 +286,26 @@ pub(crate) fn data_mapping<'py>(
         match key.as_str() {
             k if k == classes => found_classes = Some(v),
             "catch" => catch = Some(v),
+            k if Some(k) == optional => found_optional = Some(v),
             _ => {
-                return Err(invalid(format!(
-                    "data: unknown key '{key}'; the keys are '{classes}' and 'catch'"
-                )));
+                return Err(invalid(match optional {
+                    Some(optional) => format!(
+                        "data: unknown key '{key}'; the keys are '{classes}', 'catch' and \
+                         '{optional}'"
+                    ),
+                    None => {
+                        format!("data: unknown key '{key}'; the keys are '{classes}' and 'catch'")
+                    }
+                }));
             }
         }
     }
     match (found_classes, catch) {
-        (Some(c), Some(catch)) => Ok((c, catch)),
+        (Some(classes), Some(catch)) => Ok(DataItems {
+            classes,
+            catch,
+            optional: found_optional,
+        }),
         (None, _) => Err(invalid(format!("data has no '{classes}'"))),
         (_, None) => Err(invalid("data has no 'catch'")),
     }
@@ -292,6 +323,40 @@ pub(crate) fn length_data(data: &Bound<'_, PyAny>) -> PyResult<(Vec<f64>, OwnedC
     }
     let (classes, catch) = data_mapping(data, "mid_lengths", "an LfqData or a dict")?;
     Ok((float_vec("mid_lengths", &classes)?, catch_arg(&catch)?))
+}
+
+/// Length data with its sampling dates (R's `lfq` list: `midLengths`, `dates`, `catch`).
+pub(crate) struct DatedLengthData {
+    pub(crate) mid_lengths: Vec<f64>,
+    /// `None` for R's `NULL`; any length, as in R.
+    pub(crate) dates: Option<Vec<NaiveDate>>,
+    pub(crate) catch: OwnedCatch,
+}
+
+/// The length data of an R `lfq` list that may have `dates`, as `lfq_raise` and `vpa_length`
+/// take it: an `LfqData` (its mid-lengths, dates and catch matrix), or a mapping of
+/// `mid_lengths` and `catch` that may also have `dates` (R: `param$dates`; left out or `None`
+/// for R's `NULL`, and of any length, as in R).
+pub(crate) fn dated_length_data(data: &Bound<'_, PyAny>) -> PyResult<DatedLengthData> {
+    if let Ok(lfq) = data.cast::<LfqData>() {
+        let lfq = &lfq.get().inner;
+        return Ok(DatedLengthData {
+            mid_lengths: lfq.mid_lengths().to_vec(),
+            dates: Some(lfq.dates().to_vec()),
+            catch: OwnedCatch::Matrix(lfq.catch().to_owned()),
+        });
+    }
+    let items = data_items(data, "mid_lengths", Some("dates"), "an LfqData or a dict")?;
+    let dates = items
+        .optional
+        .filter(|d| !d.is_none())
+        .map(|d| dates_vec("dates", &d))
+        .transpose()?;
+    Ok(DatedLengthData {
+        mid_lengths: float_vec("mid_lengths", &items.classes)?,
+        dates,
+        catch: catch_arg(&items.catch)?,
+    })
 }
 
 /// `catch_columns`: a column number or a sequence of them, counted from 1 as in R, as 0-based

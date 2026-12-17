@@ -71,6 +71,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(selectivity::select_ogive, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::vpa_age, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::vpa_length, m)?)?;
+    m.add_function(wrap_pyfunction!(vpa::raise::lfq_raise, m)?)?;
     m.add_function(wrap_pyfunction!(boot::boot_uni_summary, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;

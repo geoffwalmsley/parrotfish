@@ -2,24 +2,26 @@
 
 Ports TropFishR's ``VPA``: the age-based VPA and Pope's cohort analysis of age composition data
 (:func:`vpa_age`), and the length-based VPA and Jones' length-based cohort analysis of
-length-frequency data (:func:`vpa_length`). Not ported: ``landings`` (raising the sampled
-numbers with ``lfqRaise``, #109) and ``boot`` (#110).
+length-frequency data (:func:`vpa_length`); and ``lfqRaise`` (:func:`lfq_raise`), which raises
+the sampled numbers of fish to the total landings, as ``vpa_length`` does itself given
+``landings``. Not ported: ``boot`` (#110).
 
 The arguments keep TropFishR's names, in snake case where R's are in camel case
-(``catch_cor_fac``, ``terminal_F``); the results keep R's names (``FM_calc``, ``survivors_L1``,
-``annualMeanNr``, ...), with ``_`` for R's ``.`` (``classes_num``, ``catch_cohort``). Column
-numbers (``catch_columns``) count from 1, as in R. R's warnings and printed messages are
-returned as ``warnings`` and ``messages``, not raised as Python warnings.
+(``catch_cor_fac``, ``terminal_F``, ``sample_weight``, ``raise_by``); the results keep R's
+names (``FM_calc``, ``survivors_L1``, ``annualMeanNr``, ``sampleWeight``, ...), with ``_`` for
+R's ``.`` (``classes_num``, ``catch_cohort``). Column numbers (``catch_columns``) count from 1,
+as in R. R's warnings and printed messages are returned as ``warnings`` and ``messages``, not
+raised as Python warnings.
 """
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import vpa_age, vpa_length
+from parrotfish._core import lfq_raise, vpa_age, vpa_length
 
-__all__ = ["Vpa", "VpaPar", "vpa_age", "vpa_length"]
+__all__ = ["Raised", "Raising", "Vpa", "VpaPar", "lfq_raise", "vpa_age", "vpa_length"]
 
 
 class VpaPar(TypedDict, total=False):
@@ -54,6 +56,36 @@ class VpaPar(TypedDict, total=False):
     """Ignored, as ``t_anchor``."""
 
 
+class Raising(TypedDict):
+    """The raising table (R: ``lfq$raising``, a data frame): one value per sample or year, in
+    the order of ``group``."""
+
+    by: Literal["sample", "year"]
+    """What the rows are: the name of R's first column."""
+    group: list[str]
+    """R's first column: the samples' dates (``YYYY-MM-DD``; their numbers ``"1"``, ``"2"``,
+    ... when the data has no date for each sample), or the years, sorted."""
+    landings: npt.NDArray[np.float64]
+    """The landings, kg."""
+    sampleWeight: npt.NDArray[np.float64]
+    """The weight of the sample(s), kg: measured, or estimated."""
+    estimated: bool
+    """Whether the sample weights were estimated from the length-weight relationship (R's
+    column repeats it in every row)."""
+    factor: npt.NDArray[np.float64]
+    """The raising factor, ``landings / sampleWeight``; 0 where the sample has no weight."""
+
+
+class Raised(TypedDict):
+    """What :func:`lfq_raise` returns: the raised catch and the raising table."""
+
+    catch: npt.NDArray[np.float64]
+    """The raised catch (R: ``lfq$catch``), numbers of fish: 1-dimensional for a catch vector,
+    else 2-dimensional, a row per length class and a column per sample; NaN where missing."""
+    raising: Raising
+    """R's ``lfq$raising``."""
+
+
 class Vpa(TypedDict):
     """What :func:`vpa_age` and :func:`vpa_length` return: the outputs TropFishR's ``VPA`` adds
     to ``param``, one value per class, and R's warnings and messages."""
@@ -83,6 +115,8 @@ class Vpa(TypedDict):
     """The mean biomass of each class, tonnes (length data; else ``None``)."""
     yieldTon: npt.NDArray[np.float64] | None
     """The yield of each class, tonnes (length data; else ``None``)."""
+    raising: Raising | None
+    """With ``landings``, the raising table (R: ``raising``); else ``None``."""
     warnings: list[str]
     """R's warnings, word for word and in R's order (such as ``"You did not specify
     catch_unit. ..."``, or one ``"NA/NaN replaced by maximum positive value"`` per evaluation
