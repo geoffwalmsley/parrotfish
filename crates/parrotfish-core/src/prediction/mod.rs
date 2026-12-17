@@ -7,8 +7,9 @@
 //! - The stock simulation `stock_sim` (`R/stock_sim.R`; [`stock_sim()`]) for age and length data.
 //! - Thompson and Bell's model, `predict_mod(type = "ThompBell")` ([`predict_mod_thomp_bell`]),
 //!   which runs `stock_sim` for every fishing mortality: with `Lc_change` or `tc_change`, the
-//!   grid of fishing mortalities and lengths at first capture. With changes of the fishing
-//!   mortality only it is still to come (#122).
+//!   grid of fishing mortalities and lengths at first capture; with changes of the fishing
+//!   mortality only, the totals per fishing mortality and the reference points on
+//!   [`smooth_spline`](crate::rstats::smooth_spline()) fits.
 //!
 //! The R behaviours reproduced on purpose are listed in TECHNICAL.md, "predict_mod (ypr)",
 //! "stock_sim" and "predict_mod (ThompBell)".
@@ -27,6 +28,6 @@ pub use stock_sim::{
     AgeUnit, StockClasses, StockPar, StockParams, StockSim, StockSimOptions, StockTotals, stock_sim,
 };
 pub use thomp_bell::{
-    ThompBell, ThompBellCurrents, ThompBellGrid, ThompBellOptions, ThompBellRefPoints,
-    predict_mod_thomp_bell,
+    ThompBell, ThompBellCurrents, ThompBellFm, ThompBellFmRefPoints, ThompBellGrid,
+    ThompBellOptions, ThompBellRefPoints, predict_mod_thomp_bell,
 };
