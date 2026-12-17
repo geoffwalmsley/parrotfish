@@ -1,0 +1,1 @@
+VPA: 3 of 3 resamples were skipped (estimates are NA): FM not available or <= 0 (3).

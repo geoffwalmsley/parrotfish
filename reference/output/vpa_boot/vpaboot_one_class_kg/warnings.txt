@@ -1,0 +1,2 @@
+no non-missing arguments to max; returning -Inf
+VPA: 1 of 2 resamples were skipped (estimates are NA): VPA failed (1).

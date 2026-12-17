@@ -73,6 +73,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `smoothspline` | [`cases/smoothspline.csv`](cases/smoothspline.csv) | R's `smooth.spline(x, y, spar = )` and `predict()` of it (stats), which `predict_mod`'s Thompson and Bell model rests on | `parrotfish_core::rstats::smooth_spline`, `SmoothSpline::predict` |
 | `stocksim` | [`cases/stocksim.csv`](cases/stocksim.csv) | `stock_sim` | `parrotfish_core::prediction::stock_sim` |
 | `predictmod_tb_grid` | [`cases/predictmod_tb_grid.csv`](cases/predictmod_tb_grid.csv) | `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change` (with `stock_sim` and `select_ogive`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
+| `vpa_boot` | [`cases/vpa_boot.csv`](cases/vpa_boot.csv) | `VPA(param, boot = )` (`VPA_boot`, with `bootLfq`, `lfqRaise` and `lfqModify`'s plus group) | `parrotfish_core::vpa::vpa_boot` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -666,6 +667,40 @@ The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with 
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
 
+### vpa_boot
+
+Each case runs `VPA(param, boot = boot, ..., plot = FALSE)`, which calls `VPA_boot`: it makes
+each resample again from its seed, so no growth fit is run and any `lfqBoot` object with `Linf`,
+`K`, `FM` and a natural mortality will do.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | The data passed as `param`, as for `catchcurve_boot` (`data:alba`, or `expr:` and an R expression of an `lfq` object) |
+| `a`, `b` | R expressions added to the data as `param$a` and `param$b`; an empty cell adds none |
+| `boot` | An R expression of the `lfqBoot` object: `vb_chain(rows)` (in `run_reference.R`) is the chain of `test-bootstrap-assessment.R` on rows of `alba_boot` (the first 15 without `rows`): `M_empirical`'s `Then_growth`, a third of it as `M_low`, and `catchCurve` with `natMort = "M_low"`, `calc_ogive` and `yearCombine`; `vb_hand(Linf, K, M, FM)` makes one by hand, with the seeds 1, 2, ...; a `{...}` block can change either |
+| `natMort` | The name of the natural mortality's column in `boot$bootRaw` (`M_low`, or `M` for `vb_hand`) |
+| `catch_corFac`, `landings`, `sampleWeight`, `yearSel`, `binSize`, `CI` | `VPA`'s arguments, as R expressions; an empty cell leaves R's default |
+| `catch_unit`, `LW_unit`, `raiseBy`, `analysis_type`, `algorithm`, `yearCombine` | `VPA`'s arguments, as they are (`'000`, `g`, `year`, `CA`, `old`, `TRUE`); an empty cell leaves R's default |
+
+The R script reads each resample's skip reason by a `trace()` on the exit of `VPA_boot`, and the
+`plus_group` it passes to `VPA` by a `trace()` on `VPA`.
+
+Cases cover `test-bootstrap-assessment.R`'s two calls (with and without `landings`) and its
+stop for landings with a `catch_unit`, all 200 resamples of `alba_boot` with `CI = 90`, the
+cohort analysis, the old algorithm, `catch_unit` (thousands, kg, and an unknown unit, which
+skips every resample), `catch_corFac` (one value, one per sample with a missing one, another
+length, and 0, a catch of zeros), `LW_unit = "g"`, `yearSel` (with landings and a factor per
+sample of the year), `binSize`, landings by year with names, measured sample weights and a
+sample without landings, counts that are not whole numbers (R warns), one-sample data, a boot
+made by hand that reaches every skip reason and every place of the plus group (the first class,
+the last, none), one class with a catch in weight (a warning before `VPA` stops), every
+resample skipped (so nothing else stops R), and the stops: several years without `yearCombine`,
+a `yearSel` not in the data, a missing `Linf`, `binSize` with one sample, a plus group that
+`lfqModify` does not find again (mid-lengths of more than 15 digits), landings of another
+length, and no `a` and `b`. Not covered, because Rust cannot express them: `natMort = NULL`, a
+`boot` of another class or without a column, `param` without `midLengths`, and data already
+raised (`param$raising`).
+
 ## Outputs
 
 `output/<family>/<case>/` holds the family's files below, and in every family:
@@ -980,6 +1015,19 @@ A case where `smooth.spline` stops has `x.csv`, `y.csv`, `args.csv` and `error.t
 | `currents.csv` | The `currents` data frame, when R returns one |
 
 A case where `stock_sim` or `predict_mod` stops has its inputs and `error.txt` only.
+
+`output/vpa_boot/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed as `param`, in the wide layout. The Rust test reads it |
+| `boot.csv` | The columns of `boot$bootRaw` `VPA_boot` reads, a row per resample: `x`, `seed`, `Linf`, `K`, `M` (the `natMort` column) and `FM`. The Rust test reads it |
+| `options.csv` | The other arguments (`name,value`): `natMort` (the column's name), `a` and `b` as `VPA_boot` reads them (`param$par`'s, else `param`'s; no row when `NULL`), `catch_unit`, `catch_corFac` (its values separated by blanks), `LW_unit`, `analysis_type`, `algorithm`, `yearSel` (repeated), `yearCombine`, `binSize`, `CI`; an empty value is R's default `NA`. The Rust test reads them |
+| `landings.csv`, `sampleweight.csv`, `raise.csv` | With `landings` only: the landings and the sample weights, as for `lfqraise`, and `raiseBy` (`name,value`). The Rust test reads them |
+| `resamples.csv` | A row per resample: `x`, `N`, `B`, `plus_group` (what `VPA_boot` passed to `VPA`, by a `trace()`; `NA` when the resample was skipped before) and `skip` (the reason, by a `trace()` on exit of `VPA_boot`; `NA` if not skipped) |
+| `fmvec.csv` | `misc$FMvecVPA`: each resample's mid-lengths and fishing mortality at length (`x,i,midLength,FM`) |
+| `summary.csv` | `what,name,value`: `maxDen`, `median`, `CI_lo` and `CI_up` of `N` and `B` |
+| `messages.txt` | What `VPA` prints for the resamples, when it prints (no case does) |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and

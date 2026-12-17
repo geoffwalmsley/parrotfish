@@ -1,0 +1,1 @@
+Catch is not of class matrix. To vectorise catch, it has to be a matrix.
