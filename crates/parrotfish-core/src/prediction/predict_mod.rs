@@ -196,7 +196,7 @@ pub struct Ypr {
 }
 
 /// R's `which.max(x)`: the first largest value, NaN skipped.
-fn which_max(xs: &[f64]) -> Option<usize> {
+pub(super) fn which_max(xs: &[f64]) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, &x) in xs.iter().enumerate() {
         if !x.is_nan() && best.is_none_or(|b| x > xs[b]) {
@@ -207,7 +207,7 @@ fn which_max(xs: &[f64]) -> Option<usize> {
 }
 
 /// R's `which.min(x)`: the first smallest value, NaN skipped.
-fn which_min(xs: impl IntoIterator<Item = f64>) -> Option<usize> {
+pub(super) fn which_min(xs: impl IntoIterator<Item = f64>) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
     for (i, x) in xs.into_iter().enumerate() {
         if !x.is_nan() && best.is_none_or(|(_, b)| x < b) {

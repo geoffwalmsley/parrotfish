@@ -46,7 +46,9 @@ results or behaviour.
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
 | `VPA` (without `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, `landings`, `sampleWeight` and `raiseBy` (#109, `VpaOptions::landings`), R's warnings and messages (not `boot`, #110; the plot) | 114/114 reference cases (13984 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#111, #134) |
 | `lfqRaise` | `parrotfish_core::vpa::lfq_raise` | Ported: `by = "sample"` and `"year"` (named or not), measured or estimated sample weights, `a`, `b`, `LW_unit`, the raising table, every `stop()` but the one for data already raised | 38/38 reference cases (2297 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#134) |
-| `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (not `type = "ThompBell"`, #120 and #122; `boot`, #124; the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
+| `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (`type = "ThompBell"` is below; not `boot`, #124; the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
+| `stock_sim` | `parrotfish_core::prediction::stock_sim` | Ported: age data (`age_unit`, `stock_size_1`, `plus_group`) and length data (the plus group at `Linf`, the spawning stock biomass from `Lmat` and `wmat`), the parameters in `param` or `param$par` | 52/52 reference cases (4316 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
+| `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change`, with `stock_sim`, `select_ogive` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_thomp_bell` | Ported: the set-up of both branches, the grid of `FM_change` (or `E_change`) and lengths at first capture, `FM_relative`, knife edge or `s_list`, the reference points, `curr.E`/`curr.Lc`, `LW_unit` (not the branch with `FM_change` alone, #122, which returns `ThompBellFmChangeNotPorted`; `boot`, #124; the plot, the progress bar and the messages) | 71/71 reference cases (27917 values); the reference points identical, and every value bit-identical to R but one yield, one unit in the last place off (x86_64 Linux, aarch64 macOS; see "Summation") |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
 The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
@@ -149,6 +151,8 @@ crates/
     src/vpa/tests.rs          VPA's unit tests
     src/prediction/           prediction models
       predict_mod.rs          predict_mod_ypr, YprParams, YprOptions, Ypr (predict_mod.R, type = "ypr")
+      stock_sim.rs            stock_sim, StockParams, StockPar, StockSimOptions, StockSim (stock_sim.R)
+      thomp_bell.rs           predict_mod_thomp_bell, ThompBellOptions, ThompBellGrid, and the set-up of both branches (predict_mod.R, type = "ThompBell")
       ypr.rs                  ypr, ypr_sel (ypr.R, ypr_sel.R; crate-private)
     tests/parity.rs           R parity tests over reference/cases/
     tests/parity/rrandom.rs   the rrandom family's comparison
@@ -168,6 +172,7 @@ crates/
     tests/parity/lfqraise.rs  the lfqraise family's comparison, and the raising table of the vpa cases with landings
     tests/parity/prediction.rs  the predictmod_ypr family's comparison
     tests/parity/smoothspline.rs  the smoothspline family's comparison
+    tests/parity/thomp_bell.rs  the stocksim and predictmod_tb_grid families' comparisons
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -262,7 +267,7 @@ docs/design/                  the design boards: static HTML per screen, light a
 ```
 
 Each family of TropFishR methods gets a module of `parrotfish-core` (`elefan`, `mortality`,
-`selectivity`, `vpa` and `prediction` now; Thompson and Bell and the rest later). What they share stays at the root: `LfqData`, the CSV layout,
+`selectivity`, `vpa` and `prediction` now; the rest later). What they share stays at the root: `LfqData`, the CSV layout,
 `rnum`, `Error`, `growth` (the VBGF, which ELEFAN, the catch curve, VPA and yield per recruit
 all use), `rrandom` (R's random numbers, which the GA, the bootstrap and any later
 stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN_GA` and
@@ -4291,9 +4296,9 @@ through Python (#134, measured 2026-12-17).
 knife-edge selection), `ypr_sel` (`R/ypr_sel.R`, a selection ogive) and `lwUnitA` (`R/VPA.R`):
 Beverton and Holt's yield and biomass per recruit for each fishing mortality and each length or
 age at first capture, the reference points of each, and the state at the current exploitation.
-Thompson and Bell (`type = "ThompBell"`) is not ported yet (#120, #122; the `smooth.spline()`
-its reference points come from is, #121: see "smooth.spline"), nor `boot`
-(`predict_mod_boot`, #124), the plot, the progress bar and the printed messages.
+Thompson and Bell (`type = "ThompBell"`) is `predict_mod_thomp_bell` (see "predict_mod
+(ThompBell)"). Not ported: `boot` (`predict_mod_boot`, #124), the plot, the progress bar and
+the printed messages.
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -4396,6 +4401,244 @@ Measured on the 49 cases (50159 values: `FM_change`, `Lc`, `tc`, every column of
 glibc port), measured 2026-12-15 at TropFishR f64e2c1. 10 cases are R's stops. Taking the
 ogive for the currents of a `"knife_edge"` `s_list` fails `ypr_s_list_knife_edge` and
 `ypr_lognormal`.
+
+## stock_sim
+
+`stock_sim(&StockParams, &StockSimOptions)` ports `stock_sim(param, age_unit, stock_size_1,
+plus_group)` (`R/stock_sim.R`, lines 81-312 at the pinned commit): from the number in the first
+age or length class and the fishing mortality of each class, the numbers, deaths, catch, yield,
+biomass and value per class and their totals. `predict_mod`'s Thompson and Bell model runs it
+for every fishing mortality (see "predict_mod (ThompBell)").
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$age`, `param$midLengths` | `StockParams::classes: StockClasses` (`Ages`, `AgeLabels`, `MidLengths`) | R takes the age steps for a list with `age`, the length steps for one with `midLengths` |
+| `param$meanWeight`, `meanValue`, `FM`, `Z`, `M` | `mean_weight`, `mean_value`, `fm`, `z`, `m` (`Option<Vec<f64>>`) | `None` is an element missing from the list (`NULL`), NaN a value that is `NA`; `M` has one value or one per class |
+| `param$Linf`, `K`, `t0`, `tc`, `Lc`, `Lmat`, `wmat`, `a`, `b` | `linf`, `k`, `t0`, `tc`, `lc`, `lmat`, `wmat`, `a`, `b` (`Option<f64>`) | `t0`, `tc` and `Lc` are read by `predict_mod` only |
+| `param$par` | `par: Option<StockPar>` (`fm`, `z`, `m`, `linf`, `k`, `t0`, `tc`, `lc`, `lmat`, `wmat`, `a`, `b`) | `None` for a list without `par` (`"par" %in% names(res)`); its `FM`, `Z`, `M`, `t0`, `tc` and `Lc` are read by `predict_mod` only |
+| `age_unit` | `StockSimOptions::age_unit: AgeUnit` (`Year`, `Month`; `from_str` of R's names) | |
+| `stock_size_1` | `stock_size_1: Option<f64>` | `None` or NaN is R's `NA`: 1000 |
+| `plus_group` | `plus_group: Option<usize>` | The age class counted from 0 (R's row index less 1) |
+| `dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` | `StockSim::dt`, `n`, `dead`, `c`, `y`, `b`, `ssb`, `v` | `dt` is `None` for length data, `ssb` for age data; a vector R leaves `numeric(0)` is empty |
+| `totals` (`totC`, `totY`, `totV`, `meanB`, `meanSSB`) | `StockSim::totals: StockTotals` (`tot_c`, `tot_y`, `tot_v`, `mean_b`, `mean_ssb`) | `mean_ssb` is `None` for age data |
+
+`stock_sim` returns what it computes, not R's copy of `param` in front of it (with a plus
+group, R's copy is cut to the classes up to it and its last age gets a `+`).
+`prediction::stock_sim::Stock` (`pub(super)`) holds `classes.num` and `a` for a `param` list and
+runs the simulation with a given `FM` and `Z`, as `predict_mod` sets them (`param.loop$FM <-
+...; param.loop$Z <- ...`) before each call.
+
+The steps, with their lines in `stock_sim.R`:
+
+1. Lines 89-96: `FM <- res$FM`; with `M` in `param`, `Z <- FM + M`; else `Z <- res$Z` and `nM
+   <- mean(Z - FM, na.rm = T)` (`rnum::mean`).
+2. Lines 98-102: `classes.num`, the ages or mid-lengths through `as.character()` and
+   `as.numeric()` of what stands before a `+` (`vpa::age_classes_num`, VPA's).
+3. Age data, lines 105-148: `dt <- c(diff(classes.num), NA)`, times `1/12` for months; `N[1]`
+   is `stock_size_1` and `N[x] <- N[x-1] * exp(-Z[x-1] * dt[x-1])`; `dead <- c(abs(diff(N)),
+   NA)`; `C <- dead * (FM / Z)`; `Y <- C * meanWeight`; `B <- dead / (Z * dt) * meanWeight`;
+   `V <- Y * meanValue`; the totals are `sum(na.rm = TRUE)` (`rnum::sum` of what is not NaN),
+   `meanB <- sum(B * dt) / sum(dt)`.
+4. Age data with `plus_group`, lines 151-196: the classes up to it; in its row `dead <- N`,
+   `C <- (FM / Z) * N`, `Y <- meanWeight * C`, `V <- Y * meanValue`, `B <- meanWeight * N /
+   (Z * dt)`; the totals again.
+5. Length data, lines 200-227: `Linf`, `K`, `Lmat`, `wmat`, `a` and `b` from `param$par` when
+   `param` has a `par`, else from `param`.
+6. Lines 231-273: the mature proportion `matP <- 1 / (1 + exp(-(mids - Lmat) / (wmat /
+   (log(0.75/(1-0.75)) - log(0.25/(1-0.25))))))`; the class limits `classes.num -+ int / 2`
+   with `int` the first step; `H <- ((Linf - lowL)/(Linf - upL)) ^ (nM/(2*K))`; `N[x] <-
+   N[x-1] * ((1/H) - (FM/Z)) / (H - (FM/Z))` of the class before; `dead`, `C` as for ages; `W
+   <- a * ((lowL + upL)/2) ^ b`; `Y <- C * W`; `V <- Y * meanValue`; `B <- (dead / Z) * W`;
+   `SSB <- B * matP`.
+7. Lines 278-291, the plus group: `x2` is the last class whose lower limit is below a finite
+   `Linf`, else the last class; there `C <- N * FM/Z`, `W <- a * ((lowL + Linf)/2) ^ b`, `Y`,
+   `B <- N / Z * W`, `V` and `SSB` from them, `dead <- NA`; every class above is NA.
+8. Lines 294-298: the totals, with `meanB <- sum(B)` and `meanSSB <- sum(SSB)`.
+
+### R behaviour reproduced on purpose
+
+1. **`Z` is `FM + M` whenever `param` has `M`**, and `param`'s `Z` is then not read (line 92;
+   `stocksim_age_m_and_z`). Without `M`, `nM` is one number, `mean(Z - FM)`, in `H`'s
+   exponent (`stocksim_length_z`).
+2. **The mortalities are `param`'s own, never `param$par`'s** (lines 89-95): with `M` only in
+   `par`, R finds none and stops (`stocksim_length_par_m_only`). The growth, maturity and
+   length-weight parameters come from `par` when there is one, and `param`'s own are then not
+   read, a missing one included (`stocksim_length_par_wins`, `stocksim_length_par_no_a`).
+3. **The last age has no `dt`**, so no deaths, catch or biomass; as the plus group it catches
+   `(FM / Z) * N` but its biomass stays NA (`stocksim_age_plus_last`).
+4. **A missing `meanWeight` or `meanValue` gives `numeric(0)`** and a total of 0 (`sum()` of
+   nothing): `Y`, `B` and `V` without `meanWeight`, `V` without `meanValue`
+   (`stocksim_age_no_weight`, `stocksim_age_no_value`, `stocksim_length_no_value`). For length
+   classes above `Linf`, `V[above] <- NA` grows the empty `V` to an NA per class
+   (`stocksim_length_no_value_past_linf`).
+5. **A missing `Linf`, `K`, `Lmat`, `wmat`, `a` or `b` computes as NA** (lines 204-226:
+   `ifelse(..., NA)` for the first, third and fourth; vectors of length 0, which read NA where
+   they are indexed, for the others): without `Lmat` and `wmat` `SSB` is NA and `meanSSB` 0
+   (`stocksim_length_default`), without `a` or `b` the yield and biomass (`stocksim_length_no_a`,
+   `stocksim_length_no_b`), without `Linf` or `K` everything after `N[1]`
+   (`stocksim_length_no_linf`, `stocksim_length_no_k`).
+6. **`lowL < Linf` is strict, and an infinite `Linf` is no plus group** (line 279): `Linf` at a
+   class limit puts the plus group in the class below (`stocksim_length_linf_at_limit`); `Linf`
+   below every class leaves it in the last (`stocksim_length_linf_below`).
+7. **`age_unit` other than `"month"` is years, and `age_unit` and `plus_group` are not read
+   for length data** (`stocksim_age_year`, `stocksim_length_age_arguments`).
+8. **The classes go through `as.character()`**: 15 significant digits
+   (`stocksim_age_ascharacter`, `stocksim_length_ascharacter`).
+9. **An NA `FM` is NA from the next class on**, and the sums skip it (`stocksim_age_fm_na`,
+   `stocksim_length_fm_na`).
+10. **`exp()` of one value is C's** (`N`'s, line 118), **of the mid-lengths R's** (`matP`); `^`
+    is R's (`rnum::pow`), `log()` C's.
+
+### Parity
+
+Measured on the 52 cases (4316 values: every element of `dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`
+and `V`, and the totals), all within `CLOSE`: every value bit-identical on aarch64 macOS (the
+glibc port), measured 2026-12-17 at TropFishR f64e2c1. Which vectors R has and their lengths
+are `EXACT`. 9 cases are R's stops. Taking the mid-length's weight for the plus group (`W[x2]`
+without `Linf`) fails 12 cases.
+
+## predict_mod (ThompBell)
+
+`predict_mod_thomp_bell(&StockParams, &ThompBellOptions)` ports `predict_mod(param, type =
+"ThompBell", ...)` (`R/predict_mod.R`, lines 608-1193 at the pinned commit) with `stock_sim`,
+`select_ogive`, `VBGF` and `lwUnitA`: Thompson and Bell's model with changes of the fishing
+mortality and of the length at first capture (`Lc_change` or `tc_change`, lines 934-1193), a
+grid of catch, yield, value, biomass and spawning stock biomass, its reference points and the
+current state. The branch with changes of the fishing mortality only (lines 702-931), whose
+reference points come from `smooth.spline()` (see "smooth.spline"), is not ported yet (#122):
+`ThompBellFmChangeNotPorted`. Nor are `boot` (#124), the plot, the progress bar and the printed
+messages.
+
+`ThompBellSetup::new` (`pub(super)`, `prediction/thomp_bell.rs`) is what R works out before
+either branch (lines 608-698): the stock (`Stock`), `FM`, `nM`, `Linf`, `K`, `t0`, the lengths
+and ages at first capture and `FM_change` and `E_change`; `ThompBellSetup::totals(fm)` is
+`stock_sim`'s totals for one vector of fishing mortalities. #122 builds on both, and adds its
+result as a variant of `ThompBell` (`#[non_exhaustive]`).
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param` | `StockParams`, as for `stock_sim` | |
+| `FM_change`, `E_change` | `ThompBellOptions::fm_change`, `e_change` (`Option<Vec<f64>>`) | `None` (or a single NA) is R's default `NA` |
+| `Lc_change`, `tc_change` | `lc_change`, `tc_change` | One of them selects the grid |
+| `FM_relative` | `fm_relative: bool` | |
+| `s_list` | `s_list: Option<SelectivityParams>` | `None` is `NA`, or a list of one element (`length(s_list) == 1`) |
+| `stock_size_1`, `age_unit`, `plus_group` | `stock_size_1`, `age_unit`, `plus_group` | As for `stock_sim` |
+| `curr.E`, `curr.Lc` | `curr_e`, `curr_lc` (`Option<f64>`) | |
+| `LW_unit` | `lw_unit: LwUnit` | |
+| the result with `Lc_change` or `tc_change` | `ThompBell::Grid(ThompBellGrid)` | |
+| `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel` | `ThompBellGrid::fm_change`, `e_change`, `lc_change`, `tc_change`, `lt`, `sel` | `lc_change` and `tc_change` are `None` for R's `NULL` |
+| the matrices' column names, `Lc` | `ThompBellGrid::lc` | `param`'s `Lc`, then `Lc_change` |
+| `mat_FM_Lc_com.C`, `.Y`, `.V`, `.B`, `.SSB`, `.SPR` | `mat_c`, `mat_y`, `mat_v`, `mat_b`, `mat_ssb`, `mat_spr` (`Array2<f64>`) | A row per `FM_change`, a column per `Lc`, as R returns them (transposed) |
+| `df_Es` | `ref_points: Vec<ThompBellRefPoints>` (`lc`, `tc`, `f01`, `fmax`, `f05`, `e01`, `emax`, `e05`) | |
+| `currents` | `currents: Option<ThompBellCurrents>` (`curr_lc`, `curr_tc`, `curr_e`, `curr_f`, `curr_c`, `curr_y`, `curr_v`, `curr_b`, `curr_ssb`, `curr_spr`) | `curr_f` is a vector: R's data frame has a row per value of `M` |
+
+The steps, with their lines in `predict_mod.R`:
+
+1. `lwUnitA` (before the branches): `a / 1000` for `LW_unit = "g"`, `param`'s and `par`'s.
+2. Lines 615-641: with a `par`, `FM`, `Z`, `M`, `Linf`, `K`, `tc` and `Lc` are `par`'s, and
+   `t0` is `par`'s when `param` has a `t0` too, else 0; without, they are `param`'s, `t0` 0 by
+   default.
+3. Lines 645-656: `FM`, `Z` and `M` that `par` lacks come from `param`; R stops without `M`
+   and `Z`; `nM` is `M`, else `Z - FM` (recycled, a value per class when either is).
+4. Lines 659-671: with `Linf`, `tc` and `Lc` each from the other by `VBGF`, and `tc_change`
+   and `Lc_change` likewise; `tc <- c(tc, tc_change)`, `Lc <- c(Lc, Lc_change)`.
+5. Lines 681-698: `FM_change <- seq(0, 10, 0.1)` when neither it nor `E_change` is given; when
+   only `E_change` is and it has other than one value, `E_change[E_change <= 0.9]` and
+   `FM_change <- (E_change * nM) / (1 - E_change)`; `E_change <- FM_change / (FM_change + nM)`
+   when it is not given. `Lt <- classes.num`.
+6. Lines 937-944: without `s_list`, the knife edge at `Lc[1]`; `sel <- select_ogive(s_list,
+   Lt)`; for each `Lc`, `select_ogive(s_list, Lt, Lc = Lc[x])`.
+7. Lines 953-963: the fishing mortality of each class is that ogive times each `FM_change`,
+   and times `FM` too with `FM_relative`.
+8. Lines 981-1021: for each `Lc` and each `FM_change`, `stock_sim` with that `FM` and `Z <- FM
+   + nM`, and its totals; `SSB0`, the `meanSSB` of `stock_sim` with `0.0` times the first
+   fishing mortalities of the first `Lc`; `SPR <- meanSSB / SSB0`.
+9. Lines 1025-1060: the six matrices, transposed.
+10. Lines 1065-1095, the reference points of each `Lc`: `Nmax <- which.max` of its yields;
+    `slopeOrg`, the slope of the yield over the first two `FM_change`; `slope01 <-
+    round(0.1 * slopeOrg, 2)`; the slopes over each further pair of `FM_change` rounded to two
+    decimals (`rnum::round`), the last NA; `N01`, the first slope closest to `slope01` among
+    the rows before `Nmax` (NA and the rows from `Nmax` on count as `1e+11`); `N05`, the
+    biomass in percent of the first row's closest to 50.
+11. Lines 1097-1113: `df_Es`, `FM_change` and `E_change` at `N01`, `Nmax` and `N05`, with `Lc`
+    and `tc`.
+12. Lines 1148-1191, with `curr.E`: `curr.tc <- VBGF(L = curr.Lc)` (NA without `curr.Lc`);
+    `curr.F <- (nM * curr.E)/(1 - curr.E)`; the selection `FM / max(FM, na.rm = TRUE)` without
+    `curr.Lc`, else the knife edge at `curr.Lc`; `stock_sim` with the selection times `curr.F`,
+    and with `0.0` times the selection for `SSB0`.
+
+### R behaviour reproduced on purpose
+
+1. **Every call with `Lc_change` or `tc_change` on age data stops** (line 1012): `stock_sim`'s
+   totals have no `meanSSB` for age data, and `prev_mat[,'meanSSB']` stops ("undefined columns
+   selected") after the simulations of the first `Lc` (`tbgrid_age_lc_change`,
+   `tbgrid_age_both`, `tbgrid_age_linf`); earlier when `Lc` is `NULL` (`tc_change` without
+   `Linf`, `tbgrid_age_tc_change`) or `stock_sim` stops (`tbgrid_age_plus_beyond`). Rust:
+   `ThompBellGridWithAges`, after the same simulations. So `tc_change` is of use for length
+   data only (`tbgrid_tc_change`).
+2. **Without any `FM`, `FM` is `FM_relative`** (line 645): `predict_mod` puts `FM_relative`
+   into `res`, and `res$FM` matches it partially, so `FM` is `FALSE` or `TRUE` and R's stop
+   "Please provide fishing mortality FM (in 'param')!" is out of reach. Rust takes 0 or 1
+   (`tbgrid_no_fm`, `tbgrid_no_fm_relative`, `tbgrid_no_fm_z`, where `nM` is `Z - TRUE`). The
+   grid reads `FM` only with `FM_relative` and for the currents without `curr.Lc`.
+3. **`par`'s `t0` counts only when `param` has a `t0` too** (line 621: `"t0" %in% names(res)`
+   tests `param`): else `t0` is 0 (`tbgrid_par_t0_ignored`, `tbgrid_par_t0_gated`); with a `t0`
+   in `param` and none in `par`, `ifelse(TRUE, NULL, 0)` stops (`tbgrid_par_t0_missing`,
+   `ThompBellMissingParameter`).
+4. **`stock_sim` reads `param`'s own `M`**, whatever `nM` `predict_mod` took from `par`:
+   `E_change` and `curr.F` use `par`'s `M`, the stock `param`'s (`tbgrid_par_top_m`). With `M`
+   only in `par`, `stock_sim` finds none, takes the `Z` `predict_mod` set and `mean(Z - FM)`
+   for `H` (`tbgrid_par`).
+5. **`Lc` is never taken from `s_list`** (lines 660-661: `"L50" %in% s_list` tests the list's
+   values), as for `ypr`.
+6. **Without `Linf`, or without `K`, the lengths and ages do not convert**: with `Lc_change`
+   alone `tc` is `NULL` and the `if()` of `df_Es` stops; with `tc_change` alone `Lc` is `NULL`
+   and `select_ogive` stops (`tbgrid_no_linf`, `tbgrid_no_linf_tc`:
+   `ThompBellMissingFirstCapture`); without `K`, `VBGF` gives `numeric(0)`, and `data.frame()`
+   or `select_ogive` stops (`tbgrid_no_k`: `ThompBellFirstCaptureRows`; `tbgrid_no_k_tc`). With
+   both changes given it runs (`tbgrid_no_linf_both`, `tbgrid_no_k_both`), and `data.frame()`
+   recycles the shorter of `Lc` and `tc` when the longer is a multiple of it
+   (`tbgrid_lc_tc_recycled`, `tbgrid_tc_recycled`), else stops (`tbgrid_lc_tc_mismatch`).
+7. **A single `E_change` is not used** (line 690, `length(E_change) != 1`): `FM_change` stays
+   NA, a single row, and the slopes stop (`tbgrid_e_change_single`). With `FM_change` too,
+   `E_change` is returned as given and `E01`, `Emax` and `E05` index it, NA past its end
+   (`tbgrid_fm_and_e_change`). With `M` per class `E_change` and, from `E_change`, `FM_change`
+   are recycled to a value per class (`tbgrid_m_vector`, `tbgrid_m_vector_e_change`; R warns
+   "longer object length is not a multiple of shorter object length").
+8. **Fewer than three `FM_change`, or a single `Lc`, stop** (lines 1070-1084): the slopes read
+   rows 2 and 3 of the yields (`tbgrid_fm_two`; `ThompBellTooFewFishingMortalities`), and
+   `t(apply())` of a matrix of one column is a row, so `difpot[Nmax[i]:1, i]` stops
+   (`tbgrid_single_lc`, `tbgrid_single_lc_no_yield`; `ThompBellSingleFirstCapture`).
+9. **The first slope is not rounded, the others and `slope01` are** (lines 1073-1078): for a
+   small stock every rounded slope is 0 and the first is not, so `F01` is the second
+   `FM_change` (`tbgrid_slopes_flat`); several rounded slopes tie and `which.min` takes the
+   first (`tbgrid_slopes_tied`, `tbgrid_slopes_rounded`). When the largest yield is the first,
+   every row counts as `1e+11` and `F01` is the first `FM_change` (`tbgrid_lc_above_linf`).
+10. **`SSB0` is the same for every `Lc`**: `0.0 *` the first column of the first `Lc`'s
+    fishing mortalities (line 1002), which is NaN where that is not finite.
+11. **The current selection is the knife edge at `curr.Lc` whatever `s_list`** (lines
+    1156-1163: the second branch of the `else if` chain holds for any `curr.Lc`, and the third,
+    for an ogive, is never reached; `tbgrid_curr_ogive`, `tbgrid_lognormal`). Without `curr.Lc`
+    it is `FM / max(FM)` (`tbgrid_curr_e_only`). With `M` per class `curr.F` has a value per
+    class and R's `currents` a row for each (`tbgrid_m_vector`, `tbgrid_z_only`).
+12. **A missing `Lc` after the first takes `s_list`'s `L50`** (`select_ogive`'s `is.na(Lc)`):
+    for the knife edge, the first `Lc` (`tbgrid_lc_na_second`). A missing first one stops in
+    `VBGF` (`tbgrid_lc_na_first`).
+13. **`param`'s elements come first in R's result** (`c(res, list(...))`): the reference
+    runner writes `predict_mod`'s own, the last of each name.
+14. **`as.matrix(ogive) %*% FM_change`** is a product per cell, which Rust computes as such.
+
+### Parity
+
+Measured on the 71 cases (27917 values: `FM_change`, `E_change`, `Lc_change`, `tc_change`,
+`Lt`, `sel`, the six matrices, `df_Es` and `currents`), all within `CLOSE`, and `F01`, `Fmax`
+and `F05` `EXACT`: 27916 values bit-identical on aarch64 macOS (the glibc port), measured
+2026-12-17 at TropFishR f64e2c1. The other is a yield of `tbgrid_example_hake`
+(`mat_FM_Lc_com.Y[6, 25]`, 383.56978153748724 for R's 383.5697815374872, one unit in the last
+place): R's 80-bit `sum()` of the 14 classes' yields rounds twice, and `rnum::sum` gives the
+double nearest the exact sum (see "Summation"). 19 cases are R's stops. Rounding `slope01` to
+three decimals, or not at all, fails `tbgrid_slopes_tied`; rounding the first slope too fails
+`tbgrid_slopes_flat`; counting the row of `Nmax` in for `F01` fails one case.
 
 ## R's statistics (rstats)
 
@@ -4769,7 +5012,7 @@ come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeard
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
 `catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`,
 `bootunisummary`, `selectogive`, `zbevertonholt`, `powellwetherall`, `vpa`, `predictmod_ypr`,
-`lfqraise`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
+`lfqraise`, `stocksim`, `predictmod_tb_grid`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles, `smoothspline` for R's `smooth.spline()` and
 `predict()` of it): a cases
@@ -4803,8 +5046,8 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -4875,7 +5118,10 @@ counts from `L` instead of `round(N/2) + 1` fails `bootsummary_binned3`. In `VPA
 `vpa_hake_old_noplus`. In `lfqRaise`, sorting the years the other way fails 5 of the 38
 `lfqraise` cases and `vpa_landings_two_years_by_year`. In `smooth.spline`, 1/3 for `sgram`'s
 0.3330 fails the 41 of the 59 `smoothspline` cases that fit, and the last point's leverage
-taken at the knot 39 (see "smooth.spline", "Parity").
+taken at the knot 39 (see "smooth.spline", "Parity"). In `stock_sim`, the mid-length's weight
+for the plus group fails 12 of the 52 `stocksim` cases; in the Thompson and Bell grid, another
+rounding of the slopes for `F01` fails `tbgrid_slopes_tied` or `tbgrid_slopes_flat` (see
+"predict_mod (ThompBell)", "Parity").
 
 `KDE` is not `CLOSE` because the bandwidth comes from a BFGS search over a function computed
 with eigen and singular value decompositions that are not LAPACK's (see "Kernel density" under
@@ -4955,6 +5201,16 @@ staying infinite (R's long double can come back from beyond the double range; no
 Effect: identical to R on x86_64 for all 18 cases. With plain double reductions instead (R's own
 two-pass mean, as R computes on macOS arm64), 64-100% of the scores per case were identical, the
 others differed by at most 8.9e-16, and `ASP` by at most 1.4e-14 (measured 2026-11-24).
+
+One value of the reference cases shows the difference between the two (#120, measured
+2026-12-17 on x86_64 Linux and aarch64 macOS): `stock_sim`'s `totY <- sum(Y, na.rm = TRUE)` for
+one cell of `tbgrid_example_hake` (`predict_mod(type = "ThompBell")`, `FM_change` 0.5 and `Lc`
+44). R's accumulator rounds each partial sum of the 14 yields to 64 bits and the last to 53,
+which gives 383.5697815374872; the exact sum of those doubles is nearer 383.56978153748724,
+one unit in the last place above, which is what `rnum::sum` (and a plain double sum) returns.
+It is within `CLOSE`, and the only one of the 27917 values of `predictmod_tb_grid` and the 4316
+of `stocksim` that is not bit-identical. An accumulator that rounds as the x87's does would
+close it (#138).
 
 ### Long double in as.character and as.numeric
 
@@ -5083,6 +5339,8 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `lfqRaise` | (ported after) | (ported after) | 2297/2297 (#109) | (bound after) | 2297/2297 (#134) |
 | `predict_mod(type = "ypr")` | (ported after) | 50159/50159 | 50159/50159 | not bound | not bound |
 | `smooth.spline` | (ported after) | (ported after) | 142438/142438 (#121) | not bound | not bound |
+| `stock_sim` | (ported after) | (ported after) | 4316/4316 (#120) | not bound | not bound |
+| `predict_mod(type = "ThompBell")`, the grid | (ported after) | (ported after) | 27916/27917 (#120; the other is `sum()`'s, as on x86_64 Linux: see "Summation") | not bound | not bound |
 
 Every `rrandom`, `M_empirical`, `lfqCreate`, `lfqModify`, `optimise`, `ascharacter`,
 `lfqRestructure`, `date2yeardec` and `lfqResample` value was bit-identical before #68 and still
@@ -5332,6 +5590,12 @@ with `landings`, #134)
 return them as the result's `warnings` and `messages`, lists (arrays) of R's texts, not as
 Python `warnings.warn` (as the ogive's `warning` of #79), and their parity tests compare them
 word for word.
+`predict_mod(type = "ThompBell")` warns "longer object length is not a multiple of shorter
+object length" where it recycles `E_change` or `FM_change` over an `M` per class (`tbgrid_z_only`,
+`tbgrid_m_vector`, `tbgrid_m_vector_e_change`), and "NaNs produced" for an `Lc` above `Linf`
+(`VBGF`'s `log()`; `tbgrid_lc_above_linf`, `tbgrid_single_lc_no_yield`); before two of its stops,
+`ifelse()` warns "'x' is NULL so the result will be NULL". `predict_mod_thomp_bell` and
+`stock_sim` return the same values without a warning.
 
 ### Input validation
 
@@ -5425,6 +5689,12 @@ nonsense from:
 | `predict_mod(type = "ypr")` without `K` or `M` | `NULL` gives empty vectors, and R stops building a data frame | Not representable: `f64` |
 | `predict_mod(type = "ypr")`'s `tc`, `Lc` in `param` as vectors, other elements under partial names (`$` matches `res$a` to `age`) | Vectors are concatenated with the changes; partial matching reads another element | Not representable: `Option<f64>` fields |
 | `predict_mod(type = "ypr")`'s `LW_unit` abbreviated (`"k"`) | `match.arg` accepts it | `UnknownLwUnit` |
+| `stock_sim` (and through it `predict_mod(type = "ThompBell")`) with `FM`, `Z`, `meanWeight` or `meanValue` of another length than the classes, or `M` of neither one value nor one per class | Recycles the shorter vector, or reads NA past its end: the stock is NA from the second or third class on, with or without a warning | `StockSimLengthMismatch`. So `predict_mod`'s currents with a single `FM` and no `curr.Lc` (`sel <- FM / max(FM)`, one value) are rejected, where R returns the grid and currents of NA and 0 |
+| `stock_sim` without `FM` | Age data: `N` is NA after the first age and every total 0; length data stops ("replacement has length zero") | `StockSimMissingFm` |
+| `stock_sim` without any age or length class | Stops in `strsplit()` or computes on `numeric(0)` | `EmptyData` |
+| `stock_sim`'s `age_unit` other than `"year"` and `"month"` | Anything but `"month"` is years | `AgeUnit::from_str`: `UnknownAgeUnit` (the enum has the two) |
+| `stock_sim`'s `param` with both `age` and `midLengths`; `plus_group` that is not a whole number of at least 1; `Linf` and the other parameters as vectors; elements under partial names (`res$M` finds `MA`, `res$a` finds `age`) | Runs the age steps, then the length steps over them; indexes with the fraction cut off, or from the end; recycles; reads the other element | Not representable: `StockClasses` is one or the other, `plus_group` a `usize`, the parameters `Option<f64>` under their own names. The reference runner refuses a case that would match partially |
+| `predict_mod(type = "ThompBell")` without `FM`, where another element's name starts with `FM` (`FM_calc`, VPA's) | `res$FM` no longer matches `FM_relative` alone, is `NULL`, and R stops: "Please provide fishing mortality FM (in 'param')!" | Not representable: `StockParams` has no such element, so `FM` is `FM_relative`, as for R without one (reproduced behaviour 2) |
 | `smooth.spline(x, y = NULL)`, a list or a matrix as `x` | `xy.coords()` takes the vector as `y` and its index 1, 2, ... as `x` (or the list's `x` and `y`, a matrix's columns) | Not representable: `x` and `y` are slices. The caller passes the index and the vector (`ss_shrimps_spr_null`) |
 | `smooth.spline`'s `w`, `df`, `lambda`, `cv`, `all.knots`, `nknots`, `tol`, `control.spar`, or no `spar` | The weighted fit, the search for `spar`, other knots | Not representable: `smooth_spline(x, y, spar)` takes R's defaults for the rest (not ported; `predict_mod` gives `spar` alone) |
 | `predict()` of a smoothing spline with a `deriv` that is negative or not whole | Not checked: the Fortran gets `as.integer(deriv)`, and the result is divided by `range^deriv` | Not representable: `deriv` is a `usize` |
@@ -5569,6 +5839,19 @@ The ported functions fail where R stops, with reworded messages:
 | `predict_mod(type = "ypr")` | "replacement has length zero" (`curr.Lc` without `Linf`), "arguments imply differing number of rows" (the currents without `Winf` or `tr`) | `YprMissingParameter` |
 | `predict_mod(type = "ypr")` (`ypr_sel`) | "replacement has length zero" (fewer than 3 length classes) | `TooFewLengthClasses` |
 | `predict_mod(type = "ypr")` (`seq`) | "wrong sign in 'by' argument" and `seq()`'s other stops (`Lmin` above `Linf * 0.98`) | `InvalidOgiveLengths` |
+| `stock_sim` | "replacement has length zero" (one class: `for(x1 in 2:1)` reaches `N[0]`) | `StockSimTooFewClasses` |
+| `stock_sim` | "invalid argument to unary operator" (age data), "replacement has length zero" (length data): neither `M` nor `Z` in `param` | `StockSimMissingMortality` |
+| `stock_sim` | "incorrect number of dimensions" (`plus_group = 1`: the one row left is a vector), "subscript out of bounds" (beyond the ages) | `StockSimPlusGroup` |
+| `stock_sim` | "subscript out of bounds" (a plus group without `meanWeight` or `meanValue`: `cbind()` drops the empty column) | `StockSimPlusGroupMissing` |
+| `predict_mod(type = "ThompBell")` | "Either M or Z has to be provided (in 'param$par' or 'param')!" | `ThompBellMissingMortality`, with R's message |
+| `predict_mod(type = "ThompBell")` | "replacement has length zero" (`t0` in `param` but not in `par`; `curr.Lc` without `Linf`), "arguments imply differing number of rows: 1, 0" (`curr.Lc` without `K`) | `ThompBellMissingParameter` |
+| `predict_mod(type = "ThompBell")`, the grid | "argument is of length zero" (no `Lc`, in `select_ogive`'s `if(is.na(Lc))`; no `tc`, in the `if()` of `df_Es`: one of `Lc_change` and `tc_change` without `Linf`, or `tc_change` without `K`) | `ThompBellMissingFirstCapture` |
+| `predict_mod(type = "ThompBell")`, the grid | "undefined columns selected" (age data: no `meanSSB`) | `ThompBellGridWithAges` |
+| `predict_mod(type = "ThompBell")`, the grid | "subscript out of bounds" (fewer than three `FM_change`, as for a single `E_change`) | `ThompBellTooFewFishingMortalities` |
+| `predict_mod(type = "ThompBell")`, the grid | "subscript out of bounds", "NA/NaN argument" (a single `Lc`) | `ThompBellSingleFirstCapture` |
+| `predict_mod(type = "ThompBell")`, the grid | "arguments imply differing number of rows" (`Lc` and `tc` of lengths that do not divide; `tc` of length 0 without `K`) | `ThompBellFirstCaptureRows` |
+| `predict_mod(type = "ThompBell")`, the grid | an error of `Nmax[i]:nrow(difpot)` on a list (every yield of an `Lc` NaN, so `which.max` finds nothing; no case) | `YprNoReferencePoint` (`Fmax`) |
+| `predict_mod(type = "ThompBell")` with `FM_change` alone | (R runs it) | `ThompBellFmChangeNotPorted`, until #122 |
 
 `bootSummary` itself does not stop where `bootKde` does: it warns and returns the medians and
 univariate intervals (see "bootSummary", reproduced behaviour 6). Inside the kernel density,
