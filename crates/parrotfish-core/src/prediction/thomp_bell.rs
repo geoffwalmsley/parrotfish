@@ -5,16 +5,18 @@
 //! - The set-up shared by both of R's branches (lines 608-698): [`ThompBellSetup`].
 //! - With `Lc_change` or `tc_change` (lines 934-1193): a grid of fishing mortalities and
 //!   lengths at first capture, its reference points and the current state ([`ThompBellGrid`]).
-//! - With changes of the fishing mortality only (lines 702-931): not ported yet (#122).
+//! - With changes of the fishing mortality only (lines 702-931): the totals for each fishing
+//!   mortality and the reference points on `smooth.spline()` fits ([`ThompBellFm`]).
 
 use ndarray::Array2;
 
 use super::predict_mod::{which_max, which_min};
-use super::stock_sim::{AgeUnit, Stock, StockParams, StockSimOptions, StockTotals};
+use super::stock_sim::{AgeUnit, Stock, StockClasses, StockParams, StockSimOptions, StockTotals};
 use crate::error::{Error, Result};
 use crate::growth::{VbgfParams, age_at_length, length_at_age};
 use crate::lfq::seq_by;
 use crate::rnum;
+use crate::rstats::smooth_spline;
 use crate::selectivity::{SelectionCurve, SelectivityParams, select_ogive};
 use crate::vpa::LwUnit;
 
@@ -143,6 +145,98 @@ pub struct ThompBellGrid {
     pub currents: Option<ThompBellCurrents>,
 }
 
+/// The reference points of the Thompson and Bell model with changes of the fishing mortality
+/// only: R's `df_Es`, a single row. They are read off `smooth.spline(spar = 0.4)` fits of the
+/// yield, the biomass and the spawning potential ratio per fishing mortality, predicted at
+/// the 500 fishing mortalities `seq(0, max(FM_change), length.out = 500)`, so `F01`, `Fmax`,
+/// `F05` and `F04` are among those 500. NaN is R's `NA`: where no point was found
+/// (`F01` when the slope of the yield at 0 is 0, `F04` without a spline of the SPR).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThompBellFmRefPoints {
+    /// `Lc`: `param`'s length at first capture. R's `df_Es` has `Lc` and `tc` only when both
+    /// are known (`Linf` converts one into the other): both `Some`, or both `None`.
+    pub lc: Option<f64>,
+    /// `tc`: `param`'s age at first capture.
+    pub tc: Option<f64>,
+    /// `F01`: the fishing mortality where the slope of the yield is a tenth of its slope at 0
+    /// (the closest of the 500).
+    pub f01: f64,
+    /// `Fmax`: the fishing mortality of the largest yield (the first).
+    pub fmax: f64,
+    /// `F05`: the fishing mortality of the biomass closest to half of that at 0.
+    pub f05: f64,
+    /// `F04`: the fishing mortality of the spawning potential ratio closest to 0.4.
+    pub f04: f64,
+    /// `E01`: `F01 / (F01 + mean(M))`.
+    pub e01: f64,
+    /// `Emax`.
+    pub emax: f64,
+    /// `E05`.
+    pub e05: f64,
+    /// `E04`.
+    pub e04: f64,
+    /// `YPR_F01`: the yield's spline at `F01`.
+    pub ypr_f01: f64,
+    /// `YPR_Fmax`.
+    pub ypr_fmax: f64,
+    /// `YPR_F05`.
+    pub ypr_f05: f64,
+    /// `YPR_F04`.
+    pub ypr_f04: f64,
+    /// `BPR_F01`: the biomass's spline at `F01`.
+    pub bpr_f01: f64,
+    /// `BPR_Fmax`.
+    pub bpr_fmax: f64,
+    /// `BPR_F05`.
+    pub bpr_f05: f64,
+    /// `BPR_F04`.
+    pub bpr_f04: f64,
+    /// `SPR_F01`: the spawning potential ratio's spline at `F01`; NaN (R's `NA`) unless
+    /// `Lmat` and `wmat` are given. Where that spline failed
+    /// ([`ThompBellFm::spr_spline_error`]) R keeps the error's message here; Rust has NaN.
+    pub spr_f01: f64,
+    /// `SPR_Fmax`.
+    pub spr_fmax: f64,
+    /// `SPR_F05`.
+    pub spr_f05: f64,
+    /// `SPR_F04`.
+    pub spr_f04: f64,
+}
+
+/// The result of `predict_mod(type = "ThompBell")` with changes of the fishing mortality only
+/// (no `Lc_change` or `tc_change`), besides its input: R's columns of `stock_sim`'s totals
+/// for each fishing mortality, its reference points and the current state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThompBellFm {
+    /// `FM_change`: the fishing mortalities used (from `E_change`, or the default).
+    pub fm_change: Vec<f64>,
+    /// `E_change`: the exploitation rates, `FM_change / (FM_change + M)` unless given;
+    /// recycled to the length of `FM_change`, as R's data frame does.
+    pub e_change: Vec<f64>,
+    /// `totC`: the catch in numbers at each fishing mortality.
+    pub tot_c: Vec<f64>,
+    /// `totY`: the yield.
+    pub tot_y: Vec<f64>,
+    /// `totV`: the value.
+    pub tot_v: Vec<f64>,
+    /// `meanB`: the biomass.
+    pub mean_b: Vec<f64>,
+    /// `meanSSB`: the spawning stock biomass, for length data (`None` for age data).
+    pub mean_ssb: Option<Vec<f64>>,
+    /// `SPR`: the spawning stock biomass over that without fishing, for length data.
+    pub spr: Option<Vec<f64>>,
+    /// The error of `smooth.spline()` of the spawning potential ratio (or of `predict()` of
+    /// it), which R's `try()` catches: R then has no `F04`, and keeps the error's message in
+    /// `df_Es`'s `SPR_F*` where `Lmat` and `wmat` are given. Without `Lmat` and `wmat` the
+    /// ratio is `0/0` and the spline fails so. For age data, which has no `SPR`, R fits
+    /// `smooth.spline(FM_change, NULL)`, `FM_change` on its index, and that seldom fails.
+    pub spr_spline_error: Option<Error>,
+    /// `df_Es`: the reference points.
+    pub ref_points: ThompBellFmRefPoints,
+    /// `currents`: with `curr.E`.
+    pub currents: Option<ThompBellCurrents>,
+}
+
 /// The result of `predict_mod(type = "ThompBell")`: R returns another list for each of its
 /// two branches.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +245,8 @@ pub enum ThompBell {
     /// With `Lc_change` or `tc_change`: the grid of fishing mortalities and lengths at first
     /// capture.
     Grid(ThompBellGrid),
+    /// Without either: changes of the fishing mortality only.
+    FmChange(ThompBellFm),
 }
 
 /// R's arithmetic on two vectors: the shorter is recycled, and either of length 0 gives
@@ -231,6 +327,13 @@ pub(super) struct ThompBellSetup<'a> {
     pub(super) tc: Option<Vec<f64>>,
     /// `Lc <- c(Lc, Lc_change)`: `None` for R's `NULL`.
     pub(super) lc: Option<Vec<f64>>,
+    /// `Lmat`: `param$par`'s when `param` has `par`, else `param`'s; `None` for R's `NULL`.
+    /// Only whether it is there counts (`is.numeric(Lmat)`): `stock_sim` reads its own.
+    pub(super) lmat: Option<f64>,
+    /// `wmat`, likewise.
+    pub(super) wmat: Option<f64>,
+    /// `res$midLengths`, as given (not through `as.character`): `None` for age data.
+    pub(super) mid_lengths: Option<&'a [f64]>,
     /// `tc_change`, as given or from `Lc_change`.
     pub(super) tc_change: Option<Vec<f64>>,
     /// `Lc_change`, as given or from `tc_change`.
@@ -250,7 +353,7 @@ impl<'a> ThompBellSetup<'a> {
         let stock = Stock::new(param, options.lw_unit)?;
 
         // mortalities: prefer in par
-        let (fm, z, n_m, linf, k, t0, tc, lc) = match &param.par {
+        let (fm, z, n_m, linf, k, t0, tc, lc, lmat, wmat) = match &param.par {
             Some(par) => {
                 // t0 <- ifelse("t0" %in% names(res),res$par$t0,0): tests param's names, so
                 // par's t0 counts only when param has one too, and has to be there then
@@ -270,6 +373,8 @@ impl<'a> ThompBellSetup<'a> {
                     t0,
                     par.tc,
                     par.lc,
+                    par.lmat,
+                    par.wmat,
                 )
             }
             None => (
@@ -281,6 +386,8 @@ impl<'a> ThompBellSetup<'a> {
                 param.t0.unwrap_or(0.0),
                 param.tc,
                 param.lc,
+                param.lmat,
+                param.wmat,
             ),
         };
         // if null, rates might be in res directly
@@ -365,6 +472,12 @@ impl<'a> ThompBellSetup<'a> {
             t0,
             tc,
             lc,
+            lmat,
+            wmat,
+            mid_lengths: match &param.classes {
+                StockClasses::MidLengths(mid_lengths) => Some(mid_lengths),
+                StockClasses::Ages(_) | StockClasses::AgeLabels(_) => None,
+            },
             tc_change,
             lc_change,
             fm_change,
@@ -399,8 +512,15 @@ impl<'a> ThompBellSetup<'a> {
 /// yield, value, biomass and spawning stock biomass. Then the reference points of each
 /// length at first capture, and with `curr.E` the stock at the current state.
 ///
-/// With neither (changes of the fishing mortality only, lines 702-931) the reference points
-/// need R's `smooth.spline()`: [`Error::ThompBellFmChangeNotPorted`] until #122.
+/// With neither (changes of the fishing mortality only, lines 702-931): the fishing mortality
+/// of each length class is `param`'s `FM` (or, when that is a single value, `FM` times the
+/// selection ogive of `s_list` or the knife edge at `param`'s `Lc`) over its largest (not
+/// with `FM_relative`) times each fishing mortality of `FM_change`, and `stock_sim` gives the
+/// totals. The reference points `F01`, `Fmax`, `F05` and `F04` are read off
+/// `smooth.spline(spar = 0.4)` fits of the yield, the biomass and the spawning potential
+/// ratio, predicted at `seq(0, max(FM_change), length.out = 500)`
+/// ([`smooth_spline`](crate::rstats::smooth_spline())); with `curr.E` the stock at the
+/// current state.
 ///
 /// ```
 /// use parrotfish_core::prediction::{
@@ -440,17 +560,25 @@ impl<'a> ThompBellSetup<'a> {
 /// R's `res$FM` matches `FM_relative`, so `FM` is 0 or 1; `stock_sim` takes `Z = FM + M`
 /// from `param`'s own `M` when it has one, whatever `par$M`; `Lc` is never taken from
 /// `s_list`; a single `E_change` is not used; the slopes for `F01` are rounded to two
-/// decimals but the first is not; the current selection is a knife edge at `curr.Lc`
-/// whatever `s_list`.
+/// decimals but the first is not; the grid's current selection is a knife edge at `curr.Lc`
+/// whatever `s_list`. Without `Lc_change` and `tc_change`: data without an `SPR` (age data)
+/// fit `smooth.spline(FM_change, NULL)`, `FM_change` on its index, for `F04`; a spline of the
+/// SPR that fails is kept as an error ([`ThompBellFm::spr_spline_error`]); `F01` is NA when
+/// the yield's slope at 0 is 0; `E` uses `mean(M, na.rm = TRUE)`; the current selection is
+/// the ogive of `s_list` (or of the knife edge `s_list` became) on the unrounded mid-lengths.
 ///
 /// Fails where R stops: [`Error::ThompBellMissingMortality`],
 /// [`Error::ThompBellMissingParameter`], VBGF's and `select_ogive`'s errors,
 /// [`Error::ThompBellMissingFirstCapture`], `stock_sim`'s errors,
 /// [`Error::ThompBellGridWithAges`] (R's grid always stops for age data),
 /// [`Error::ThompBellTooFewFishingMortalities`], [`Error::ThompBellSingleFirstCapture`],
-/// [`Error::ThompBellFirstCaptureRows`], [`Error::YprNoReferencePoint`]. `stock_sim` rejects
-/// what R recycles into nonsense ([`Error::StockSimLengthMismatch`]): as for the currents of a
-/// single `FM` without `curr.Lc`.
+/// [`Error::ThompBellFirstCaptureRows`], [`Error::YprNoReferencePoint`]; without `Lc_change`
+/// and `tc_change`, [`Error::ThompBellMissingSelection`],
+/// [`Error::ThompBellNoFishingMortality`], [`Error::ThompBellExploitationRows`],
+/// `smooth.spline`'s errors for the yield and the biomass, and
+/// [`Error::ThompBellCurrentsWithAges`]. `stock_sim` rejects what R recycles into nonsense
+/// ([`Error::StockSimLengthMismatch`]): as for the currents of a single `FM` without
+/// `curr.Lc`.
 pub fn predict_mod_thomp_bell(
     param: &StockParams,
     options: &ThompBellOptions,
@@ -459,7 +587,7 @@ pub fn predict_mod_thomp_bell(
     // Only FM change provided without Lc_tc change:
     // if((is.null(tc_change) & is.null(Lc_change)))
     if setup.tc_change.is_none() && setup.lc_change.is_none() {
-        return Err(Error::ThompBellFmChangeNotPorted);
+        return Ok(ThompBell::FmChange(fm_change_only(&setup, options)?));
     }
     // FM and Lc_tc change provided
     Ok(ThompBell::Grid(grid(&setup, options)?))
@@ -655,7 +783,17 @@ fn grid(setup: &ThompBellSetup, options: &ThompBellOptions) -> Result<ThompBellG
     // if(!is.na(curr.E))
     let currents = match options.curr_e.filter(|e| !e.is_nan()) {
         None => None,
-        Some(curr_e) => Some(currents(setup, curr_e, options.curr_lc)?),
+        Some(curr_e) => Some(currents(setup, curr_e, options.curr_lc, |curr_lc| {
+            match curr_lc {
+                // if(is.na(curr.Lc)) sel <- FM / max(FM, na.rm = TRUE)
+                None => Ok(over_max(&setup.fm)),
+                // else if(!is.na(curr.Lc) | length(s_list) == 1): always, for a curr.Lc, so
+                // the branch for an ogive in s_list is never reached
+                // s_list <- list(selecType = "knife_edge", L50 = curr.Lc)
+                // sel <- select_ogive(s_list, Lt = Lt, Lc = curr.Lc)
+                Some(curr_lc) => select_ogive(&knife_edge(curr_lc), lt, Some(curr_lc)),
+            }
+        })?),
     };
 
     Ok(ThompBellGrid {
@@ -677,13 +815,238 @@ fn grid(setup: &ThompBellSetup, options: &ThompBellOptions) -> Result<ThompBellG
     })
 }
 
-/// The current state (lines 1148-1191).
+/// `x[N]` for R's `ifelse(is.integer(N), x[N], NA)`: NA without an index.
+fn at(x: &[f64], n: Option<usize>) -> f64 {
+    n.map_or(f64::NAN, |n| x[n])
+}
+
+/// `which.min((x - target)^2)`: R's `^2` is `x * x`.
+fn closest(x: &[f64], target: f64) -> Option<usize> {
+    which_min(x.iter().map(|&x| {
+        let d = x - target;
+        d * d
+    }))
+}
+
+/// Lines 701-931: `if((is.null(tc_change) & is.null(Lc_change)))`, changes of the fishing
+/// mortality only.
+#[allow(clippy::too_many_lines)] // R's order, step by step
+fn fm_change_only(setup: &ThompBellSetup, options: &ThompBellOptions) -> Result<ThompBellFm> {
+    let lt = &setup.stock.classes_num;
+    let fm_change = &setup.fm_change;
+    let mut fm = setup.fm.clone();
+    let mut s_list = options.s_list.clone();
+
+    // if(length(FM) == 1)
+    if fm.len() == 1 {
+        // if(length(s_list) > 1 || !is.null(Lc[1])): Lc[1] of an empty Lc is NA, not NULL
+        let selection = match (&s_list, &setup.lc) {
+            (Some(s_list), _) => s_list.clone(),
+            // if(length(s_list) == 1) s_list <- list(selecType = "knife_edge", L50 = Lc[1])
+            (None, Some(lc)) => knife_edge(pick(lc, 0)),
+            (None, None) => return Err(Error::ThompBellMissingSelection),
+        };
+        // sel <- select_ogive(s_list, Lt = Lt); FM <- FM * sel
+        let sel = select_ogive(&selection, lt, None)?;
+        fm = sel.iter().map(|&sel| fm[0] * sel).collect();
+        // s_list stays the knife edge, for the currents
+        s_list = Some(selection);
+    }
+
+    // prediction based on f_change
+    // pred_mat <- as.matrix(FM/max(FM, na.rm = TRUE)) %*% FM_change, or with FM_relative
+    // as.matrix(FM) %*% FM_change: a product per cell
+    let ogive = if options.fm_relative {
+        fm.clone()
+    } else {
+        over_max(&fm)
+    };
+    let pred_mat = |x7: usize| -> Vec<f64> { ogive.iter().map(|&o| o * fm_change[x7]).collect() };
+    // for(x7 in 1:length(FM_change)): without a fishing mortality 1:0 reads pred_mat[,1]
+    let k = fm_change.len();
+    if k == 0 {
+        return Err(Error::ThompBellNoFishingMortality);
+    }
+    // param$Z <- pred_mat[,x7] + nM; param$FM <- pred_mat[,x7]; stock_sim(param, ...)$totals
+    let totals = (0..k)
+        .map(|x7| setup.totals(&pred_mat(x7)))
+        .collect::<Result<Vec<_>>>()?;
+
+    // SSB0 for SPR: param$FM <- pred_mat[,1] * 0.0; param$Z <- param$FM + nM
+    let fm0: Vec<f64> = pred_mat(0).iter().map(|&fm| fm * 0.0).collect();
+    let ssb0 = setup.totals(&fm0)?.mean_ssb;
+
+    // pred_res_df <- do.call(rbind, pred_res_list)
+    let column = |value: fn(&StockTotals) -> f64| totals.iter().map(value).collect::<Vec<_>>();
+    let tot_c = column(|t| t.tot_c);
+    let tot_y = column(|t| t.tot_y);
+    let tot_v = column(|t| t.tot_v);
+    let mean_b = column(|t| t.mean_b);
+    // age data has no meanSSB
+    let mean_ssb: Option<Vec<f64>> = totals.iter().map(|t| t.mean_ssb).collect();
+    // if(!is.null(SSB0) && !is.null(pred_res_df$meanSSB))
+    //     pred_res_df$SPR <- pred_res_df$meanSSB/SSB0
+    let spr: Option<Vec<f64>> = match (ssb0, &mean_ssb) {
+        (Some(ssb0), Some(mean_ssb)) => Some(mean_ssb.iter().map(|&ssb| ssb / ssb0).collect()),
+        _ => None,
+    };
+    // pred_res_df$E_change <- E_change: `$<-.data.frame` recycles a divisor of the rows and
+    // stops for anything else ("replacement has N rows, data has M")
+    let n_e = setup.e_change.len();
+    if !(n_e == k || (n_e > 0 && n_e < k && k.is_multiple_of(n_e))) {
+        return Err(Error::ThompBellExploitationRows {
+            e_change: n_e,
+            fm_change: k,
+        });
+    }
+    let e_change: Vec<f64> = (0..k).map(|i| setup.e_change[i % n_e]).collect();
+
+    // reference points
+    // splSPR <- try(smooth.spline(x = FM_change, y = spr, spar = 0.4), silent = TRUE): for
+    // age data spr is NULL, and xy.coords() takes FM_change as y on its index
+    let spl_spr = match &spr {
+        Some(spr) => smooth_spline(fm_change, spr, 0.4),
+        None => {
+            let index: Vec<f64> = std::iter::successors(Some(1.0), |i| Some(i + 1.0))
+                .take(k)
+                .collect();
+            smooth_spline(&index, fm_change, 0.4)
+        }
+    };
+    // splYPR and splBPR are not in a try()
+    let spl_ypr = smooth_spline(fm_change, &tot_y, 0.4)?;
+    let spl_bpr = smooth_spline(fm_change, &mean_b, 0.4)?;
+    // newdat <- data.frame(F=seq(0,max(FM_change, na.rm = TRUE),length.out = 500)): the
+    // splines have checked that FM_change is finite
+    let max_fm = fm_change.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let f = rnum::seq_length_out(0.0, max_fm, 500);
+    let ypr = spl_ypr.predict(&f, 0)?;
+    let ypr_d1 = spl_ypr.predict(&f, 1)?;
+    let bpr = spl_bpr.predict(&f, 0)?;
+    // newdat$SPR <- try(predict(splSPR, x=newdat$F)$y, silent = TRUE)
+    let spr_at = spl_spr.and_then(|spl| spl.predict(&f, 0));
+
+    // Nmax <- which.max(newdat$YPR)
+    let n_max = which_max(&ypr);
+    // N01 <- which.min(((newdat$YPR.d1/newdat$YPR.d1[1])-0.1)^2): integer(0) when every
+    // ratio is NaN (a slope of 0 at F = 0), and ifelse(is.integer(N01),N01,NA) makes that NA
+    let ratio: Vec<f64> = ypr_d1.iter().map(|&d1| d1 / ypr_d1[0]).collect();
+    let n_01 = closest(&ratio, 0.1);
+    // N05 <- which.min((newdat$BPR - newdat$BPR[1]/2)^2)
+    let n_05 = closest(&bpr, bpr[0] / 2.0);
+    // N04 <- try(which.min((newdat$SPR - 0.4)^2), silent = TRUE): an error object without
+    // the spline, which is not an integer, so NA
+    let n_04 = spr_at.as_ref().ok().and_then(|spr_at| closest(spr_at, 0.4));
+    let n = [n_01, n_max, n_05, n_04];
+
+    // newdat$E <- newdat$F/(newdat$F + mean(nM, na.rm = TRUE))
+    let n_m: Vec<f64> = setup.n_m.iter().copied().filter(|m| !m.is_nan()).collect();
+    let mean_n_m = rnum::mean(&n_m);
+    let e: Vec<f64> = f.iter().map(|&f| f / (f + mean_n_m)).collect();
+    // if(is.numeric(Lmat) && is.numeric(wmat)) F01_spr <- try(ifelse(is.integer(N01),
+    // newdat$SPR[N01],NA)) and the like, else NA. Where the spline failed, newdat$SPR is the
+    // error's message and R keeps it; Rust has NaN
+    let spr_at_n = |n: Option<usize>| match (&spr_at, setup.lmat.and(setup.wmat)) {
+        (Ok(spr_at), Some(_)) => at(spr_at, n),
+        _ => f64::NAN,
+    };
+    let [f01, fmax, f05, f04] = n.map(|n| at(&f, n));
+    let [e01, emax, e05, e04] = n.map(|n| at(&e, n));
+    let [ypr_f01, ypr_fmax, ypr_f05, ypr_f04] = n.map(|n| at(&ypr, n));
+    let [bpr_f01, bpr_fmax, bpr_f05, bpr_f04] = n.map(|n| at(&bpr, n));
+    let [spr_f01, spr_fmax, spr_f05, spr_f04] = n.map(spr_at_n);
+
+    // if(!is.null(Lc[1]) & !is.null(tc[1])) df_Es <- data.frame(Lc = Lc, tc = tc, ...): an
+    // empty Lc or tc (VBGF without K) stops ("arguments imply differing number of rows")
+    let (lc, tc) = match (setup.lc.as_deref(), setup.tc.as_deref()) {
+        (Some(&[lc]), Some(&[tc])) => (Some(lc), Some(tc)),
+        (Some(lc), Some(tc)) => {
+            return Err(Error::ThompBellFirstCaptureRows {
+                lc: lc.len(),
+                tc: tc.len(),
+            });
+        }
+        _ => (None, None),
+    };
+    let ref_points = ThompBellFmRefPoints {
+        lc,
+        tc,
+        f01,
+        fmax,
+        f05,
+        f04,
+        e01,
+        emax,
+        e05,
+        e04,
+        ypr_f01,
+        ypr_fmax,
+        ypr_f05,
+        ypr_f04,
+        bpr_f01,
+        bpr_fmax,
+        bpr_f05,
+        bpr_f04,
+        spr_f01,
+        spr_fmax,
+        spr_f05,
+        spr_f04,
+    };
+
+    // if(!is.na(curr.E))
+    let currents = match options.curr_e.filter(|e| !e.is_nan()) {
+        None => None,
+        Some(curr_e) => Some(currents(setup, curr_e, options.curr_lc, |curr_lc| {
+            // Lt <- res$midLengths, NULL for age data: the selection is numeric(0), and
+            // stock_sim's totals have no meanSSB, so data.frame() stops
+            let mid_lengths = setup.mid_lengths.ok_or(Error::ThompBellCurrentsWithAges)?;
+            // if(!is.na(curr.Lc)) s_list <- list(selecType = "knife_edge", L50 = curr.Lc)
+            let s_list = curr_lc.map(knife_edge).or_else(|| s_list.clone());
+            match s_list {
+                // if(length(s_list) != 1) sel <- select_ogive(s_list, Lt = res$midLengths),
+                // which overwrites select_ogive(s_list, Lt, Lc = curr.Lc) of a curr.Lc: the
+                // same knife edge
+                Some(s_list) => select_ogive(&s_list, mid_lengths, None),
+                // if(is.na(curr.Lc)) sel <- (FM / max(FM,na.rm=TRUE)): FM times the ogive when
+                // it was a single value
+                None => Ok(over_max(&fm)),
+            }
+        })?),
+    };
+
+    Ok(ThompBellFm {
+        fm_change: fm_change.clone(),
+        e_change,
+        tot_c,
+        tot_y,
+        tot_v,
+        mean_b,
+        mean_ssb,
+        spr,
+        spr_spline_error: spr_at.err(),
+        ref_points,
+        currents,
+    })
+}
+
+/// `FM / max(FM, na.rm = TRUE)`: -Inf without any FM.
+fn over_max(fm: &[f64]) -> Vec<f64> {
+    let max = fm
+        .iter()
+        .copied()
+        .filter(|fm| !fm.is_nan())
+        .fold(f64::NEG_INFINITY, f64::max);
+    fm.iter().map(|&fm| fm / max).collect()
+}
+
+/// The current state: lines 1148-1191 for the grid, 883-930 for changes of the fishing
+/// mortality only, which differ in the current selection only: `select(curr.Lc)`.
 fn currents(
     setup: &ThompBellSetup,
     curr_e: f64,
     curr_lc: Option<f64>,
+    select: impl FnOnce(Option<f64>) -> Result<Vec<f64>>,
 ) -> Result<ThompBellCurrents> {
-    let lt = &setup.stock.classes_num;
     let curr_lc = curr_lc.filter(|lc| !lc.is_nan());
     // if(!is.na(curr.Lc)) curr.tc <- VBGF(L=curr.Lc, param = list(Linf=Linf, K=K, t0=t0))
     // else curr.tc <- NA: VBGF stops for a NULL Linf, and gives numeric(0) for a NULL K
@@ -708,23 +1071,7 @@ fn currents(
         .map(|&n_m| (n_m * curr_e) / (1.0 - curr_e))
         .collect();
 
-    let sel = match curr_lc {
-        // if(is.na(curr.Lc)) sel <- FM / max(FM, na.rm = TRUE): -Inf without any FM
-        None => {
-            let max = setup
-                .fm
-                .iter()
-                .copied()
-                .filter(|fm| !fm.is_nan())
-                .fold(f64::NEG_INFINITY, f64::max);
-            setup.fm.iter().map(|&fm| fm / max).collect()
-        }
-        // else if(!is.na(curr.Lc) | length(s_list) == 1): always, for a curr.Lc, so the
-        // branch for an ogive in s_list is never reached
-        // s_list <- list(selecType = "knife_edge", L50 = curr.Lc)
-        // sel <- select_ogive(s_list, Lt = Lt, Lc = curr.Lc)
-        Some(curr_lc) => select_ogive(&knife_edge(curr_lc), lt, Some(curr_lc))?,
-    };
+    let sel = select(curr_lc)?;
     // mati <- sel * curr.F; param.loop$FM <- mati; param.loop$Z <- mati + nM
     let mati = recycled(&sel, &curr_f, |sel, curr_f| sel * curr_f);
     let mati2 = setup.totals(&mati)?;
@@ -792,6 +1139,7 @@ mod tests {
     fn grid_of(param: &StockParams, options: &ThompBellOptions) -> ThompBellGrid {
         match predict_mod_thomp_bell(param, options) {
             Ok(ThompBell::Grid(grid)) => grid,
+            Ok(_) => panic!("not the grid"),
             Err(e) => panic!("{e}"),
         }
     }
@@ -1444,17 +1792,6 @@ mod tests {
     }
 
     #[test]
-    fn changes_of_the_fishing_mortality_only_are_not_ported_yet() {
-        let fm_only = ThompBellOptions {
-            lc_change: None,
-            ..options()
-        };
-        let e = error_of(&stock(), &fm_only);
-        assert_eq!(e, Error::ThompBellFmChangeNotPorted);
-        assert!(e.to_string().contains("#122"));
-    }
-
-    #[test]
     fn stock_size_and_the_other_stock_sim_arguments_are_passed_on() {
         let sized = ThompBellOptions {
             stock_size_1: Some(10.0),
@@ -1465,5 +1802,316 @@ mod tests {
         assert!((small.mat_y[[2, 0]] - base.mat_y[[2, 0]] / 100.0).abs() < 1e-12);
         // the yields scale, so the reference points stay
         assert_eq!(small.ref_points[0].fmax, base.ref_points[0].fmax);
+    }
+
+    // ---- changes of the fishing mortality only -------------------------------------------
+
+    /// `FM_change = 0, 0.25, ..., 3`, no `Lc_change`.
+    fn fm_options() -> ThompBellOptions {
+        ThompBellOptions {
+            fm_change: Some((0..=12).map(|i| f64::from(i) * 0.25).collect()),
+            ..ThompBellOptions::default()
+        }
+    }
+
+    fn fm_of(param: &StockParams, options: &ThompBellOptions) -> ThompBellFm {
+        match predict_mod_thomp_bell(param, options) {
+            Ok(ThompBell::FmChange(fm)) => fm,
+            Ok(_) => panic!("not the FM_change result"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// Four age classes of a year.
+    fn ages() -> StockParams {
+        StockParams {
+            mean_weight: Some(vec![0.1, 0.4, 0.8, 1.2]),
+            mean_value: Some(vec![1.0, 1.0, 2.0, 2.0]),
+            fm: Some(vec![0.2, 0.6, 0.8, 0.8]),
+            m: Some(vec![0.4]),
+            ..StockParams::new(StockClasses::Ages(vec![1.0, 2.0, 3.0, 4.0]))
+        }
+    }
+
+    #[test]
+    fn each_total_is_stock_sim_of_fm_over_its_largest_times_the_fishing_mortality() {
+        let fm = fm_of(&stock(), &fm_options());
+        // FM / max(FM) times FM_change[x7]
+        for (x7, &fm_change) in fm.fm_change.iter().enumerate() {
+            let pattern: Vec<f64> = [0.1, 0.3, 0.5, 0.25]
+                .iter()
+                .map(|&fm| (fm / 0.5) * fm_change)
+                .collect();
+            let totals = totals_at(&stock(), &pattern);
+            assert_eq!(fm.tot_c[x7], totals.tot_c);
+            assert_eq!(fm.tot_y[x7], totals.tot_y);
+            assert_eq!(fm.tot_v[x7], totals.tot_v);
+            assert_eq!(fm.mean_b[x7], totals.mean_b);
+            assert_eq!(fm.mean_ssb.as_ref().unwrap()[x7], totals.mean_ssb.unwrap());
+        }
+        // SPR = meanSSB / SSB0, 1 without fishing
+        let spr = fm.spr.as_ref().unwrap();
+        assert_eq!(spr[0], 1.0);
+        assert!(spr.windows(2).all(|w| w[1] < w[0]));
+        assert_eq!(fm.e_change[4], 1.0 / 1.3);
+        assert!(fm.spr_spline_error.is_none());
+        assert!(fm.currents.is_none());
+        // no Lc in param: df_Es has no Lc and tc
+        assert_eq!((fm.ref_points.lc, fm.ref_points.tc), (None, None));
+
+        // FM_relative: FM itself times FM_change
+        let relative = ThompBellOptions {
+            fm_relative: true,
+            ..fm_options()
+        };
+        let fm = fm_of(&stock(), &relative);
+        let pattern: Vec<f64> = [0.1, 0.3, 0.5, 0.25].iter().map(|&fm| fm * 2.0).collect();
+        assert_eq!(fm.tot_y[8], totals_at(&stock(), &pattern).tot_y);
+    }
+
+    #[test]
+    fn reference_points_are_read_off_splines_at_500_fishing_mortalities() {
+        let fm = fm_of(&stock(), &fm_options());
+        let f = rnum::seq_length_out(0.0, 3.0, 500);
+        let spl_y = smooth_spline(&fm.fm_change, &fm.tot_y, 0.4).unwrap();
+        let spl_b = smooth_spline(&fm.fm_change, &fm.mean_b, 0.4).unwrap();
+        let spl_spr = smooth_spline(&fm.fm_change, fm.spr.as_ref().unwrap(), 0.4).unwrap();
+        let ypr = spl_y.predict(&f, 0).unwrap();
+        let d1 = spl_y.predict(&f, 1).unwrap();
+        let bpr = spl_b.predict(&f, 0).unwrap();
+        let spr = spl_spr.predict(&f, 0).unwrap();
+        let rp = fm.ref_points;
+        let nmax = which_max(&ypr).unwrap();
+        assert_eq!(rp.fmax, f[nmax]);
+        assert_eq!(rp.ypr_fmax, ypr[nmax]);
+        let by = |x: &[f64], target: f64| {
+            which_min(x.iter().map(|&x| (x - target) * (x - target))).unwrap()
+        };
+        let n01 = by(&d1.iter().map(|&d| d / d1[0]).collect::<Vec<_>>(), 0.1);
+        let n05 = by(&bpr, bpr[0] / 2.0);
+        let n04 = by(&spr, 0.4);
+        assert_eq!([rp.f01, rp.f05, rp.f04], [f[n01], f[n05], f[n04]]);
+        assert_eq!([rp.bpr_f01, rp.spr_f04], [bpr[n01], spr[n04]]);
+        // E = F / (F + mean(M))
+        assert_eq!(rp.e04, f[n04] / (f[n04] + 0.3));
+        // F01 before Fmax, the biomass at F05 half of that at 0
+        assert!(rp.f01 < rp.fmax);
+        assert!((rp.bpr_f05 / bpr[0] - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn e_uses_the_mean_of_m_per_class() {
+        let param = StockParams {
+            m: Some(vec![0.2, 0.3, 0.4, 0.5]),
+            ..stock()
+        };
+        // 4 fishing mortalities: E_change = FM_change / (FM_change + M) per class
+        let options = ThompBellOptions {
+            fm_change: Some(vec![0.0, 0.5, 1.0, 2.0]),
+            ..ThompBellOptions::default()
+        };
+        let fm = fm_of(&param, &options);
+        assert_eq!(fm.e_change, [0.0, 0.5 / 0.8, 1.0 / 1.4, 2.0 / 2.5]);
+        // newdat$E <- newdat$F/(newdat$F + mean(nM, na.rm = TRUE))
+        let rp = fm.ref_points;
+        assert_eq!(
+            rp.emax,
+            rp.fmax / (rp.fmax + rnum::mean(&[0.2, 0.3, 0.4, 0.5]))
+        );
+        // 8 fishing mortalities take E_change recycled; 3 of 4 do not fit
+        let rows = ThompBellOptions {
+            fm_change: Some(vec![0.0, 0.5, 1.0]),
+            ..options
+        };
+        assert_eq!(
+            error_of(&param, &rows),
+            Error::ThompBellExploitationRows {
+                e_change: 4,
+                fm_change: 3
+            }
+        );
+    }
+
+    #[test]
+    fn a_single_fm_is_spread_over_the_classes_by_the_selection() {
+        // the knife edge at param's Lc
+        let param = StockParams {
+            fm: Some(vec![0.5]),
+            lc: Some(25.0),
+            ..stock()
+        };
+        let fm = fm_of(&param, &fm_options());
+        let knife = totals_at(&stock(), &[0.0, 0.0, 2.0, 2.0]);
+        assert_eq!(fm.tot_y[8], knife.tot_y);
+        // df_Es has Lc and tc when both are known
+        let rp = fm.ref_points;
+        assert_eq!(rp.lc, Some(25.0));
+        assert!((rp.tc.unwrap() - -rnum::c_log(1.0 - 25.0 / 60.0) / 0.3).abs() < 1e-14);
+        // s_list's ogive wins over Lc
+        let ogive = SelectivityParams {
+            l50: Some(20.0),
+            l75: Some(30.0),
+            ..SelectivityParams::new(SelectionCurve::TrawlOgive)
+        };
+        let with_ogive = ThompBellOptions {
+            s_list: Some(ogive.clone()),
+            ..fm_options()
+        };
+        let sel = select_ogive(&ogive, &[10.0, 20.0, 30.0, 40.0], None).unwrap();
+        let fm = fm_of(&param, &with_ogive);
+        let max = sel
+            .iter()
+            .map(|&s| 0.5 * s)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let pattern: Vec<f64> = sel.iter().map(|&s| (0.5 * s / max) * 2.0).collect();
+        assert_eq!(fm.tot_y[8], totals_at(&stock(), &pattern).tot_y);
+        // neither: R stops
+        let bare = StockParams {
+            fm: Some(vec![0.5]),
+            ..stock()
+        };
+        assert_eq!(
+            error_of(&bare, &fm_options()),
+            Error::ThompBellMissingSelection
+        );
+    }
+
+    #[test]
+    fn without_a_slope_at_zero_f01_is_missing() {
+        // no weight: no yield and no biomass. N01 is integer(0), which ifelse(is.integer(N01),
+        // N01, NA) makes NA; Fmax and F05 are the first of the ties, F = 0
+        let param = StockParams {
+            a: Some(0.0),
+            ..stock()
+        };
+        let rp = fm_of(&param, &fm_options()).ref_points;
+        assert!(rp.f01.is_nan() && rp.e01.is_nan() && rp.ypr_f01.is_nan());
+        assert_eq!([rp.fmax, rp.f05, rp.ypr_fmax], [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_failed_spline_of_the_spr_is_kept_as_an_error() {
+        // without Lmat and wmat no fish matures: SSB0 = 0, SPR = 0/0, and the spline stops
+        let param = StockParams {
+            lmat: None,
+            wmat: None,
+            ..stock()
+        };
+        let fm = fm_of(&param, &fm_options());
+        assert!(fm.spr.as_ref().unwrap().iter().all(|s| s.is_nan()));
+        assert_eq!(fm.spr_spline_error, Some(Error::SmoothSplineNotFinite));
+        let rp = fm.ref_points;
+        assert!(rp.f04.is_nan() && rp.e04.is_nan() && rp.ypr_f04.is_nan());
+        assert!(rp.spr_f01.is_nan() && rp.spr_fmax.is_nan());
+        // the other reference points do not need it
+        let with = fm_of(&stock(), &fm_options()).ref_points;
+        assert_eq!([rp.f01, rp.fmax], [with.f01, with.fmax]);
+        assert!(!with.spr_f01.is_nan());
+    }
+
+    #[test]
+    fn age_data_fit_fm_change_on_its_index_for_f04() {
+        let fm = fm_of(&ages(), &fm_options());
+        assert_eq!((&fm.mean_ssb, &fm.spr), (&None, &None));
+        // smooth.spline(x = FM_change, y = NULL): FM_change on 1, 2, ...
+        let index: Vec<f64> = (1..=13).map(f64::from).collect();
+        let spl = smooth_spline(&index, &fm.fm_change, 0.4).unwrap();
+        let f = rnum::seq_length_out(0.0, 3.0, 500);
+        let spr = spl.predict(&f, 0).unwrap();
+        let n04 = which_min(spr.iter().map(|&s| (s - 0.4) * (s - 0.4))).unwrap();
+        let rp = fm.ref_points;
+        assert_eq!(rp.f04, f[n04]);
+        // Lmat and wmat are not there: SPR_F* NA
+        assert!(rp.spr_f04.is_nan());
+        // and the currents stop
+        let current = ThompBellOptions {
+            curr_e: Some(0.5),
+            ..fm_options()
+        };
+        assert_eq!(
+            error_of(&ages(), &current),
+            Error::ThompBellCurrentsWithAges
+        );
+    }
+
+    #[test]
+    fn current_selection_is_s_list_on_the_mid_lengths() {
+        let curr_f = 0.3 * 0.5 / (1.0 - 0.5);
+        let current = ThompBellOptions {
+            curr_e: Some(0.5),
+            ..fm_options()
+        };
+        // FM / max(FM)
+        let c = fm_of(&stock(), &current).currents.unwrap();
+        let pattern: Vec<f64> = [0.1, 0.3, 0.5, 0.25]
+            .iter()
+            .map(|&fm| (fm / 0.5) * curr_f)
+            .collect();
+        assert_eq!(c.curr_y, totals_at(&stock(), &pattern).tot_y);
+        assert!(c.curr_tc.is_nan());
+        // an ogive in s_list replaces it: length(s_list) != 1
+        let ogive = SelectivityParams {
+            l50: Some(20.0),
+            l75: Some(30.0),
+            ..SelectivityParams::new(SelectionCurve::TrawlOgive)
+        };
+        let with_ogive = ThompBellOptions {
+            s_list: Some(ogive.clone()),
+            ..current.clone()
+        };
+        let sel = select_ogive(&ogive, &[10.0, 20.0, 30.0, 40.0], None).unwrap();
+        let pattern: Vec<f64> = sel.iter().map(|&s| s * curr_f).collect();
+        let c = fm_of(&stock(), &with_ogive).currents.unwrap();
+        assert_eq!(c.curr_y, totals_at(&stock(), &pattern).tot_y);
+        // curr.Lc replaces s_list by its knife edge
+        let with_lc = ThompBellOptions {
+            curr_lc: Some(25.0),
+            ..with_ogive
+        };
+        let c = fm_of(&stock(), &with_lc).currents.unwrap();
+        let knife = totals_at(&stock(), &[0.0, 0.0, curr_f, curr_f]);
+        assert_eq!(c.curr_y, knife.tot_y);
+        assert_eq!(
+            c.curr_spr,
+            c.curr_ssb / totals_at(&stock(), &[0.0; 4]).mean_ssb.unwrap()
+        );
+    }
+
+    #[test]
+    fn r_stops_of_changes_of_the_fishing_mortality_only() {
+        let no_fm = ThompBellOptions {
+            fm_change: Some(Vec::new()),
+            e_change: Some(Vec::new()),
+            ..ThompBellOptions::default()
+        };
+        assert_eq!(
+            error_of(&stock(), &no_fm),
+            Error::ThompBellNoFishingMortality
+        );
+        // smooth.spline of the yield is not in a try()
+        let three = ThompBellOptions {
+            fm_change: Some(vec![0.0, 0.5, 1.0]),
+            ..ThompBellOptions::default()
+        };
+        assert_eq!(
+            error_of(&stock(), &three),
+            Error::SmoothSplineTooFewUniqueX { unique: 3 }
+        );
+        // a single E_change is not used: FM_change stays NA
+        let single_e = ThompBellOptions {
+            e_change: Some(vec![0.5]),
+            ..ThompBellOptions::default()
+        };
+        assert_eq!(error_of(&stock(), &single_e), Error::SmoothSplineNotFinite);
+        // Lc without K: tc is numeric(0), and data.frame() stops
+        let no_k = StockParams {
+            lc: Some(25.0),
+            k: None,
+            ..stock()
+        };
+        assert_eq!(
+            error_of(&no_k, &fm_options()),
+            Error::ThompBellFirstCaptureRows { lc: 1, tc: 0 }
+        );
     }
 }

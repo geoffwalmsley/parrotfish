@@ -1226,13 +1226,45 @@ pub enum Error {
         needed_for: &'static str,
     },
 
-    /// `predict_mod(type = "ThompBell")` without `Lc_change` and `tc_change` (changes of the
-    /// fishing mortality only), whose reference points need R's `smooth.spline()`: not
-    /// ported yet (#122).
+    /// `predict_mod(type = "ThompBell")` without `Lc_change` and `tc_change`, with a single
+    /// fishing mortality `FM` and neither a selection ogive (`s_list`) nor a length at first
+    /// capture (`Lc`, or `tc` and `Linf`) to spread it over the classes. R: "Please provide
+    /// either fishing mortality FM (in 'param') per length class or a Lc value!".
     #[error(
-        "predict_mod(type = \"ThompBell\") without Lc_change and tc_change is not ported yet (#122)"
+        "Please provide either fishing mortality FM (in 'param') per length class or a Lc value!"
     )]
-    ThompBellFmChangeNotPorted,
+    ThompBellMissingSelection,
+
+    /// `predict_mod(type = "ThompBell")` without `Lc_change` and `tc_change`, with no fishing
+    /// mortality (an empty `FM_change`, or an empty `E_change` without it). R's
+    /// `for(x7 in 1:length(FM_change))` reads the first column of an empty matrix
+    /// ("subscript out of bounds").
+    #[error("the Thompson and Bell model needs at least one fishing mortality (FM_change)")]
+    ThompBellNoFishingMortality,
+
+    /// `predict_mod(type = "ThompBell")` without `Lc_change` and `tc_change`: the exploitation
+    /// rates (`E_change` as given, or `FM_change / (FM_change + M)` recycled to a value per
+    /// class of `M`) do not fill a column of the totals, a row per `FM_change`: more of them,
+    /// or a number that does not divide it. R's `$<-.data.frame`: "replacement has N rows,
+    /// data has M".
+    #[error(
+        "{e_change} exploitation rates (E_change) for {fm_change} fishing mortalities (FM_change): give as many, or a divisor of them"
+    )]
+    ThompBellExploitationRows {
+        /// The number of exploitation rates.
+        e_change: usize,
+        /// The number of fishing mortalities.
+        fm_change: usize,
+    },
+
+    /// `predict_mod(type = "ThompBell")` without `Lc_change` and `tc_change`, with `curr.E`,
+    /// on age data: the current selection is taken on `param$midLengths`, which age data
+    /// lacks, and `stock_sim`'s totals have no spawning stock biomass for age data. R's
+    /// `data.frame()` of the currents stops ("arguments imply differing number of rows").
+    #[error(
+        "the current state (curr.E) of the Thompson and Bell model needs length data (midLengths)"
+    )]
+    ThompBellCurrentsWithAges,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

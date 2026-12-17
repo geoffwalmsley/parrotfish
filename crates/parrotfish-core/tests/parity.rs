@@ -188,7 +188,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 33] = [
+const FAMILIES: [Family; 34] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -353,6 +353,11 @@ const FAMILIES: [Family; 33] = [
         name: "vpa_boot",
         r_function: "VPA(boot = )",
         check: vpa_boot::check_vpa_boot,
+    },
+    Family {
+        name: "predictmod_tb_fm",
+        r_function: "predict_mod (type = \"ThompBell\", FM_change only)",
+        check: thomp_bell::check_predictmod_tb_fm,
     },
 ];
 
@@ -666,6 +671,19 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
             r_message.contains("subscript out of bounds") || r_message.contains("NA/NaN argument")
         }
         Error::ThompBellFirstCaptureRows { .. } => {
+            r_message.contains("arguments imply differing number of rows")
+        }
+        Error::ThompBellMissingSelection => r_message.contains(
+            "Please provide either fishing mortality FM (in 'param') per length class or a Lc value!",
+        ),
+        Error::ThompBellNoFishingMortality => r_message.contains("subscript out of bounds"),
+        Error::ThompBellExploitationRows {
+            e_change,
+            fm_change,
+        } => r_message.contains(&format!(
+            "replacement has {e_change} rows, data has {fm_change}"
+        )),
+        Error::ThompBellCurrentsWithAges => {
             r_message.contains("arguments imply differing number of rows")
         }
         Error::ThompBellMissingParameter { .. } => {

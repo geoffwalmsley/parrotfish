@@ -9,13 +9,21 @@
 //! `predictmod_tb_grid`: `CLOSE` `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`,
 //! `sel`, the six matrices, `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`, and `currents`;
 //! `EXACT` the reference points `F01`, `Fmax` and `F05`, the shapes, and R's errors.
+//!
+//! `predictmod_tb_fm` (`reference/cases/predictmod_tb_fm.csv`), `predict_mod(type =
+//! "ThompBell")` with `FM_change` only: `CLOSE` the totals per fishing mortality (`totC`,
+//! `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`,
+//! `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; `EXACT` the reference points `F01`,
+//! `Fmax`, `F05` and `F04` (picked from `seq(0, max(FM_change), length.out = 500)`), which
+//! columns R has, where R keeps the error of the spline of the SPR, and R's errors.
 
 use std::path::Path;
 
 use ndarray::Array2;
 use parrotfish_core::prediction::{
     AgeUnit, LwUnit, StockClasses, StockPar, StockParams, StockSim, StockSimOptions, ThompBell,
-    ThompBellGrid, ThompBellOptions, predict_mod_thomp_bell, stock_sim,
+    ThompBellCurrents, ThompBellFm, ThompBellGrid, ThompBellOptions, predict_mod_thomp_bell,
+    stock_sim,
 };
 use parrotfish_core::selectivity::SelectionCurve;
 
@@ -198,7 +206,8 @@ pub fn check_stocksim(_case: &Case, dir: &Path) -> Result<Checked, String> {
 
 // ---- predict_mod(type = "ThompBell") with Lc_change or tc_change -------------------------
 
-fn read_grid_options(dir: &Path) -> Result<ThompBellOptions, String> {
+/// `args.csv` and `s_list.csv` of both Thompson and Bell families.
+fn read_tb_options(dir: &Path) -> Result<ThompBellOptions, String> {
     let mut options = ThompBellOptions::default();
     let mut s_list_length = None;
     for (name, value) in read_name_values(&dir.join("args.csv"))? {
@@ -281,6 +290,52 @@ fn compare_matrix(
     Ok(())
 }
 
+/// `currents.csv`, when R returns the currents.
+fn compare_currents(
+    currents: Option<&ThompBellCurrents>,
+    dir: &Path,
+    count: &mut CloseCount,
+    p: &mut Vec<String>,
+) -> Result<(), String> {
+    let currents_csv = dir.join("currents.csv");
+    match (currents, currents_csv.is_file()) {
+        (None, false) => {}
+        (Some(c), true) => {
+            let (header, rows) = read_frame(&currents_csv)?;
+            let expected = [
+                "curr.Lc", "curr.tc", "curr.E", "curr.F", "curr.C", "curr.Y", "curr.V", "curr.B",
+                "curr.SSB", "curr.SPR",
+            ];
+            if header != expected {
+                p.push(format!("currents: R's columns {header:?}"));
+            } else if rows.len() != c.curr_f.len() {
+                p.push(format!(
+                    "currents: {} rows vs R {}",
+                    c.curr_f.len(),
+                    rows.len()
+                ));
+            } else {
+                // a row per curr.F, the other columns repeated
+                for (i, (row, &curr_f)) in rows.iter().zip(&c.curr_f).enumerate() {
+                    let values = [
+                        c.curr_lc, c.curr_tc, c.curr_e, curr_f, c.curr_c, c.curr_y, c.curr_v,
+                        c.curr_b, c.curr_ssb, c.curr_spr,
+                    ];
+                    for (j, (&name, &v)) in expected.iter().zip(&values).enumerate() {
+                        count.check(&format!("currents {name}[{}]", i + 1), v, row[j], p);
+                    }
+                }
+            }
+        }
+        (rust, r) => p.push(format!(
+            "currents: Rust {}, R {}",
+            if rust.is_some() { "has them" } else { "none" },
+            if r { "has them" } else { "none" }
+        )),
+    }
+    Ok(())
+}
+
 fn compare_grid(rust: &ThompBellGrid, dir: &Path, warnings: &str) -> Result<Checked, String> {
     let mut problems = Vec::new();
     let mut count = CloseCount::default();
@@ -341,42 +396,7 @@ fn compare_grid(rust: &ThompBellGrid, dir: &Path, warnings: &str) -> Result<Chec
         }
     }
 
-    let currents_csv = dir.join("currents.csv");
-    match (&rust.currents, currents_csv.is_file()) {
-        (None, false) => {}
-        (Some(c), true) => {
-            let (header, rows) = read_frame(&currents_csv)?;
-            let expected = [
-                "curr.Lc", "curr.tc", "curr.E", "curr.F", "curr.C", "curr.Y", "curr.V", "curr.B",
-                "curr.SSB", "curr.SPR",
-            ];
-            if header != expected {
-                p.push(format!("currents: R's columns {header:?}"));
-            } else if rows.len() != c.curr_f.len() {
-                p.push(format!(
-                    "currents: {} rows vs R {}",
-                    c.curr_f.len(),
-                    rows.len()
-                ));
-            } else {
-                // a row per curr.F, the other columns repeated
-                for (i, (row, &curr_f)) in rows.iter().zip(&c.curr_f).enumerate() {
-                    let values = [
-                        c.curr_lc, c.curr_tc, c.curr_e, curr_f, c.curr_c, c.curr_y, c.curr_v,
-                        c.curr_b, c.curr_ssb, c.curr_spr,
-                    ];
-                    for (j, (&name, &v)) in expected.iter().zip(&values).enumerate() {
-                        count.check(&format!("currents {name}[{}]", i + 1), v, row[j], p);
-                    }
-                }
-            }
-        }
-        (rust, r) => p.push(format!(
-            "currents: Rust {}, R {}",
-            if rust.is_some() { "has them" } else { "none" },
-            if r { "has them" } else { "none" }
-        )),
-    }
+    compare_currents(rust.currents.as_ref(), dir, &mut count, p)?;
 
     let fmax: Vec<String> = rust
         .ref_points
@@ -399,7 +419,7 @@ fn compare_grid(rust: &ThompBellGrid, dir: &Path, warnings: &str) -> Result<Chec
 pub fn check_predictmod_tb_grid(_case: &Case, dir: &Path) -> Result<Checked, String> {
     let (r_error, warnings) = r_conditions(dir);
     let param = read_stock_param(dir)?;
-    let result = match read_grid_options(dir) {
+    let result = match read_tb_options(dir) {
         Ok(options) => predict_mod_thomp_bell(&param, &options),
         // an LW_unit R rejects: Rust's parse gives Rust's error
         Err(e) if e.starts_with("unit:") => e["unit:".len()..]
@@ -415,4 +435,137 @@ pub fn check_predictmod_tb_grid(_case: &Case, dir: &Path) -> Result<Checked, Str
         return Err("Rust returns another result than the grid".to_owned());
     };
     compare_grid(&grid, dir, &warnings)
+}
+
+// ---- predict_mod(type = "ThompBell") with FM_change only ---------------------------------
+
+/// The columns of `df_Es` without `Lc` and `tc`, in R's order.
+const FM_REF_POINTS: [&str; 20] = [
+    "F01", "Fmax", "F05", "F04", "E01", "Emax", "E05", "E04", "YPR_F01", "YPR_Fmax", "YPR_F05",
+    "YPR_F04", "BPR_F01", "BPR_Fmax", "BPR_F05", "BPR_F04", "SPR_F01", "SPR_Fmax", "SPR_F05",
+    "SPR_F04",
+];
+
+fn compare_fm(rust: &ThompBellFm, dir: &Path, warnings: &str) -> Result<Checked, String> {
+    let mut problems = Vec::new();
+    let mut count = CloseCount::default();
+    let p = &mut problems;
+
+    // totals.csv: a column per R name, meanSSB and SPR for length data only
+    let (header, rows) = read_frame(&dir.join("totals.csv"))?;
+    let mut rust_columns: Vec<(&str, &[f64])> = vec![
+        ("totC", &rust.tot_c),
+        ("totY", &rust.tot_y),
+        ("totV", &rust.tot_v),
+        ("meanB", &rust.mean_b),
+    ];
+    if let (Some(mean_ssb), Some(spr)) = (&rust.mean_ssb, &rust.spr) {
+        rust_columns.push(("meanSSB", mean_ssb));
+        rust_columns.push(("SPR", spr));
+    }
+    rust_columns.push(("FM_change", &rust.fm_change));
+    rust_columns.push(("E_change", &rust.e_change));
+    let names: Vec<&str> = rust_columns.iter().map(|(name, _)| *name).collect();
+    if header != names {
+        p.push(format!("totals: R's columns {header:?}, Rust's {names:?}"));
+    } else {
+        for (c, (name, values)) in rust_columns.iter().enumerate() {
+            let r: Vec<f64> = rows.iter().map(|row| row[c]).collect();
+            compare_vector(name, values, &r, &mut count, p);
+        }
+    }
+
+    // df_Es.csv: Lc and tc when R has them; the four reference points EXACT (they are among
+    // the 500 fishing mortalities), the rest CLOSE; "try-error" where R keeps the error of
+    // the spline of the SPR
+    let text = std::fs::read_to_string(dir.join("df_Es.csv")).map_err(|e| e.to_string())?;
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap_or_default().split(',').collect();
+    let row: Vec<&str> = lines.next().unwrap_or_default().split(',').collect();
+    let rp = &rust.ref_points;
+    let mut expected: Vec<(&str, f64)> = Vec::new();
+    if let (Some(lc), Some(tc)) = (rp.lc, rp.tc) {
+        expected.push(("Lc", lc));
+        expected.push(("tc", tc));
+    }
+    let values = [
+        rp.f01,
+        rp.fmax,
+        rp.f05,
+        rp.f04,
+        rp.e01,
+        rp.emax,
+        rp.e05,
+        rp.e04,
+        rp.ypr_f01,
+        rp.ypr_fmax,
+        rp.ypr_f05,
+        rp.ypr_f04,
+        rp.bpr_f01,
+        rp.bpr_fmax,
+        rp.bpr_f05,
+        rp.bpr_f04,
+        rp.spr_f01,
+        rp.spr_fmax,
+        rp.spr_f05,
+        rp.spr_f04,
+    ];
+    expected.extend(FM_REF_POINTS.iter().copied().zip(values));
+    let names: Vec<&str> = expected.iter().map(|(name, _)| *name).collect();
+    if header != names || row.len() != names.len() {
+        p.push(format!("df_Es: R's columns {header:?}, Rust's {names:?}"));
+    } else {
+        for ((name, v), r) in expected.iter().zip(&row) {
+            let what = format!("df_Es {name}");
+            if *r == "try-error" {
+                // R's character error object: Rust has NaN and the spline's error
+                if !v.is_nan() || rust.spr_spline_error.is_none() {
+                    p.push(format!("{what}: {v} vs R's error of the spline of the SPR"));
+                }
+                continue;
+            }
+            let r = parse_r_number(r)?;
+            if name.starts_with('F') && name.len() <= 4 && !identical(*v, r) {
+                p.push(format!("{what}: {v} vs R {r}"));
+            } else {
+                count.check(&what, *v, r, p);
+            }
+        }
+    }
+
+    compare_currents(rust.currents.as_ref(), dir, &mut count, p)?;
+
+    count.finish(
+        &format!(
+            "{} FM, Fmax {}, F01 {}, F05 {}, F04 {}:",
+            rust.fm_change.len(),
+            rp.fmax,
+            rp.f01,
+            rp.f05,
+            rp.f04
+        ),
+        warnings,
+        problems,
+    )
+}
+
+pub fn check_predictmod_tb_fm(_case: &Case, dir: &Path) -> Result<Checked, String> {
+    let (r_error, warnings) = r_conditions(dir);
+    let param = read_stock_param(dir)?;
+    let result = match read_tb_options(dir) {
+        Ok(options) => predict_mod_thomp_bell(&param, &options),
+        // an LW_unit R rejects: Rust's parse gives Rust's error
+        Err(e) if e.starts_with("unit:") => e["unit:".len()..]
+            .parse::<LwUnit>()
+            .map(|_| unreachable!("parsed above")),
+        Err(e) => return Err(e),
+    };
+    if let Some(r_error) = r_error {
+        return compare_error(result, &r_error);
+    }
+    let rust = result.map_err(|e| format!("Rust fails ({e}), R does not"))?;
+    let ThompBell::FmChange(fm) = rust else {
+        return Err("Rust returns another result than FM_change's".to_owned());
+    };
+    compare_fm(&fm, dir, &warnings)
 }
