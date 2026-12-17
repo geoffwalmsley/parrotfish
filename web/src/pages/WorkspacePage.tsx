@@ -5,13 +5,17 @@
 // restructured data with the curves, and the estimates' empty state; #24 the rail's section 4 Fit,
 // the progress panel under the plot, and the results in the estimates column; #107 the same for
 // ELEFAN_SA; #108 ELEFAN, whose score surface (or K-scan) the middle column shows, with "Data and
-// curves" to go back to the data and the best cell's curves.
+// curves" to go back to the data and the best cell's curves; #129 the curves of a cell chosen on
+// the surface, in place of the best cell's (a view: the estimates stay the fit's).
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import tropfishrCommit from "../../../reference/TROPFISHR_COMMIT?raw";
 import { type Analysis, analyse, type CurvePar, type FittedCurves } from "../app/analysis";
 import { exportName } from "../app/exports";
 import {
+  cellDrawable,
+  cellPar,
+  chosenCellOf,
   clock,
   currentRun,
   type FitRun,
@@ -32,6 +36,7 @@ import { useWorkspaceStore, type WorkspaceSettings } from "../app/workspace";
 import {
   AppBar,
   Badge,
+  Button,
   ChevronRightIcon,
   downloadPlot,
   Estimates as EstimatesTable,
@@ -71,12 +76,27 @@ function fittedList(run: FitRun): string {
   return items.join(", ");
 }
 
-/** The legend's line for the curves drawn. */
+/** A chosen cell's parameters, rounded by the number rules, and its score from the package. */
+function cellList(par: CurvePar, rn: number, seasonal: boolean): string {
+  const items = [
+    `Linf ${fixed(par.Linf, 2)}`,
+    `K ${fixed(par.K, 3)}`,
+    `t_anchor ${fixed(par.tAnchor, 3)}`,
+  ];
+  if (seasonal) items.push(`C ${fixed(par.C, 2)}`, `ts ${fixed(par.ts, 2)}`);
+  return `${items.join(", ")}; Rn ${fixed(rn, 3)}`;
+}
+
+/**
+ * The legend's line for the curves drawn; `cellDrawn` when they are those of a cell chosen on
+ * `ELEFAN`'s surface, not the fit's.
+ */
 function curvesLabel(
   analysis: Analysis,
   run: FitRun | null,
   seasonal: boolean,
   fitting: boolean,
+  cellDrawn: boolean,
 ): string | null {
   if (fitting || !analysis.par || !analysis.fit) return null;
   if (analysis.curves === "fitted" && run) {
@@ -86,7 +106,12 @@ function curvesLabel(
         : run.method === "ELEFAN"
           ? ` (stopped after ${grouped(run.stoppedAt)} cells)`
           : ` (stopped at ${unitOf(run)} ${run.stoppedAt})`;
-    const best = run.method === "ELEFAN" ? ", the best cell" : "";
+    if (cellDrawn && run.method === "ELEFAN") {
+      const what = run.options.linfFix !== null ? "K" : "cell";
+      return `Fitted${stopped}, a ${what} you chose: ${cellList(analysis.par, analysis.fit.fESP, seasonalOf(run))}`;
+    }
+    const best =
+      run.method === "ELEFAN" ? `, the best ${run.options.linfFix !== null ? "K" : "cell"}` : "";
     return `Fitted${stopped}${best}: ${fittedList(run)}`;
   }
   return `Entered curves: ${parList(analysis.par, seasonal)}`;
@@ -141,8 +166,11 @@ function surfaceSubtitle(run: RsaRun): ReactNode {
   );
 }
 
-/** The surface's text summary for screen readers (DESIGN.md, "Rules for every plot"). */
-function surfaceLabel(run: RsaRun): string {
+/**
+ * The surface's text summary for screen readers (DESIGN.md, "Rules for every plot"); `chosen`
+ * is the cell whose curves are drawn in place of the best cell's, and `rn` its score.
+ */
+function surfaceLabel(run: RsaRun, chosen: [number, number] | null, rn: number | null): string {
   const [rows, cols] = run.fit.scoreMat.shape;
   const f = run.fit;
   const ks = `${rows} values of K, ${fixed(f.ks[0] as number, 3)} to ${fixed(f.ks[rows - 1] as number, 3)} on a log scale`;
@@ -154,7 +182,12 @@ function surfaceLabel(run: RsaRun): string {
     run.stoppedAt !== null
       ? ` Stopped after ${grouped(run.stoppedAt)} of ${grouped(run.nCells)} cells.`
       : "";
-  return `${what}; MA ${run.options.ma}.${stopped} The best: Linf ${fixed(f.Linf, 2)}, K ${fixed(f.K, 3)}, t_anchor ${fixed(f.tAnchor, 3)}, Rn ${fixed(f.RnMax, 3)}. The table lists every score.`;
+  let drawn = "";
+  if (chosen) {
+    const par = cellPar(run, chosen);
+    drawn = ` Chosen, and drawn on Data and curves: Linf ${fixed(par.Linf, 2)}, K ${fixed(par.K, 3)}, t_anchor ${fixed(par.tAnchor, 3)}${rn === null ? "" : `, Rn ${fixed(rn, 3)}`}.`;
+  }
+  return `${what}; MA ${run.options.ma}.${stopped} The best: Linf ${fixed(f.Linf, 2)}, K ${fixed(f.K, 3)}, t_anchor ${fixed(f.tAnchor, 3)}, Rn ${fixed(f.RnMax, 3)}.${drawn} The table lists every score, and chooses the one whose curves are drawn.`;
 }
 
 function EstimatesEmpty({ analysis }: { analysis: Analysis | null }) {
@@ -443,16 +476,38 @@ function Workspace({ data }: { data: LoadedData }) {
   const rsa: RsaRun | null = run?.method === "ELEFAN" && !fitting ? run : null;
   const view = rsa && viewOf?.run === rsa.id ? viewOf.view : "surface";
   const showSurface = rsa !== null && view === "surface";
+  // A cell chosen on the surface (#129): its curves are drawn in place of the best cell's. A
+  // view, not an estimate: the estimates, the exports and the run list stay the fit's.
+  const cell = useFitStore((s) => s.cell);
+  const chooseCell = useFitStore((s) => s.chooseCell);
+  const chosen = useMemo(() => chosenCellOf(run, cell), [run, cell]);
+  const canChoose = useMemo(
+    () => (rsa ? (i: number, j: number) => cellDrawable(rsa.fit, i, j) : () => false),
+    [rsa],
+  );
+  const choose = (at: [number, number] | null) => {
+    if (!rsa || (at && !cellDrawable(rsa.fit, at[0], at[1]))) return;
+    chooseCell(rsa.id, at);
+    // Its curves are the ones to draw, whatever section 3 showed.
+    if (curveSource !== "fitted") set({ curveSource: "fitted" });
+  };
   const viewToggle = rsa ? (
-    <Segmented
-      label="View"
-      value={view}
-      onChange={(v) => setViewOf({ run: rsa.id, view: v })}
-      options={[
-        { value: "surface", label: "Surface" },
-        { value: "data", label: "Data and curves" },
-      ]}
-    />
+    <>
+      <Segmented
+        label="View"
+        value={view}
+        onChange={(v) => setViewOf({ run: rsa.id, view: v })}
+        options={[
+          { value: "surface", label: "Surface" },
+          { value: "data", label: "Data and curves" },
+        ]}
+      />
+      {chosen ? (
+        <Button size="sm" onClick={() => choose(null)}>
+          Back to the best {rsa.options.linfFix !== null ? "K" : "cell"}
+        </Button>
+      ) : null}
+    </>
   ) : null;
 
   // Live, no Apply: the numbers follow the settings 150 ms after the last change.
@@ -463,18 +518,21 @@ function Workspace({ data }: { data: LoadedData }) {
     () =>
       run
         ? {
-            par: {
-              Linf: run.fit.Linf,
-              K: run.fit.K,
-              tAnchor: run.fit.tAnchor,
-              C: run.fit.C,
-              ts: run.fit.ts,
-            },
+            par:
+              chosen && run.method === "ELEFAN"
+                ? cellPar(run, chosen)
+                : {
+                    Linf: run.fit.Linf,
+                    K: run.fit.K,
+                    tAnchor: run.fit.tAnchor,
+                    C: run.fit.C,
+                    ts: run.fit.ts,
+                  },
             ma: run.options.ma,
             addlSqrt: run.options.addlSqrt,
           }
         : null,
-    [run],
+    [run, chosen],
   );
   const analysis = useMemo(
     () => (pf ? analyse(pf, data, settings, fitted) : null),
@@ -495,6 +553,10 @@ function Workspace({ data }: { data: LoadedData }) {
   useEffect(() => {
     if (!run && curveSource === "fitted") set({ curveSource: "none" });
   }, [run, curveSource, set]);
+  // A chosen cell is the Fitted curves' cell: None or Entered in section 3 lets it go.
+  useEffect(() => {
+    if (cell && curveSource !== "fitted") chooseCell(cell.run, null);
+  }, [cell, curveSource, chooseCell]);
   // Escape stops a running fit, keeping the result so far, as Stop does.
   useEffect(() => {
     if (!fitting) return;
@@ -521,7 +583,12 @@ function Workspace({ data }: { data: LoadedData }) {
     );
   if (analysis?.curves === "entered" && analysis.fit && subtitle && !fitting)
     subtitle = <>{subtitle}, with the curves you entered</>;
-  const legend = analysis ? curvesLabel(analysis, run, entered.seasonal, fitting) : null;
+  // The curves drawn are the chosen cell's once the analysis is of its parameters; its `Rn` is
+  // then `lfqFitCurves`' at them.
+  const cellDrawn =
+    chosen !== null && analysis?.curves === "fitted" && analysis.par === fitted?.par;
+  const chosenRn = cellDrawn ? (analysis.fit?.fESP ?? null) : null;
+  const legend = analysis ? curvesLabel(analysis, run, entered.seasonal, fitting, cellDrawn) : null;
 
   let plot: ReactNode;
   if (error) {
@@ -543,9 +610,13 @@ function Workspace({ data }: { data: LoadedData }) {
         kscan={rsa.options.linfFix !== null}
         unit={data.unit}
         fileBase={exportName(rsa)}
-        label={surfaceLabel(rsa)}
+        label={surfaceLabel(rsa, chosen, chosenRn)}
         stopped={rsa.stoppedAt !== null}
         toolbarStart={viewToggle}
+        chosen={chosen}
+        chosenRn={chosenRn}
+        canChoose={canChoose}
+        onChoose={choose}
         table={surfaceTable}
         onTable={setSurfaceTable}
         onPlotElement={(el) => {

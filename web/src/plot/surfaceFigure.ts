@@ -1,9 +1,9 @@
-// ELEFAN's score surface and K-scan (DESIGN.md, "Plots"; board docs/design/surface.html; #108):
-// TropFishR's `image()` of `score_mat` over `Linf` and `K` as a viridis heatmap in nine steps,
-// `K` on a log axis, the best cell marked ✕; with `Linf_fix`, the K-scan, `Rn` over `K` as a
-// line. The scores, the grid, each cell's `t_anchor` and the best cell are the package's
-// (`RsaFit`); this only places them (the axes, the scale's nine steps, the ticks) and writes
-// their hover text.
+// ELEFAN's score surface and K-scan (DESIGN.md, "Plots"; board docs/design/surface.html; #108,
+// #129): TropFishR's `image()` of `score_mat` over `Linf` and `K` as a viridis heatmap in nine
+// steps, `K` on a log axis, the best cell marked ✕ and a cell chosen marked ◇; with `Linf_fix`,
+// the K-scan, `Rn` over `K` as a line. The scores, the grid, each cell's `t_anchor` and the best
+// cell are the package's (`RsaFit`); this only places them (the axes, the scale's nine steps,
+// the ticks) and writes their hover text.
 
 import type { Matrix, RsaFit } from "parrotfish-wasm";
 import { fixed } from "../app/format";
@@ -129,16 +129,30 @@ function rangeOf(edges: readonly number[] | undefined, log: boolean) {
   return { range, autorange: false as const };
 }
 
-/** The surface over `Linf` and `K`, or the K-scan when the fit has `Linf_fix`. */
+/**
+ * The trace of the cells in a figure, which a click chooses from: its points are the cells, by
+ * `[row, column]` in the surface and by row in the K-scan. The marks' traces take no pointer.
+ */
+export const CELLS_TRACE = 0;
+
+// Both figures' axes are fixed (`fixedrange`), as the data's plot's are (`lfqTraces`): a click
+// chooses a cell, so a drag does not zoom, and two quick clicks are not Plotly's double click,
+// which would zoom the surface out to its autorange and redraw it under the second click (#129).
+
+/**
+ * The surface over `Linf` and `K`, or the K-scan when the fit has `Linf_fix`; `chosen` is the
+ * cell whose curves are drawn in place of the best cell's, `[row, column]`, marked ◇.
+ */
 export function surfaceFigure(
   fit: SurfaceFit,
-  options: { kscan: boolean; unit: string },
+  options: { kscan: boolean; unit: string; chosen?: readonly [number, number] | null },
   t: TokenReader,
 ): SurfaceFigure {
   const [rows, cols] = fit.scoreMat.shape;
   const ks = Array.from(fit.ks);
   const linfs = Array.from(fit.linfs);
   const [bi, bj] = fit.best;
+  const chosen = options.chosen ?? null;
   const muted = { size: 12, color: t("--color-text-muted") };
   /** NaN (a cell not scored, after Stop) is a gap. */
   const score = (i: number, j: number) => {
@@ -171,11 +185,28 @@ export function surfaceFigure(
           },
           hoverinfo: "skip",
         },
+        ...(chosen
+          ? [
+              {
+                type: "scatter" as const,
+                mode: "markers" as const,
+                x: [ks[chosen[0]] as number],
+                y: [score(chosen[0], 0)],
+                marker: {
+                  symbol: "diamond-open" as const,
+                  size: 15,
+                  color: t("--color-text"),
+                  line: { width: 2 },
+                },
+                hoverinfo: "skip" as const,
+              },
+            ]
+          : []),
       ],
       layout: {
         margin: { l: 56, r: 14, t: 10, b: 46 },
-        xaxis: kAxis(ks, muted),
-        yaxis: { title: { text: "Rn", font: muted }, rangemode: "tozero" },
+        xaxis: { ...kAxis(ks, muted), fixedrange: true },
+        yaxis: { title: { text: "Rn", font: muted }, rangemode: "tozero", fixedrange: true },
       },
     };
   }
@@ -233,14 +264,32 @@ export function surfaceFigure(
         marker: { symbol: "x-thin", size: 12, line: { color: BEST_CELL.mark, width: 2.5 } },
         hoverinfo: "skip",
       },
+      // The cell chosen: a diamond in the best cell's white, on its dark halo.
+      ...(chosen
+        ? [4.5, 2].map((width, layer) => ({
+            type: "scatter" as const,
+            mode: "markers" as const,
+            x: [linfs[chosen[1]] as number],
+            y: [ks[chosen[0]] as number],
+            marker: {
+              symbol: "diamond-open" as const,
+              size: 15,
+              opacity: layer === 0 ? 0.6 : 1,
+              color: layer === 0 ? BEST_CELL.halo : BEST_CELL.mark,
+              line: { width },
+            },
+            hoverinfo: "skip" as const,
+          }))
+        : []),
     ],
     layout: {
       margin: { l: 56, r: 14, t: 10, b: 46 },
       xaxis: {
         title: { text: `Linf (${options.unit})`, font: muted },
         ...rangeOf(linfEdges, false),
+        fixedrange: true,
       },
-      yaxis: { ...kAxis(ks, muted), showgrid: false, ...rangeOf(kEdges, true) },
+      yaxis: { ...kAxis(ks, muted), showgrid: false, ...rangeOf(kEdges, true), fixedrange: true },
     },
   };
 }

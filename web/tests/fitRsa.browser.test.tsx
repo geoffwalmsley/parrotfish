@@ -174,7 +174,7 @@ test("R's ELEFAN example through a bin: score_mat and the estimates, the surface
   expect(text()).toContain("Score Rn of the best curves in each cell (viridis, 9 steps)");
   expect(text()).toContain("the best cell");
   expect(text()).toContain("parrotfish uses a perceptual scale");
-  expect(text()).not.toContain("Click a cell"); // #129
+  expect(text()).toContain("Click a cell to draw its curves.");
 
   // The estimates, the run list and the calls.
   const estimates = document.querySelector("table caption")?.closest("table");
@@ -206,7 +206,9 @@ test("R's ELEFAN example through a bin: score_mat and the estimates, the surface
   expect(run.fit.best).toEqual([run.fit.kNames.indexOf("0.57"), 9]);
   expect(table.rows[bi + 1]?.cells[0]?.textContent).toBe(fixed(run.fit.ks[bi] as number, 3));
   expect(table.rows[bi + 1]?.cells[10]?.textContent).toContain("0.318");
-  expect(table.rows[bi + 1]?.cells[10]?.textContent).toContain(", the best");
+  expect(
+    table.rows[bi + 1]?.cells[10]?.querySelector("button")?.getAttribute("aria-label"),
+  ).toContain(", the best");
   expect(table.rows[1]?.cells[1]?.textContent).toBe("0.001");
   // Its CSV is R's score_mat.csv: the same names, the same numbers.
   const csv = surfaceCsv(run.fit).trim().split("\n");
