@@ -25,6 +25,7 @@ results or behaviour.
 | `catchCurve` | `parrotfish_core::mortality::catch_curve`, `catch_curve_age` | Ported: the length-converted and cumulative catch curves, `reg_int`, `reg_num`, `auto`, `catch_columns`, `binSize` (`rebinCatch`), the selection ogive and its warning, `FM`; the age-based, cumulative and constant-parameter-system catch curves of age data (#51), with the selection ogive (#81); `boot` below (not `identify()`, the plot) | 85/85 reference cases (4977 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `lm(y ~ x)`, `summary.lm` (R's stats) | `parrotfish_core::rstats::lm_line` | Ported for a straight line: LINPACK's QR with R's pivoting, the reference BLAS | Through `catchCurve`'s cases; fits bit-identical to R with the reference BLAS |
 | `pt`, `qt`, `pbeta` (R's stats) | `parrotfish_core::rstats::pt`, `qt`, `pbeta` | Ported with every argument (`lower.tail`, `log.p`, any `df`): `pbeta` is TOMS 708's `bratio` (`toms708.c`) | 21/21 reference cases (19175 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
+| `smooth.spline(x, y, spar = )` and `predict()` of it (R's stats) | `parrotfish_core::rstats::smooth_spline`, `SmoothSpline::predict` | Ported for a given `spar`: default weights, R's own knots (`.nknots.smspl`), ties in `x`, the leverages, `df` and the criteria, every `deriv`, R's stops (not the search for `spar`, `w`, `df`, `lambda`, `cv = TRUE`, `all.knots`, `nknots`); #122 will call it for `predict_mod`'s Thompson and Bell reference points | 59/59 reference cases (142438 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
 | `lfqFitCurves` | `parrotfish_core::elefan::FitCurvesData::fit`, `score`, `lfq_fit_curves` | Ported, without plotting (`draw`) | 38/38 reference cases (659 parameter sets); every cell hit identical to R; every score, length and relative age bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `GA::ga()` (GA 3.2.5, real-valued, default operators) | `parrotfish_core::ga::ga` | Ported: what `ELEFAN_GA` uses (no binary or permutation types, `suggestions`, `optim`, `parallel`); `ga_parallel` evaluates each generation in parallel with the same results | Four whole runs in `rrandom` (above) and every `ELEFAN_GA` case: populations, solutions and generator state bit-identical to R |
 | `ELEFAN_GA` | `parrotfish_core::elefan::elefan_ga`, `elefan_ga_with_rng` | Ported, with `parallel = FALSE` and without plots | 21/21 reference cases: estimates, bounds, solutions, last population and generator state bit-identical to R; `Rn_max`, `phiL` and the fitness per generation bit-identical too |
@@ -119,8 +120,10 @@ crates/
       gamma.rs                gammafn, lgammafn, lbeta, lgamma1p, stirlerr, bd0; glibc's lgamma
       normal.rs               pnorm, qnorm, dnorm (pnorm.c, qnorm.c, dnorm.c)
       fft.rs                  fft() of vectors and arrays with power-of-two dimensions (fourier.c, fft.c: Singleton's mixed-radix transform)
-      blas.rs                 the reference BLAS routines lm() calls (ddot, daxpy, dscal, dnrm2)
+      blas.rs                 the reference BLAS routines lm() and smooth.spline() call (ddot, daxpy, dscal, dnrm2)
       quantile.rs             median, quantile(type = 7)
+      smooth_spline.rs        smooth_spline, SmoothSpline, SmoothSplineFit, nknots_smspl: smooth.spline(x, y, spar = ) and predict() of it (smspline.R)
+      sbart.rs                the C and Fortran under smooth.spline (sbart.c, sgram, stxwx, sslvrg, sinerp, bsplvd, bvalue, interv, LINPACK's dpbfa and dpbsl)
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
       age.rs                  age_at_length (VBGF.R, L = L)
@@ -164,6 +167,7 @@ crates/
     tests/parity/vpa.rs       the vpa family's comparison
     tests/parity/lfqraise.rs  the lfqraise family's comparison, and the raising table of the vpa cases with landings
     tests/parity/prediction.rs  the predictmod_ypr family's comparison
+    tests/parity/smoothspline.rs  the smoothspline family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -264,7 +268,8 @@ stochastic method draw), `ga` (the GA package's genetic algorithm, which `ELEFAN
 `ELEFAN_GA_boot` run), `gensa` (GenSA's simulated annealing, which `ELEFAN_SA`
 and `ELEFAN_SA_boot` run), `roptim` (R's optimisers), `rformat` (R's conversions
 between numbers and strings), `rstats` (R's `lm()`, `pt()`, `qt()` and `pbeta()`, for the catch curve and later
-regressions, and `median()` and `quantile()`), `rlinalg` (R's matrix arithmetic) and `ks` (the
+regressions, `median()` and `quantile()`, and `smooth.spline()`, for Thompson and Bell's
+reference points), `rlinalg` (R's matrix arithmetic) and `ks` (the
 kernel density of every bootstrap summary: `ELEFAN_SA_boot` and the catch curve's `boot` will
 call it too). `ga` is a port of a package TropFishR imports, not of a
 TropFishR method, and more than one method uses it, so it sits at the root, not in `elefan`.
@@ -4198,7 +4203,8 @@ through Python (#134, measured 2026-12-17).
 knife-edge selection), `ypr_sel` (`R/ypr_sel.R`, a selection ogive) and `lwUnitA` (`R/VPA.R`):
 Beverton and Holt's yield and biomass per recruit for each fishing mortality and each length or
 age at first capture, the reference points of each, and the state at the current exploitation.
-Thompson and Bell (`type = "ThompBell"`) is not ported yet (#120, #121, #122), nor `boot`
+Thompson and Bell (`type = "ThompBell"`) is not ported yet (#120, #122; the `smooth.spline()`
+its reference points come from is, #121: see "smooth.spline"), nor `boot`
 (`predict_mod_boot`, #124), the plot, the progress bar and the printed messages.
 
 | R | Rust | Meaning |
@@ -4381,6 +4387,172 @@ not 29 and an interpolation), and at `ceiling(index)`, and `(1 - h) * qs + h * x
 value exactly). `bootSummary` drops NA first (`na.rm = TRUE`), `bootUniSummary` (`catchCurve(boot
 = )`) every value that is not finite.
 
+### smooth.spline
+
+`smooth_spline(x, y, spar)` ports `smooth.spline(x, y, spar = spar)`, and
+`SmoothSpline::predict(x, deriv)` `predict()` of it (R 4.6.1,
+`src/library/stats/R/smspline.R`: `.nknots.smspl`, line 19; `smooth.spline`, line 38;
+`predict.smooth.spline`, line 329; `predict.smooth.spline.fit`, line 341). `predict_mod`'s
+Thompson and Bell model takes its reference points from such splines (`R/predict_mod.R`, lines
+760-767 at the pinned commit): `smooth.spline(x = FM_change, y = ..., spar = 0.4)` of the
+yield, the biomass and the spawning potential ratio, then `predict(spl, x)` and `predict(spl, x,
+deriv = 1)` at `seq(0, max(FM_change), length.out = 500)`. #122 will call the port; nothing
+does yet. The C and Fortran under it (`src/library/stats/src/`: `qsbart.f`, `sbart.c`,
+`sgram.f`, `stxwx.f`, `sslvrg.f`, `sinerp.f`, `bsplvd.f`, `bvalue.f`, `bvalus.f`;
+`src/appl/`: `interv.c`, `dpbfa.f`, `dpbsl.f`) are in `rstats/sbart.rs` (crate-private),
+routine by routine, with the Fortran's names, 1-based indices and order of operations.
+
+Ported: a given `spar`, no weights, R's own knots (`all.knots = FALSE`, `nknots =
+.nknots.smspl`), the generalised cross-validation criterion (`cv = FALSE`), `penalty = 1`,
+`df.offset = 0`, and every `deriv`. Not ported: the search for `spar` (when none of `spar`,
+`df` and `lambda` is given: `sbart.c`'s golden-section loop, and `sslvrg`'s criteria for `cv =
+TRUE` and for a given `df`), `w`, `lambda`, `all.knots`, `nknots`, `tol` and `control.spar`
+given, `keep.stuff`, and `predict()` without `x`.
+
+| R (`smooth.spline` object) | Rust (`SmoothSpline`) | Meaning |
+| --- | --- | --- |
+| `x`, `w`, `yin` | `x`, `w`, `yin` | The unique `x`, sorted; the number of observations at each; the mean of their `y` |
+| `y`, `lev` | `y`, `lev` | The fitted values and the leverages at the unique `x` |
+| `n`, `tol` | `n`, `tol` | The number of observations; `1e-6 * IQR(x)` |
+| `df`, `lambda`, `ratio`, `spar` | `df`, `lambda`, `ratio`, `spar` | `sum(lev)`; the penalty's weight `ratio * 256^(3 spar - 1)`; `tr(X'WX) / tr(SIGMA)`; `spar` as given |
+| `cv.crit`, `pen.crit`, `crit` | `cv_crit`, `pen_crit`, `crit` | The GCV score of the observations, the weighted residual sum of squares, and the Fortran's GCV score of the unique points |
+| `iparms[["errorI"]]` | `ier` (`Option<usize>`) | LINPACK's `info` where the factorisation failed with `spar >= 0.5` (R warns); `None` for R's `NA` |
+| `fit` (`knot`, `nk`, `min`, `range`, `coef`) | `fit`: `SmoothSplineFit`, with getters of the same names | The knots on `x` scaled to `[0, 1]`, the number of coefficients, the smallest `x`, the range of `x`, the B-spline coefficients |
+| `predict(spl, x, deriv)$y` | `SmoothSpline::predict`, `SmoothSplineFit::predict` | The spline's value or derivative at `x` |
+| `.nknots.smspl(n)` | `nknots_smspl` | The number of inner knots for `n` unique `x` |
+
+Not kept: `data`, `no.weights`, `cv`, `auxM`, `call`, and the other `iparms` (`icrit` 1,
+`ispar` 1, `iter`).
+
+1. Lines 57-61: `xy.coords(x, y)` stops for lengths that differ; any `x` or `y` that is not
+   finite stops. For `y = NULL`, `xy.coords` takes the index 1, 2, ... as `x` and the vector as
+   `y`: the caller passes those (`predict_mod` does it for data without `SPR`).
+2. Lines 42 and 76: `tol = 1e-6 * IQR(x)` (`quantile(type = 7)`, `rstats::quantile`), which
+   must be positive and finite.
+3. Lines 78-84: `xx <- round((x - mean(x))/tol)` (R's `mean()`, `rnum::mean`; halves to even).
+   The observations are ordered by `x` when they are not already (`sort.list`, stable), and a
+   new point starts where `xx` rises: `ux` is the first `x` of each. Fewer than four stop.
+4. Lines 86-105: without ties `wbar = 1` and `ybar = y`, in the order of `ux`. With ties, per
+   unique `x` and in the data's order, the count, `sum(y)` and `sum(y^2)` (R's `sum()`,
+   `rnum::sum`); `ybar = sum(y)/wbar`. `yssw = sum(sum(y^2) - wbar * ybar^2)` is what the ties
+   add to the residual sum of squares.
+5. Lines 113-148: `xbar = (ux - ux[1])/r.ux`. The knots are `xbar[1]` three times, `xbar[seq.int(1,
+   nx, length.out = nknots)]`, and `xbar[nx]` three times, with `nknots = .nknots.smspl(nx)`:
+   `nx` below 50, then `trunc()` of a count that grows with `log2`: `2^(a1 + (a2 - a1) (n -
+   50)/150)` below 200 (`a1 = log2(50)`, `a2 = log2(100)`), the like from 100 to 140 knots
+   below 800 and from 140 to 200 below 3200, and `200 + (n - 3200)^0.2` from there
+   (`rnum::pow`, `CMath::c_log2`). `nk = nknots + 2` coefficients.
+6. Line 184: `.Fortran(C_rbart, ...)`, which checks that `xbar`, `ybar`, `yssw` and `spar` are
+   finite, then `sbart` with `ispar = 1` and `icrit = 1`:
+   - `ws = sqrt(ws)` for the weights above 0;
+   - `sgram`: the banded penalty matrix `SIGMA` (`sg0` to `sg3`), the integrals of the products
+     of the B-splines' second derivatives (`bsplvd` with `nderiv = 3`, on `bsplvb`);
+   - `stxwx`: the banded `X'WX` (`hs0` to `hs3`) and `X'Wz` (`xwy`), from `bsplvd` at each
+     `x`;
+   - `ratio = t1/t2`, the sums of `hs0` and `sg0` over the coefficients 3 to `nk - 3`, and
+     `lambda = ratio * R_pow(16., spar * 6. - 2.)` (`rnum::pow`);
+   - `sslvrg`, once: `abd = hs + lambda * sg`, LINPACK's `dpbfa` (the banded Cholesky
+     factorisation; the reference BLAS's `ddot`), `dpbsl` (the coefficients; `ddot` and
+     `daxpy`, `rstats::blas`), `bvalue` at each `xbar` (the fitted values), `sinerp` (the
+     elements of the inverse inside the band), the leverages from them and `bsplvd`, and `crit
+     = (rss/sumw) / (1 - (dofoff + penalt * df)/sumw)^2` with `rss = ssw + sum(((y - sz)
+     w)^2)`.
+7. Lines 209-226: `df = sum(lev)`; a NaN stops. Where `dpbfa` failed (`ier > 0`), a `spar`
+   below 0.5 stops, and one of 0.5 or more warns (reproduced behaviour 5).
+8. Lines 227-249: `cv.crit = mean(r^2) / (1 - df/n)^2` with `r = y - ty[ox]`, the residuals of
+   the observations (`rnum::mean`); `pen.crit = sum(wbar * (ybar - ty)^2)`.
+
+`predict.smooth.spline.fit` (lines 341-382): `xs = (x - min)/range`; inside `[0, 1]`
+`bvalus` calls `bvalue(knot, coef, nk, 4, xs, deriv)`, which finds the knot interval with
+`interv`, differences the coefficients `deriv` times and evaluates what is left (de Boor's
+`BVALUE`). Outside, for `deriv = 0`,
+`end.object + end.slopes * xs` on the left and `end.object + end.slopes * (xs - 1)` on the
+right, the value and the slope at that end of the data (`Recall(object, xrange)` and
+`Recall(object, xrange, 1)$y * range`); for `deriv = 1` the end slope; for more, 0. A
+derivative is then divided by `range^deriv` (`rnum::pow`).
+
+#### R behaviour reproduced on purpose
+
+1. **Ties are judged on `round((x - mean(x))/tol)`**, not on `x`: `x` within `1e-6 * IQR(x)`
+   of each other are one point when they round alike, the point's `x` is the smallest of them
+   and its `y` their mean (`ss_ties_tol`, `ss_ties_exact`, `ss_ties_fm`). `-0` and `0` are
+   one `x`, and `sort.list` keeps them in the data's order (`ss_ties_zero_sign`).
+2. **`tol` is checked before the unique `x` are counted**: a constant `x`, a single point, no
+   point, and `x` with more than three quarters of the values equal (`IQR(x) = 0`) all stop on
+   `tol` ("'tol' must be strictly positive and finite"), not on the count (`ss_constant_x`,
+   `ss_one_point`, `ss_empty`, `ss_iqr_zero`). A constant `y`, or zeros, is fitted
+   (`ss_constant_y`, `ss_zero_y`).
+3. **50 unique `x` take 49 knots, and 200 take 99**: `2^log2(50)` is 49.999999999999986 and
+   `2^log2(100)` 99.99999999999997 before `trunc()` (`ss_n50`: `nk` is 51, as for `ss_n49`;
+   `ss_shrimps_ypr`, with `FM_change = seq(0.1, 20, 0.1)`: `nk` is 101). The subscripts
+   `seq.int(1, nx, length.out = nknots)` are truncated, not rounded, by `[`.
+4. **`.Fortran`'s check comes before any arithmetic of the Fortran**: R stops with "NA/NaN/Inf
+   in foreign function call (arg N)" for the first argument that is not finite, in the order
+   of the call: `xbar` (3; the range of `x` overflows, `ss_range_overflow`), `ybar` (4;
+   `ss_ybar_overflow`), `yssw` (6; a `y^2` overflows, `ss_yssw_overflow`), `spar` (15;
+   `ss_spar_na`, `ss_spar_inf`).
+5. **A `spar` too large does not stop below the overflow**: where `dpbfa` fails with `spar >=
+   0.5` R warns ("smoothing parameter value too large", "setting df = 1  __use with care!__"),
+   sets the fitted values to `mean(y)` and `df` to 1, and leaves `lev` and `crit` at 0 and the
+   coefficients unsolved (`X'Wy`), which `predict()` then evaluates (`ss_spar_large_df1`, `spar
+   = 10`; `SmoothSpline::ier`). With `spar` below 0.5 it stops ("smoothing parameter value too
+   small", `ss_spar_small_stop`). A `spar` for which `lambda` overflows gives NaN leverages,
+   and R stops on those first ("NA lev[]; probably smoothing parameter 'spar' way too large!",
+   `ss_spar_na_lev`).
+6. **`sgram` takes 0.3330 for 1/3** in the integral of the product of two linear pieces
+   (`sgram.f`, `yw2(ii)*yw2(jj)*0.3330d0`), so `SIGMA`, and with it `lambda` and every fitted
+   value, is not the exact penalty matrix.
+7. **The leverage of the last point is taken just inside the knots**: `sslvrg` evaluates the
+   B-splines at `knot(nk+1) - 1e-11` for an `x` at or beyond the last knot (`mflag = 1`), not at
+   the knot. `stxwx` instead tests `x <= xknot(ileft) + 1e-10` and keeps the `x`.
+8. **`bvalue` and `bsplvb` keep state between calls** (`data i/1/`; `save j, deltal, deltar`):
+   `interv` starts from the last interval, and `bsplvb` with `index = 2` goes on from the last
+   call's order. The Rust passes that state (`Bsplvb`, `bvalue`'s `i`); the results do not
+   depend on where `interv` starts.
+9. **`predict()` at the right end takes the last interval**: for `xs` equal to the last knot,
+   `bvalue` takes `i = n` without calling `interv`, and gives the value (and the derivatives
+   from the left) there, not the 0 of a point outside the knots.
+10. **Outside the data the spline is a straight line, and its derivatives are constants**: the
+    second and higher derivatives are 0 there, though the spline's own second derivative at
+    the ends is not (2.96 and 0.49 in `ss_predict_outside`, whose yield is of the order of
+    100). An infinite `x` gives an infinite value,
+    or NaN where the end slope is 0. `deriv` of 4 or more gives 0 inside too (`bvalue`: `jderiv
+    >= k`).
+11. **`predict()` at a missing `x` stops**, with one of two messages: "vector size cannot be
+    NA" when another `x` is inside the data (`.Fortran`'s `n = sum(interp)` is NA,
+    `ss_predict_nan`), "missing value where TRUE/FALSE needed" otherwise (`if(any(interp))`,
+    `ss_predict_nan_only`, `ss_predict_na_outside`). Rust has one error for both
+    (`SmoothSplinePredictMissing`). No `x` gives no value (`ss_predict_empty`).
+
+#### Parity
+
+59 cases (`reference/cases/smoothspline.csv`): `predict_mod`'s own splines for the two
+Thompson and Bell `@examples` (the shrimps' yield and biomass per recruit on 200 fishing
+mortalities, and the `y = NULL` spline their missing `SPR` gives; the hake's, with its all-NaN
+`SPR`, with `Lmat` and `wmat`, and with a selection ogive), `spar` from -1.5 to 3 and the
+values where R warns or stops, ties (exact, within `tol`, of opposite zeros, as repeated
+fishing mortalities), unsorted `x`, 49, 50, 250, 1000 and 3300 unique `x` (each branch of
+`.nknots.smspl`), four points, a straight line, constant and zero `y`, each of R's stops, and
+`predict()` outside the data, in reverse order, at NaN and at no point. Each fit is compared
+in full (the unique `x`, weights, means, fitted values, leverages, every scalar, the knots and
+the coefficients), and `predict()` for `deriv` 0 to 4 at 500 points (`predict_mod`'s, or the
+case's own). The counts (`n`, the unique `x`, `nk`), `errorI`, whether R warns and R's errors
+are `EXACT`; the rest is `CLOSE`. Every value (142438) is bit-identical to R on x86_64 Linux
+(`rust:1.97.1-bookworm` in Docker, as CI) and aarch64 macOS (measured 2026-12-17). The port
+calls the maths library only for the number of knots of 50 or more unique `x` (`log2`, `pow`),
+for `lambda` (`pow`) and for `range^deriv` (`pow`), through `rnum`; the rest is `+ - * /` and
+`sqrt`.
+
+Checked that the comparison can fail (2026-12-17): `sgram` with 1/3 for its 0.3330 fails the
+41 cases that fit (`lambda` of `ss_line` 0.0010185 for R's 0.0010213), and `sslvrg` with the
+last point's leverage taken at the knot fails 39 of them (the last `lev` and `df`, from about
+the tenth significant digit).
+
+Unit tests (`rstats::smooth_spline`, `rstats::sbart`): a straight line is fitted exactly, the
+cubic B-splines on uniform knots by hand, `bvalue` of constants and lines, `interv` from every
+start, `dpbfa` and `dpbsl` on a band matrix factored by hand, ties, each of R's stops in R's
+order, the warning's fit, the extrapolation, and `.nknots.smspl` against R at 15 sizes.
+
 ## Performance
 
 #14 made the fits fast without changing a result: every value of the parity summary is the
@@ -4511,7 +4683,8 @@ come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeard
 `bootunisummary`, `selectogive`, `zbevertonholt`, `powellwetherall`, `vpa`, `predictmod_ypr`,
 `lfqraise`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
-`as.character()` and `as.numeric()` of doubles): a cases
+`as.character()` and `as.numeric()` of doubles, `smoothspline` for R's `smooth.spline()` and
+`predict()` of it): a cases
 file `reference/cases/<family>.csv` with the function's arguments as columns, a runner in
 `RUNNERS` of `reference/r/run_reference.R`, and outputs in `reference/output/<family>/<case>/`.
 R writes the inputs it used next to its results (the data, the `param` list, the ages and
@@ -4542,8 +4715,8 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place) | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -4612,7 +4785,9 @@ R's half-to-even `round()` 5 and 7. In `bootSummary`'s binned density, placing `
 counts from `L` instead of `round(N/2) + 1` fails `bootsummary_binned3`. In `VPA`, taking
 `exp((F + M) * dt)` in the old length-based algorithm fails `vpa_hake_old` and
 `vpa_hake_old_noplus`. In `lfqRaise`, sorting the years the other way fails 5 of the 38
-`lfqraise` cases and `vpa_landings_two_years_by_year`.
+`lfqraise` cases and `vpa_landings_two_years_by_year`. In `smooth.spline`, 1/3 for `sgram`'s
+0.3330 fails the 41 of the 59 `smoothspline` cases that fit, and the last point's leverage
+taken at the knot 39 (see "smooth.spline", "Parity").
 
 `KDE` is not `CLOSE` because the bandwidth comes from a BFGS search over a function computed
 with eigen and singular value decompositions that are not LAPACK's (see "Kernel density" under
@@ -4748,7 +4923,7 @@ processor without FMA) they call the port. The port costs 2.2 to 2.9 times the C
 in `elefan_rsa` and `score_50` on x86_64 (emulated, see "Benchmarks"), where `mul_add` calls
 `fma()` without the `fma` target feature, so R's platform keeps its C library. Since #103 every
 C maths call of `parrotfish_core` goes through them: `rstats` (`toms708`, `t_dist`, `normal`,
-`gamma`, `fft`), `mortality` (`catch_curve`, `empirical`), `ks`, `kernsmooth`, `rlinalg`,
+`gamma`, `fft`, `smooth_spline`, `sbart`), `mortality` (`catch_curve`, `empirical`), `ks`, `kernsmooth`, `rlinalg`,
 `rformat` (`log10`), `rrandom` (`log2`), as well as the ELEFAN path, growth, GenSA, the
 selectivity, VPA and `predict_mod`. `crates/parrotfish-core/clippy.toml` forbids `f64::exp`, `ln`, `log10`,
 `log2`, `ln_1p`, `exp_m1`, `sin`, `cos`, `tan` and `powf` (`disallowed-methods`), so a new port
@@ -4819,6 +4994,7 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 13984/13984 (#111; #134: landings) |
 | `lfqRaise` | (ported after) | (ported after) | 2297/2297 (#109) | (bound after) | 2297/2297 (#134) |
 | `predict_mod(type = "ypr")` | (ported after) | 50159/50159 | 50159/50159 | not bound | not bound |
+| `smooth.spline` | (ported after) | (ported after) | 142438/142438 (#121) | not bound | not bound |
 
 Every `rrandom`, `M_empirical`, `lfqCreate`, `lfqModify`, `optimise`, `ascharacter`,
 `lfqRestructure`, `date2yeardec` and `lfqResample` value was bit-identical before #68 and still
@@ -4903,6 +5079,13 @@ bit-identical to R on aarch64 macOS where the points are. An R linked to an opti
 `rlinalg` ports the reference BLAS and LAPACK routines `bootSummary`'s kernel density reaches
 (`dgemm`, `dpotrf2`, `dpotri`, `dgetrf2`, `dtrsm`) the same way, and `var()` from `cov.c` (see
 "Kernel density").
+
+`smooth.spline()` solves its banded system with LINPACK's `dpbfa` and `dpbsl` (`src/appl/`),
+which call the BLAS's `ddot` and `daxpy` on at most three elements; `rstats::sbart` ports them
+on `rstats::blas`, and the rest of the Fortran (`sgram`, `stxwx`, `sslvrg`, `sinerp`, `bsplvd`,
+`bvalue`) as plain loops in its order. Effect: every value of the `smoothspline` cases is
+bit-identical to R on x86_64 Linux and aarch64 macOS. An R linked to an optimised BLAS could
+differ in the last bits here too.
 
 ### Kernel density
 
@@ -5044,6 +5227,12 @@ word, and `catchCurve(boot = )`'s as fields: `skip` (R's reason per resample), `
 than texts, as the core does.
 `select_ogive`'s lognormal curve warns "NaNs produced" for a negative length (`log(-1)`,
 `selectogive_lognormal_special`); `select_ogive` returns the same NaN without a warning.
+`smooth.spline` warns "smoothing parameter value too large", "setting df = 1  __use with
+care!__" where LINPACK cannot factorise the matrix for a `spar` of 0.5 or more
+(`ss_spar_large_df1`); `smooth_spline` returns the same fit with `SmoothSpline::ier` set to
+LINPACK's `info` (R's `iparms[["errorI"]]`), and the parity test checks that R warns exactly
+where it is set. `bvalue`'s `rwarn('bvalue()  mflag != 0: should never happen!')` cannot be
+reached from `predict()`, which evaluates only inside the knots.
 `VPA` is the one port that returns R's warnings and printed messages (`writeLines`) as they are
 (`Vpa::warnings`, `Vpa::messages`, with R's texts): `checkTerminal`'s, the real cohort's, the
 missing `catch_unit`'s (not given with landings), `log()`'s "NaNs produced", `max()`'s for no catch, and one
@@ -5148,6 +5337,10 @@ nonsense from:
 | `predict_mod(type = "ypr")` without `K` or `M` | `NULL` gives empty vectors, and R stops building a data frame | Not representable: `f64` |
 | `predict_mod(type = "ypr")`'s `tc`, `Lc` in `param` as vectors, other elements under partial names (`$` matches `res$a` to `age`) | Vectors are concatenated with the changes; partial matching reads another element | Not representable: `Option<f64>` fields |
 | `predict_mod(type = "ypr")`'s `LW_unit` abbreviated (`"k"`) | `match.arg` accepts it | `UnknownLwUnit` |
+| `smooth.spline(x, y = NULL)`, a list or a matrix as `x` | `xy.coords()` takes the vector as `y` and its index 1, 2, ... as `x` (or the list's `x` and `y`, a matrix's columns) | Not representable: `x` and `y` are slices. The caller passes the index and the vector (`ss_shrimps_spr_null`) |
+| `smooth.spline`'s `w`, `df`, `lambda`, `cv`, `all.knots`, `nknots`, `tol`, `control.spar`, or no `spar` | The weighted fit, the search for `spar`, other knots | Not representable: `smooth_spline(x, y, spar)` takes R's defaults for the rest (not ported; `predict_mod` gives `spar` alone) |
+| `predict()` of a smoothing spline with a `deriv` that is negative or not whole | Not checked: the Fortran gets `as.integer(deriv)`, and the result is divided by `range^deriv` | Not representable: `deriv` is a `usize` |
+| `predict()` of a smoothing spline outside the data, where the ends of the data do not scale to 0 and 1 (`((min + range) - min)/range` not 1) | `predict.smooth.spline.fit` asks itself for the values at the ends (`Recall`), which would then be outside too: it would call itself until R's limit on nested calls stops it | `SmoothSplineEndOutsideRange`. No input is known to reach it: none among about 160 million pairs of `min` and `max` in each of single and double precision (random and near-tie mantissas, exponents up to the mantissa's width apart, both signs; 2026-12-17) |
 
 No reference case covers the others, since R has no defined result for them, or Rust cannot
 express them. `length_at_age` does not check the values of the parameters (a negative `K`, `D = 0`):
@@ -5261,6 +5454,14 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqRaise` | "'landings' has to be finite and >= 0." (or `sampleWeight`) | `RaiseNotFinite` |
 | `lfqRaise` | "Please provide the sample weight (sampleWeight) or the parameters of the length-weight relationship (a and b)." | `RaiseMissingLengthWeight` |
 | `lfqRaise` | "The following samples have no fish (or weight) but positive landings and cannot be raised: 2021-06-01." | `RaiseNoFish` |
+| `smooth.spline` (`xy.coords`) | "'x' and 'y' lengths differ" | `SmoothSplineLengthsDiffer` |
+| `smooth.spline` | "missing or infinite values in inputs are not allowed" (an `x` or `y` that is NA, NaN or infinite: `predict_mod`'s all-NaN `SPR`) | `SmoothSplineNotFinite` |
+| `smooth.spline` | "'tol' must be strictly positive and finite" (`IQR(x)` 0 or NA: a constant `x`, one point, none, three quarters of the `x` equal) | `SmoothSplineTolNotPositive` |
+| `smooth.spline` | "need at least four unique 'x' values" | `SmoothSplineTooFewUniqueX` |
+| `smooth.spline` (`.Fortran`) | "NA/NaN/Inf in foreign function call (arg 3)" (the range of `x` overflows), "(arg 4)" (a mean of tied `y`), "(arg 6)" (a `y^2`), "(arg 15)" (`spar` NA or infinite) | `SmoothSplineArgumentNotFinite`, with R's argument number |
+| `smooth.spline` | "NA lev[]; probably smoothing parameter 'spar' way too large!" | `SmoothSplineLeveragesMissing` |
+| `smooth.spline` | "smoothing parameter value too small" (`dpbfa` fails with `spar` below 0.5) | `SmoothSplineSparTooSmall` |
+| `predict()` of a `smooth.spline` | "vector size cannot be NA", "missing value where TRUE/FALSE needed" (an `x` that is NA or NaN) | `SmoothSplinePredictMissing`, one error for both, with the index of the first missing `x` |
 | `optim(method = "BFGS")` | "initial value in 'vmmin' is not finite", "non-finite finite-difference value [i]", "non-finite value supplied by optim", "'ndeps' is of the wrong length" | `OptimStopped`, with R's message |
 | `select_ogive` | "`<type>` not recognised, possible curve types are "knife_edge", "trawl_ogive", "lognormal" and "normal_fixed"" (lines 128-130) | `UnknownSelectionCurve`, from `SelectionCurve::from_str` |
 | `Z_BevertonHolt` | "Please provide numbers indicating which column of the catch matrix should be analysed!" (a catch matrix without `catch_columns`) | `CatchColumnsRequired` |
@@ -5321,6 +5522,10 @@ stops at the step where R stops, with an empty subset rejected at once.
 probabilities, then the bins, as R does (one length class first). `elefan_ga_boot` stops at the
 first resample where R stops: its seed, then `lfqResample`, `lfqModify` and `ELEFAN_GA`;
 `elefan_sa_boot` likewise, with `lfqResample` and `ELEFAN_SA` (`sa_boot_zero_sample`).
+`smooth_spline` stops in R's order: the lengths, the values that are not finite, `tol`, the
+number of unique `x`, `.Fortran`'s arguments in their order, the leverages, then the
+factorisation. Its messages are R's, with the value that caused the stop added, so that
+`predict_mod`'s `try(smooth.spline(...))` (#122) can tell them apart by variant.
 
 ## Notes for Phase 2
 

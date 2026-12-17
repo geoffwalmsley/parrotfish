@@ -70,6 +70,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, with and without `landings`; without `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
 | `predictmod_ypr` | [`cases/predictmod_ypr.csv`](cases/predictmod_ypr.csv) | `predict_mod(type = "ypr")` (with `ypr` and `ypr_sel`) | `parrotfish_core::prediction::predict_mod_ypr` |
 | `lfqraise` | [`cases/lfqraise.csv`](cases/lfqraise.csv) | `lfqRaise` | `parrotfish_core::vpa::lfq_raise` |
+| `smoothspline` | [`cases/smoothspline.csv`](cases/smoothspline.csv) | R's `smooth.spline(x, y, spar = )` and `predict()` of it (stats), which `predict_mod`'s Thompson and Bell model rests on | `parrotfish_core::rstats::smooth_spline`, `SmoothSpline::predict` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -595,6 +596,27 @@ alone, without `Linf`), `FM_relative`, missing `tr`/`Lr`, `tc`/`Lc` and `Winf`, 
 `Linf`, two length classes, `Lmin` above `Linf`, `tc_change` shorter than the runs, and each way R
 stops.
 
+### smoothspline
+
+Each case calls `smooth.spline(x, y, spar = spar)` (R's stats, R 4.6.1), then `predict(fit, x =
+newx, deriv = d)` for `d` from 0 to 4. It is how `predict_mod`'s Thompson and Bell model finds
+its reference points (`R/predict_mod.R`, lines 760-767).
+
+| Column | Meaning |
+| --- | --- |
+| `x` | An R expression of `x`. `ss_tb("<run>")` (in `run_reference.R`) is the Thompson and Bell output of a `predict_mod` run with `FM_change` alone: `shrimps` (`FM_change = seq(0.1, 20, 0.1)`) and `hake` (`seq(0.1, 3, 0.05)`), the two calls of the `@examples`, `shrimps30` (`seq(0.1, 3, 0.1)`), `hake_mat` (the same with `Lmat = 40` and `wmat = 8`) and `hake_ogive` (`seq(0, 2, 0.1)` with a trawl ogive) |
+| `y` | An R expression of `y`, evaluated with `x`; `NULL` for `smooth.spline(x)`, as `predict_mod` calls it for data without `SPR` |
+| `spar` | An R expression of `spar` |
+| `newx` | An R expression of the points predicted at, evaluated with the `x` of the fit; an empty cell is `predict_mod`'s `seq(0, max(x, na.rm = TRUE), length.out = 500)` |
+
+Cases cover `predict_mod`'s own splines (yield, biomass and `SPR` of the shrimps and the hake,
+with the `NULL` and all-NaN `SPR` they give), `spar` from -1.5 to 3 and the values where R
+warns or stops, ties in `x` (exact, within `tol`, `-0` and `0`), unsorted `x`, each branch of
+`.nknots.smspl` (49, 50, 250, 1000 and 3300 unique `x`), four points, a straight line, a
+constant and a zero `y`, each way `smooth.spline` stops (lengths, values that are not finite,
+`tol`, too few unique `x`, `.Fortran`'s arguments, the leverages, the factorisation), and
+`predict()` outside the data, at decreasing points, at NaN and at no point.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -872,6 +894,21 @@ reads: the two sides start from the same numbers whatever R's `seq()` or parser 
 | `runs.csv` | `list_Lc_runs`: the run (1-based), then the data frame's columns (`FM`, `E`, `Ty`, `Ly`, `Wy`, `Y_R.rel`, `B_R.rel`, `Y_R`, `B_R`, `B_R.percent`, as R has them) |
 | `df_Es.csv` | `df_Es`: `Lc` or `tc` (or both), then `F01`, `Fmax`, `F05`, `E01`, `Emax`, `E05`, as R has them |
 | `currents.csv` | The `currents` data frame, when R returns one |
+
+`output/smoothspline/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `x.csv`, `y.csv` | The `x` and `y` of the fit, as `xy.coords()` makes them: for `y = NULL`, the index 1, 2, ... and the `x` given. The Rust test reads them |
+| `args.csv` | `spar` (`name,value`). The Rust test reads it |
+| `fit.csv` | Per unique `x`: `x`, `y` (the fitted value), `w`, `yin` and `lev` |
+| `scalars.csv` | `n`, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, the fit's `nk`, `min` and `range`, and `errorI` (`iparms[["errorI"]]`: `NA` unless LINPACK's `dpbfa` failed) (`name,value`) |
+| `knot.csv`, `coef.csv` | The fit's knots and B-spline coefficients (`fit$fit$knot`, `fit$fit$coef`) |
+| `newx.csv` | The points predicted at. The Rust test reads them |
+| `predict.csv` | `x`, then `predict(fit, x, deriv = 0)$y` to `deriv = 4` as `d0` to `d4` |
+| `predict_error.txt` | R's message, instead of `predict.csv`, when `predict()` stops |
+
+A case where `smooth.spline` stops has `x.csv`, `y.csv`, `args.csv` and `error.txt` only.
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
