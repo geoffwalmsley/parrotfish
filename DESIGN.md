@@ -7,7 +7,7 @@ TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in 
 
 **Status: agreed (#20); the frame built (#21); Load built (#22); the workspace's plot built
 (#23); the fit and its results built (#24); `ELEFAN_SA` in the fit (#107); `ELEFAN` and its
-score surface (#108).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
+score surface (#108); a cell's curves (#129).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
 light and dark themes with their toggle, the Plotly theme and its partial bundle, the `AppBar`,
 `Button` and `Badge` components, the workspace's frame and the accessibility tests. #22 built
 the load page. #23 built the workspace's *Restructured* state (`restructure.html`): the rail's
@@ -19,7 +19,8 @@ this session's runs, and "Fitted" in section 3. #107 added `ELEFAN_SA` to the sa
 settings in section 4, the progress panel per temperature step, and its estimates, exports and
 calls. #108 added `ELEFAN` and the *Score surface* state (`surface.html`): the grid and the
 method of `t_anchor` in section 4, the progress panel per cell, the surface and the K-scan in the
-middle column with their table and exports, and its estimates, exports and calls. The other
+middle column with their table and exports, and its estimates, exports and calls. #129 made the surface choose the cell whose curves
+"Data and curves" draws. The other
 screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
@@ -135,7 +136,9 @@ Two pages, no wizard:
     score surface over `Linf` and `K` (with `Linf_fix`, the K-scan: `Rn` over `K`), titled
     "Score surface" ("K-scan") with the method, the grid and `MA` beside it. The toolbar's
     "Surface | Data and curves" switches to the plot of the data with the best cell's curves
-    and back, per run. Clicking a cell to draw its curves is a Target (#129).
+    and back, per run. A click on a cell (on a K-scan, a point), or its score chosen in the
+    table, draws that cell's curves in place of the best cell's (#129): see
+    [Behaviour](#behaviour), "A cell's curves".
 
 Why a workspace and not steps: experts iterate (another `MA`, another seed, other bounds) and
 must see the effect on the plot at once; a wizard makes them walk back. The rail's numbered
@@ -156,7 +159,7 @@ from the network. Change a board by changing the script and running
 | `restructure.html` | Workspace, restructured, curves entered; the plot's other states (Counts; Heatmap) | #23 (and the workspace frame for #21, #24) |
 | `fit.html` | Workspace, fit running; the Fit section's validation; a stopped fit | #24 |
 | `results.html` | Workspace, fit finished: estimates, exports, the R code, this session's runs | #24 |
-| `surface.html` | Workspace, ELEFAN's score surface | #108; clicking a cell to draw its curves is a Target (#129) |
+| `surface.html` | Workspace, ELEFAN's score surface | #108; clicking a cell to draw its curves, #129 |
 
 **What a board fixes, and what it does not.** A board fixes a screen's regions and their order,
 its content, density and wording, and the states it shows. Each board lists, at its top, what it
@@ -261,7 +264,8 @@ viridis is perceptually even and reads in greyscale and with colour-blindness. T
 is white in a black ring at 60% opacity, the same in both themes (the board's): it lies on
 viridis, not on a surface, and one of the two contrasts with every step. A cell a stopped run did
 not score is left blank (`--color-surface`). The K-scan's line is `--plot-best`, the best
-fitness line's colour, with its ✕ in `--color-text`.
+fitness line's colour, with its ✕ in `--color-text`. A cell chosen to draw its curves (#129) is
+marked ◇ in the best cell's white over the same dark ring; on the K-scan, ◇ in `--color-text`.
 
 **Contrast**, computed by `build_boards.py` (which fails if a pair falls below its minimum);
 WCAG 2.1 AA asks 4.5:1 for text and 3:1 for UI components and graphics:
@@ -354,8 +358,8 @@ R's name.
 | (none; the brief's alternative) | Heatmap: one cell per sample and length class, the diverging scale, a colour bar | Style: Heatmap | #23 |
 | `lfqFitCurves(..., draw = TRUE)`: dashed black cohort curves | Solid `--plot-curve` curves over a halo, entered or fitted | On the plot | #23, #24 |
 | `GA::plot(fit)` (`plot.score = TRUE`): best, mean and median fitness per generation | Best (solid, points) and mean (dashed) per generation, live | Progress panel | #24 |
-| `ELEFAN`'s `image()` of the score over `Linf` × `K`, with `terrain.colors` | Viridis heatmap in nine steps from 0 to the best score, `K` on a log axis, the best cell marked ✕, a colour bar; a cell not scored (a stopped run) blank. Click a cell to draw its curves: Target (#129) | Score surface | #108 |
-| `ELEFAN`'s K-scan (with `Linf_fix`): `Rn` over `K` | A line (with points up to 120 values of `K`), `K` on a log axis, `Rn` from 0, the best `K` marked ✕. R draws `K` on a log axis only for its default `K_range`; the app's `K_range` is always spaced on a log scale, so always | Score surface | #108 |
+| `ELEFAN`'s `image()` of the score over `Linf` × `K`, with `terrain.colors` | Viridis heatmap in nine steps from 0 to the best score, `K` on a log axis, the best cell marked ✕, a colour bar; a cell not scored (a stopped run) blank. A click on a cell draws its curves, and marks it ◇ | Score surface | #108, #129 |
+| `ELEFAN`'s K-scan (with `Linf_fix`): `Rn` over `K` | A line (with points up to 120 values of `K`), `K` on a log axis, `Rn` from 0, the best `K` marked ✕; a click on a point draws that `K`'s curves, and marks it ◇. R draws `K` on a log axis only for its default `K_range`; the app's `K_range` is always spaced on a log scale, so always | Score surface | #108, #129 |
 | `ELEFAN_SA`'s score per temperature step | As the GA's progress: the best `Rn` so far after each temperature step (solid, points), no mean; x over the steps run | Progress panel | #107 |
 | `plotBoot`, `LinfK_scatterhist`: bootstrap densities | `Linf` × `K` scatter with marginal densities, the maximum-density estimate and the 95% interval | Results | Target (`ELEFAN_GA_boot` and `bootSummary` ported, #30, #53; no binding yet) |
 | `plot.catchCurve` | Catch curve with the selected points and the regression line | Mortality | Target (`catchCurve` ported, #29, #50, #51; no binding yet) |
@@ -417,7 +421,11 @@ const config: Partial<Plotly.Config> = {
   at 1, 2 and 5 in each decade and at an end of the range well beyond them. The best cell is two
   `scatter` markers (`circle-open`, `x-thin`). The hover label gives the cell's `Linf`, `K`,
   `Rn` and `t_anchor` (the board's tooltip), or "not scored". The K-scan is a `scatter` line of
-  `Rn` over `K` on the same log axis, `rangemode: "tozero"`.
+  `Rn` over `K` on the same log axis, `rangemode: "tozero"`. A cell chosen (#129) adds its ◇,
+  two `diamond-open` markers on the surface (one on the K-scan) after the best cell's; the marks
+  take no pointer, so a click (`plotly_click`) reads the cells' trace, the first. Both figures'
+  axes are fixed (`fixedrange`), as the data's plot's are: a click chooses a cell, a drag does
+  not zoom, and a double click does not zoom out to Plotly's autorange.
 - **Export:** PNG (2×) and SVG with `Plotly.downloadImage`, in the current theme, named
   `parrotfish-<data>-<show>-<style>.<ext>` (`parrotfish-synLFQ4-scores-bars.png`); the "Table"
   button shows the plotted matrix under the plot, with sticky headers, and offers its CSV
@@ -460,7 +468,7 @@ first ticket whose board needs it, and added here.
 | `RailSection` | A numbered step of the rail; folds to a one-line summary. Its heading is the fold's button (`aria-expanded`) | open, folded, done |
 | `Readout` | One computed value in the rail (`ASP`, `Rn` of the entered curves) | — |
 | `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted. `variant="check"` (#91): the load page's counts, `load.html`'s check, with no toolbar, the check's one-line legend and no caption |
-| `SurfacePlot` | `ELEFAN`'s score surface, or its K-scan (#108): the toolbar (the page's "Surface \| Data and curves", PNG, SVG, Table), the plot, its legend and caption, and the table of every score (a row per `K`, a column per `Linf`, the best marked; above 20,000 scores the CSV instead) with its CSV | surface, K-scan; a stopped run (blank cells, "Blank: not scored"); the table shown |
+| `SurfacePlot` | `ELEFAN`'s score surface, or its K-scan (#108): the toolbar (the page's "Surface \| Data and curves", PNG, SVG, Table), the plot, its legend and caption, and the table of every score (a row per `K`, a column per `Linf`, the best marked; above 20,000 scores the CSV instead) with its CSV. A click on a cell, or its score in the table (each score a button: one Tab stop, the arrow keys, Home and End move between them, Enter or Space chooses), chooses the cell whose curves are drawn (#129); the legend's status line says which, with its `Rn` | surface, K-scan; a stopped run (blank cells, "Blank: not scored"); the table shown; a cell chosen (◇, "You chose …") |
 | `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop. For `ELEFAN_SA` (#107): step *k* of `maxit`, the clock against `SA_time`, best `Rn`, temperature, evaluations, GenSA's seed, the best `Rn` per step. For `ELEFAN` (#108): "Scoring: cell *k* of *n*", a bar, the best `Rn` so far, the cells scored and the cell being scored (`Linf`, `K`); no chart and no seed | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
 | `Estimates` | The estimates table, R's names first (`Linf`, `K`, `t_anchor` with its day, `C`, `ts`, `phiL`, `Rn`); the column's header line and Stopped badge are the page's | seasonal or not; the empty and running states are the page's |
 | `ExportPanel` | CSV (primary), JSON, SVG, and for `ELEFAN` "Score surface (CSV)", R's `score_mat` (#108); "Run it in R" with Copy; the Python call's "copy" link, as on the board | a copied status, announced |
@@ -495,6 +503,19 @@ first ticket whose board needs it, and added here.
   of *n* cells"); the rest are blank on the surface and "not scored" in its table. R cannot stop
   `ELEFAN`, so a stopped run's R call scores the whole grid and says so; its Python call stops at
   the same cell (`progress`).
+- **A cell's curves** (#129). A click on a cell of `ELEFAN`'s surface (a point of a K-scan), or
+  its score in the surface's table (by keyboard: Tab to the table's one stop, the arrow keys,
+  Home and End, then Enter), chooses the cell whose curves "Data and curves" draws, in place of
+  the best cell's: the package's `lfqFitCurves` at the cell's `Linf` and `K` (the grid's values,
+  as `ELEFAN` scored them), its `t_anchor` (`tAnchorMat`) and the run's `C` and `ts`, so its
+  `Rn` is the cell's `score_mat`. The cell is marked ◇; the legend says "You chose …" with its
+  parameters and `Rn`, and that the estimates stay the best cell's; section 3 says "Fitted
+  (ELEFAN), a cell you chose", with the cell's `Rn`; the data's legend says "Fitted, a cell you
+  chose: …". A chosen cell is a view: the estimates, exports, calls and run list stay the fit's.
+  "Back to the best cell" (in the toolbar and in section 3), or a click on the best cell, goes
+  back in one click. A choice belongs to its run and stays with it while another run is shown; a
+  new run starts on its best cell; None or Entered in section 3 lets it go. A cell not scored (a
+  stopped run), or with a `K` below the smallest the app draws, cannot be chosen.
 - **The seed.** Empty means a new seed, drawn by the package when Run is pressed (`drawSeed`,
   from `crypto.getRandomValues`, as `elefanGa` draws one) and written into the seed field, so the
   progress panel shows it while the fit runs. "Run again" keeps the seed (same result); clearing
@@ -572,7 +593,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   stopped run: `web/tests/fit.browser.test.tsx`, #24; `ELEFAN_SA`'s settings, errors, results
   and a stopped run: `web/tests/fitSa.browser.test.tsx`, #107; `ELEFAN`'s settings, errors, the surface, its
   table, the data with the best cell's curves, a K-scan, a running and a stopped run:
-  `web/tests/fitRsa.browser.test.tsx`, #108).
+  `web/tests/fitRsa.browser.test.tsx`, #108; a cell chosen on the surface, by keyboard in its
+  table, on the data, and a `K` of a K-scan: `web/tests/surfaceCell.browser.test.tsx`, #129).
 
 ## Rules
 
@@ -611,13 +633,12 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 
 ## Targets for later screens
 
-The screens beyond #22–#24, #107 and #108, for the tickets that will bring them. Each needs its function in the
+The screens beyond #22–#24, #107, #108 and #129, for the tickets that will bring them. Each needs its function in the
 WebAssembly package first. All of these are ported in `parrotfish-core`; the "Needs" column says
 what the browser still lacks.
 
 | Screen | Where it goes | Needs |
 | --- | --- | --- |
-| A cell's curves (`surface.html`) | Score surface: click a cell to draw its curves on the data | #129 (`lfqFitCurves` and each cell's `t_anchor`, `tAnchorMat`, are in the package) |
 | Individual measurements | Load: the long layout (`date,length,frequency`) is recognised, and asks for `bin_size` and `Lmin` before the check | `lfqCreate` (#26) bound in the package |
 | Modify the data | Rail, section 1: re-bin (`bin_size`), a plus group, dates and lengths to keep; the check summary updates | `lfqModify` (#27) bound in the package |
 | Natural mortality | Results: `M` from `M_empirical` with the fitted `Linf` and `K` and a temperature, method named | `M_empirical` (#28) bound in the package |
