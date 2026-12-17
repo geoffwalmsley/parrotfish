@@ -1,0 +1,1 @@
+Either M or Z has to be provided (in 'param$par' or 'param')!

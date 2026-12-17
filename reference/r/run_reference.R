@@ -244,6 +244,35 @@
 #   df_Es.csv      df_Es, R's columns
 #   currents.csv   the currents data frame, when R returns one
 #
+# stocksim (stock_sim):
+#   ages.csv       for age data (param$age): a column age for numeric ages, or label for
+#                  character ones (as given, e.g. 13+)
+#   midlengths.csv instead of ages.csv, for length data
+#   param.csv      the elements of param that stock_sim and predict_mod's Thompson and Bell model
+#                  read (name,value; meanWeight, meanValue, FM, Z, M, Linf, K, t0, tc, Lc, Lmat,
+#                  wmat, a, b; a vector's values separated by blanks); a missing one has no row
+#   par.csv        the same elements of param$par, when param has par
+#   args.csv       the other arguments given (name,value; age_unit, stock_size_1, plus_group)
+#   shape.csv      the length of each vector of the result (name,length; dt, N, dead, C, Y, B,
+#                  SSB, V, as R has them: dt for age data, SSB for length data)
+#   results.csv    output,i,value: those vectors (one of length 0 has no row)
+#   totals.csv     the totals data frame (name,value; totC, totY, totV, meanB, and meanSSB for
+#                  length data)
+#
+# predictmod_tb_grid (predict_mod with type = "ThompBell" and Lc_change or tc_change):
+#   ages.csv or midlengths.csv, param.csv, par.csv   as for stocksim
+#   args.csv       the other arguments given (name,value; FM_change, E_change, Lc_change,
+#                  tc_change, curr.E, curr.Lc, FM_relative, stock_size_1, age_unit, plus_group,
+#                  LW_unit; vectors separated by blanks), and s_list_length, the length of s_list
+#                  when given
+#   s_list.csv     s_list, when given, as for selectogive
+#   FM_change.csv, E_change.csv, Lt.csv, sel.csv   the result's vectors of those names
+#   Lc_change.csv, tc_change.csv   the result's, when not NULL (after VBGF's conversion)
+#   mat_C.csv, mat_Y.csv, mat_V.csv, mat_B.csv, mat_SSB.csv, mat_SPR.csv   mat_FM_Lc_com.C and
+#                  the others: a row per fishing mortality, a column per Lc (header lc1, ...)
+#   df_Es.csv      df_Es, R's columns
+#   currents.csv   the currents data frame, when R returns one
+#
 # lfqraise (lfqRaise):
 #   midlengths.csv the mid-lengths (length)
 #   dates.csv      the dates (date, YYYY-MM-DD), when lfq has them (of any length)
@@ -365,6 +394,14 @@ write_raising <- function(path, raising) {
                paste(raising[[1]], num(raising$landings), num(raising$sampleWeight),
                      toupper(raising$estimated), num(raising$factor), sep = ",")),
              path)
+}
+
+# A data frame of numbers as CSV lines: its names, then a row per row; with first, a leading
+# column run holding it.
+write_frame <- function(df, path, first = NULL) {
+  rows <- vapply(seq_len(nrow(df)), function(j) paste(num(unlist(df[j, ])), collapse = ","), "")
+  if (!is.null(first)) rows <- paste(first, rows, sep = ",")
+  c(paste(c(if (!is.null(first)) "run", names(df)), collapse = ","), rows)
 }
 
 # Calls f(), writing its warnings to <dir>/warnings.txt and, if it stops, its message to
@@ -2073,11 +2110,6 @@ run_predictmod_ypr <- function(case) {
   writeLines(c("FM_change", num(last("FM_change"))), file.path(dir, "FM_change.csv"))
   writeLines(c("Lc", num(last("Lc"))), file.path(dir, "Lc.csv"))
   writeLines(c("tc", num(last("tc"))), file.path(dir, "tc.csv"))
-  write_frame <- function(df, path, first = NULL) {
-    rows <- vapply(seq_len(nrow(df)), function(j) paste(num(unlist(df[j, ])), collapse = ","), "")
-    if (!is.null(first)) rows <- paste(first, rows, sep = ",")
-    c(paste(c(if (!is.null(first)) "run", names(df)), collapse = ","), rows)
-  }
   runs <- res$list_Lc_runs
   stopifnot(length(runs) > 0, all(vapply(runs, function(r) identical(names(r), names(runs[[1]])), TRUE)))
   lines <- unlist(lapply(seq_along(runs), function(i) write_frame(runs[[i]], NULL, i)[-1]))
@@ -2227,6 +2259,153 @@ run_smoothspline <- function(case) {
               length(fit$x), as.integer(fit$fit$nk), fit$lambda, fit$df))
 }
 
+# test-predict_mod.R's length-based stock: constant F, length classes past Linf, no meanValue.
+lb_stock <- function(Linf = 60) {
+  ml <- seq(5, 79, 2)
+  list(midLengths = ml, Linf = Linf, K = 0.3, t0 = 0, M = 0.3,
+       FM = rep(0.5, length(ml)), a = 0.01, b = 3)
+}
+
+# hake with its growth, mortality, maturity and length-weight parameters in par, as an lfq list
+# carries them after ELEFAN; ... changes or adds elements (par = list(...) those of par).
+hake_par <- function(...) {
+  p <- list(midLengths = hake$midLengths, meanValue = hake$meanValue, FM = hake$FM,
+            par = list(Linf = 130, K = 0.1, M = 0.28, a = 1e-05, b = 3, Lmat = 45, wmat = 9))
+  modifyList(p, list(...))
+}
+
+# The elements of a param list that stock_sim and predict_mod's Thompson and Bell model read:
+# ages.csv or midlengths.csv, param.csv and, when param has par, par.csv.
+STOCK_PARAM <- c("meanWeight", "meanValue", "FM", "Z", "M", "Linf", "K", "t0", "tc", "Lc", "Lmat",
+                 "wmat", "a", "b")
+write_stock_param <- function(dir, param) {
+  stopifnot(is.list(param))
+  age <- "age" %in% names(param)
+  stopifnot(xor(age, "midLengths" %in% names(param)))
+  if (!age) {
+    stopifnot(is.numeric(param$midLengths))
+    writeLines(c("length", num(param$midLengths)), file.path(dir, "midlengths.csv"))
+  } else if (is.character(param$age)) {
+    stopifnot(!any(grepl(",", param$age)))
+    writeLines(c("label", ifelse(is.na(param$age), "NA", param$age)), file.path(dir, "ages.csv"))
+  } else {
+    writeLines(c("age", num(param$age)), file.path(dir, "ages.csv"))
+  }
+  rows <- function(l) {
+    # R's $ matches partially: an element that is missing must not be found under a longer
+    # name (res$M as MA, res$a as age for length data), which the Rust types cannot hold
+    for (r in setdiff(STOCK_PARAM, c(names(l), if (age) "a")))
+      if (any(startsWith(names(l), r))) stop("param: $", r, " would match partially")
+    p <- l[names(l) %in% STOCK_PARAM]
+    stopifnot(all(vapply(p, is.numeric, TRUE)), !anyDuplicated(names(p)))
+    c("name,value", if (length(p) > 0) paste(names(p), vapply(p, function(v) paste(num(v), collapse = " "), ""), sep = ","))
+  }
+  writeLines(rows(param), file.path(dir, "param.csv"))
+  if ("par" %in% names(param)) {
+    stopifnot(is.list(param$par))
+    writeLines(rows(param$par), file.path(dir, "par.csv"))
+  }
+}
+
+# stock_sim: param is an R expression giving the param list; age_unit, stock_size_1 and
+# plus_group R expressions (empty: R's default).
+run_stocksim <- function(case) {
+  dir <- case_dir("stocksim", case$case)
+  param <- eval_r(case$param)
+  write_stock_param(dir, param)
+  args <- list(param = param)
+  rows <- character(0)
+  for (name in c("age_unit", "stock_size_1", "plus_group")) {
+    if (!nzchar(case[[name]])) next
+    v <- eval_r(case[[name]])
+    stopifnot(length(v) == 1)
+    args[[name]] <- v
+    rows <- c(rows, paste0(name, ",", if (is.character(v)) v else num(v)))
+  }
+  writeLines(c("name,value", rows), file.path(dir, "args.csv"))
+
+  res <- call_r(dir, case$case, function() do.call(stock_sim, args))
+  if (is.null(res)) return(invisible())
+  # ret <- c(res, res2): stock_sim's own are the last of each name
+  last <- function(name) rev(res[names(res) == name])[[1]]
+  outs <- intersect(c("dt", "N", "dead", "C", "Y", "B", "SSB", "V"), names(res))
+  stopifnot(identical(outs, if ("age" %in% names(param)) c("dt", "N", "dead", "C", "Y", "B", "V")
+                            else c("N", "dead", "C", "Y", "B", "SSB", "V")))
+  values <- lapply(setNames(nm = outs), function(o) as.numeric(last(o)))
+  writeLines(c("name,length", paste(outs, lengths(values), sep = ",")), file.path(dir, "shape.csv"))
+  writeLines(c("output,i,value", unlist(lapply(outs, function(o)
+    if (length(values[[o]]) == 0) character(0) else
+      paste(o, seq_along(values[[o]]), num(values[[o]]), sep = ",")))),
+    file.path(dir, "results.csv"))
+  totals <- last("totals")
+  stopifnot(is.data.frame(totals), nrow(totals) == 1)
+  writeLines(c("name,value", paste(names(totals), num(unlist(totals)), sep = ",")),
+             file.path(dir, "totals.csv"))
+  cat(sprintf("%-26s %d classes, totals %s\n", case$case, length(values$N),
+              paste(format(unlist(totals), digits = 6), collapse = " ")))
+}
+
+# predict_mod(type = "ThompBell") with Lc_change or tc_change: param is an R expression giving
+# the param list; the other columns are R expressions for the arguments of the same name
+# (curr_E and curr_Lc for curr.E and curr.Lc), empty for R's default.
+run_predictmod_tb_grid <- function(case) {
+  dir <- case_dir("predictmod_tb_grid", case$case)
+  param <- eval_r(case$param)
+  write_stock_param(dir, param)
+  value <- function(v) if (is.character(v) || is.logical(v)) paste(v, collapse = " ") else
+    paste(num(v), collapse = " ")
+  args <- list(param = param, type = "ThompBell", hide.progressbar = TRUE)
+  columns <- c(FM_change = "FM_change", E_change = "E_change", Lc_change = "Lc_change",
+               tc_change = "tc_change", curr_E = "curr.E", curr_Lc = "curr.Lc",
+               FM_relative = "FM_relative", stock_size_1 = "stock_size_1", age_unit = "age_unit",
+               plus_group = "plus_group", LW_unit = "LW_unit")
+  rows <- character(0)
+  for (column in names(columns)) {
+    if (!nzchar(case[[column]])) next
+    v <- eval_r(case[[column]])
+    args[[columns[[column]]]] <- v
+    rows <- c(rows, paste0(columns[[column]], ",", value(v)))
+  }
+  stopifnot(!is.null(args$Lc_change) || !is.null(args$tc_change))
+  if (nzchar(case$s_list)) {
+    s_list <- eval_r(case$s_list)
+    stopifnot(is.list(s_list))
+    args$s_list <- s_list
+    rows <- c(rows, paste0("s_list_length,", length(s_list)))
+    writeLines(c("name,value", paste(names(s_list), vapply(s_list, value, ""), sep = ",")),
+               file.path(dir, "s_list.csv"))
+  }
+  writeLines(c("name,value", rows), file.path(dir, "args.csv"))
+
+  res <- call_r(dir, case$case, function() {
+    capture.output(r <- do.call(predict_mod, args))
+    r
+  })
+  if (is.null(res)) return(invisible())
+  # ret <- c(res, list(FM_change, ...)): predict_mod's own are the last of each name
+  last <- function(name) rev(res[names(res) == name])[[1]]
+  vec <- function(name) {
+    v <- last(name)
+    stopifnot(is.numeric(v), is.null(dim(v)))
+    writeLines(c(name, num(v)), file.path(dir, paste0(name, ".csv")))
+  }
+  for (name in c("FM_change", "E_change", "Lt", "sel")) vec(name)
+  for (name in c("Lc_change", "tc_change")) if (!is.null(last(name))) vec(name)
+  nfm <- length(last("FM_change"))
+  nlc <- nrow(res$df_Es)
+  for (m in c("C", "Y", "V", "B", "SSB", "SPR")) {
+    mat <- last(paste0("mat_FM_Lc_com.", m))
+    stopifnot(is.matrix(mat), nrow(mat) == nfm, nlc %% ncol(mat) == 0)
+    writeLines(c(paste0("lc", seq_len(ncol(mat)), collapse = ","),
+                 vapply(seq_len(nrow(mat)), function(i) paste(num(mat[i, ]), collapse = ","), "")),
+               file.path(dir, paste0("mat_", m, ".csv")))
+  }
+  writeLines(write_frame(res$df_Es), file.path(dir, "df_Es.csv"))
+  if (!is.null(res$currents)) writeLines(write_frame(res$currents), file.path(dir, "currents.csv"))
+  cat(sprintf("%-26s %d FM x %d Lc, Fmax %s\n", case$case, nfm, ncol(res$mat_FM_Lc_com.Y),
+              paste(format(res$df_Es$Fmax, digits = 6), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2258,7 +2437,9 @@ RUNNERS <- list(
   vpa = run_vpa,
   predictmod_ypr = run_predictmod_ypr,
   lfqraise = run_lfqraise,
-  smoothspline = run_smoothspline
+  smoothspline = run_smoothspline,
+  stocksim = run_stocksim,
+  predictmod_tb_grid = run_predictmod_tb_grid
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
