@@ -1,25 +1,31 @@
-// The analysis workspace (DESIGN.md, "Layout"; boards docs/design/restructure.html, fit.html and
-// results.html): the app bar, then three columns that stay put: the settings rail (304px), the
+// The analysis workspace (DESIGN.md, "Layout"; boards docs/design/restructure.html, fit.html,
+// results.html and surface.html): the app bar, then three columns that stay put: the settings rail (304px), the
 // plot (the rest, at least 640px) and the estimates (320px). Below 1024px they stack, in the same
 // order. #23 built the rail's sections 1 Data, 2 Restructure and 3 Growth curves, the plot of the
 // restructured data with the curves, and the estimates' empty state; #24 the rail's section 4 Fit,
 // the progress panel under the plot, and the results in the estimates column; #107 the same for
-// ELEFAN_SA.
+// ELEFAN_SA; #108 ELEFAN, whose score surface (or K-scan) the middle column shows, with "Data and
+// curves" to go back to the data and the best cell's curves.
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import tropfishrCommit from "../../../reference/TROPFISHR_COMMIT?raw";
 import { type Analysis, analyse, type CurvePar, type FittedCurves } from "../app/analysis";
+import { exportName } from "../app/exports";
 import {
   clock,
   currentRun,
   type FitRun,
   howItEnded,
+  type RsaRun,
   type SaRun,
+  seasonalOf,
   seconds,
+  seedOf,
+  unitOf,
   useFitStore,
 } from "../app/fit";
 import { cancelFit, stopFit } from "../app/fitRunner";
-import { fileStem, fixed, plain } from "../app/format";
+import { fileStem, fixed, grouped, plain } from "../app/format";
 import { hrefOf, navigate } from "../app/routes";
 import { type LoadedData, summarise, useLoadedData } from "../app/store";
 import { useWorkspaceStore, type WorkspaceSettings } from "../app/workspace";
@@ -33,6 +39,8 @@ import {
   FitProgress,
   LfqPlot,
   RunList,
+  Segmented,
+  SurfacePlot,
 } from "../components";
 import { useDebounced } from "../hooks/useDebounced";
 import { useParrotfish } from "../hooks/useParrotfish";
@@ -59,7 +67,7 @@ function fittedList(run: FitRun): string {
     `K ${fixed(f.K, 3)}`,
     `t_anchor ${fixed(f.tAnchor, 3)}`,
   ];
-  if (f.seasonalised) items.push(`C ${fixed(f.C, 2)}`, `ts ${fixed(f.ts, 2)}`);
+  if (seasonalOf(run)) items.push(`C ${fixed(f.C, 2)}`, `ts ${fixed(f.ts, 2)}`);
   return items.join(", ");
 }
 
@@ -72,9 +80,14 @@ function curvesLabel(
 ): string | null {
   if (fitting || !analysis.par || !analysis.fit) return null;
   if (analysis.curves === "fitted" && run) {
-    const unit = run.method === "ELEFAN_SA" ? "step" : "generation";
-    const stopped = run.stoppedAt !== null ? ` (stopped at ${unit} ${run.stoppedAt})` : "";
-    return `Fitted${stopped}: ${fittedList(run)}`;
+    const stopped =
+      run.stoppedAt === null
+        ? ""
+        : run.method === "ELEFAN"
+          ? ` (stopped after ${grouped(run.stoppedAt)} cells)`
+          : ` (stopped at ${unitOf(run)} ${run.stoppedAt})`;
+    const best = run.method === "ELEFAN" ? ", the best cell" : "";
+    return `Fitted${stopped}${best}: ${fittedList(run)}`;
   }
   return `Entered curves: ${parList(analysis.par, seasonal)}`;
 }
@@ -105,6 +118,43 @@ function plotLabel(
     text += ` Growth curves ${curves}.`;
   }
   return text;
+}
+
+/** The surface's subtitle: `ELEFAN`, the grid, `MA` (board: "ELEFAN, 30 × 30 cells, MA 7"). */
+function surfaceSubtitle(run: RsaRun): ReactNode {
+  const [rows, cols] = run.fit.scoreMat.shape;
+  return (
+    <>
+      <Name>ELEFAN</Name>,{" "}
+      {run.options.linfFix !== null ? (
+        <>
+          {grouped(rows)} values of <Name>K</Name> at <Name>Linf_fix</Name>{" "}
+          {plain(run.options.linfFix)}
+        </>
+      ) : (
+        <>
+          {grouped(cols)} × {grouped(rows)} cells
+        </>
+      )}
+      , <Name>MA</Name> {run.options.ma}
+    </>
+  );
+}
+
+/** The surface's text summary for screen readers (DESIGN.md, "Rules for every plot"). */
+function surfaceLabel(run: RsaRun): string {
+  const [rows, cols] = run.fit.scoreMat.shape;
+  const f = run.fit;
+  const ks = `${rows} values of K, ${fixed(f.ks[0] as number, 3)} to ${fixed(f.ks[rows - 1] as number, 3)} on a log scale`;
+  const what =
+    run.options.linfFix !== null
+      ? `K-scan of ELEFAN at Linf_fix ${plain(run.options.linfFix)}: the score Rn over ${ks}`
+      : `Score surface of ELEFAN: the score Rn over ${cols} values of Linf, ${fixed(f.linfs[0] as number, 2)} to ${fixed(f.linfs[cols - 1] as number, 2)}, by ${ks}`;
+  const stopped =
+    run.stoppedAt !== null
+      ? ` Stopped after ${grouped(run.stoppedAt)} of ${grouped(run.nCells)} cells.`
+      : "";
+  return `${what}; MA ${run.options.ma}.${stopped} The best: Linf ${fixed(f.Linf, 2)}, K ${fixed(f.K, 3)}, t_anchor ${fixed(f.tAnchor, 3)}, Rn ${fixed(f.RnMax, 3)}. The table lists every score.`;
 }
 
 function EstimatesEmpty({ analysis }: { analysis: Analysis | null }) {
@@ -148,7 +198,8 @@ function Estimates({
 }) {
   const phase = useFitStore((s) => s.phase.phase);
   const run = useFitStore(currentRun);
-  const maxOf = (r: FitRun) => (r.method === "ELEFAN_SA" ? r.maxit : r.options.maxiter);
+  const maxOf = (r: FitRun) =>
+    r.method === "ELEFAN_SA" ? r.maxit : r.method === "ELEFAN" ? r.nCells : r.options.maxiter;
   const runs = useFitStore((s) => s.runs);
   const select = useFitStore((s) => s.select);
   let body: ReactNode;
@@ -167,18 +218,33 @@ function Estimates({
     body = (
       <>
         <p className="mt-1 mb-0 text-xs text-text-muted">
-          <Name>{run.method}</Name> · {run.data.fileName} · <Name>MA</Name> {run.options.ma} · seed{" "}
-          <span className="font-mono">{run.options.seed}</span> · run #{run.id}
+          <Name>{run.method}</Name> · {run.data.fileName} · <Name>MA</Name> {run.options.ma}
+          {run.method === "ELEFAN" ? (
+            <>
+              {run.options.linfFix !== null ? " · K-scan" : ""} · {run.options.method}
+            </>
+          ) : (
+            <>
+              {" "}
+              · seed <span className="font-mono">{seedOf(run)}</span>
+            </>
+          )}{" "}
+          · run #{run.id}
         </p>
         {run.stoppedAt !== null ? (
           <p className="mt-1.5 mb-0">
             <Badge tone="warning">
-              Stopped at {run.method === "ELEFAN_SA" ? "step" : "generation"} {run.stoppedAt} of{" "}
-              {maxOf(run)}
+              {run.method === "ELEFAN"
+                ? `Stopped after ${grouped(run.stoppedAt)} of ${grouped(maxOf(run))} cells`
+                : `Stopped at ${unitOf(run)} ${run.stoppedAt} of ${maxOf(run)}`}
             </Badge>
           </p>
         ) : null}
-        <EstimatesTable fit={run.fit} unit={run.data.unit} method={run.method} />
+        <EstimatesTable
+          fit={{ ...run.fit, seasonalised: seasonalOf(run) }}
+          unit={run.data.unit}
+          method={run.method}
+        />
         <ExportPanel
           run={run}
           versions={versionsOf(pf ?? null)}
@@ -239,6 +305,28 @@ function SaProgressPanel({ run }: { run: SaRun }) {
   );
 }
 
+/** The progress panel of a finished or stopped `ELEFAN` run. */
+function RsaProgressPanel({ run }: { run: RsaRun }) {
+  const { keep, discard } = useFitStore.getState();
+  const stopped = run.stoppedAt !== null;
+  return (
+    <FitProgress
+      method="ELEFAN"
+      state={stopped ? "stopped" : "finished"}
+      pending={stopped && !run.kept}
+      iter={run.stoppedAt ?? run.nCells}
+      maxiter={run.nCells}
+      best={[run.fit.RnMax]}
+      cell={null}
+      seed={null}
+      time={seconds(run.elapsedMs)}
+      ended={howItEnded(run)}
+      onKeep={() => keep(run.id)}
+      onDiscard={() => discard(run.id)}
+    />
+  );
+}
+
 /** The progress panel under the plot: the fit running, or the run shown, or a failure. */
 function Progress({ run }: { run: FitRun | null }) {
   const phase = useFitStore((s) => s.phase);
@@ -259,6 +347,21 @@ function Progress({ run }: { run: FitRun | null }) {
         elapsedMs={elapsedMs}
         seed={phase.seed}
         time={clock(elapsedMs)}
+        onStop={stopFit}
+      />
+    );
+  }
+  if (phase.phase === "running" && phase.method === "ELEFAN") {
+    return (
+      <FitProgress
+        method="ELEFAN"
+        state="running"
+        iter={phase.last?.cell ?? 0}
+        maxiter={phase.nCells}
+        best={phase.bestRn === null ? [] : [phase.bestRn]}
+        cell={phase.last ? { Linf: phase.last.Linf, K: phase.last.K } : null}
+        seed={null}
+        time={clock(performance.now() - phase.startedAt)}
         onStop={stopFit}
       />
     );
@@ -297,6 +400,7 @@ function Progress({ run }: { run: FitRun | null }) {
   }
   if (!run) return null;
   if (run.method === "ELEFAN_SA") return <SaProgressPanel run={run} />;
+  if (run.method === "ELEFAN") return <RsaProgressPanel run={run} />;
   const stopped = run.stoppedAt !== null;
   return (
     <FitProgress
@@ -332,6 +436,24 @@ function Workspace({ data }: { data: LoadedData }) {
   const shading = useWorkspaceStore((s) => s.shading);
   const table = useWorkspaceStore((s) => s.table);
   const set = useWorkspaceStore((s) => s.set);
+  // ELEFAN's run shows its score surface first; "Data and curves" goes back to the data. The
+  // choice belongs to the run it was made for: another run starts on its surface again.
+  const [viewOf, setViewOf] = useState<{ run: number; view: "surface" | "data" } | null>(null);
+  const [surfaceTable, setSurfaceTable] = useState(false);
+  const rsa: RsaRun | null = run?.method === "ELEFAN" && !fitting ? run : null;
+  const view = rsa && viewOf?.run === rsa.id ? viewOf.view : "surface";
+  const showSurface = rsa !== null && view === "surface";
+  const viewToggle = rsa ? (
+    <Segmented
+      label="View"
+      value={view}
+      onChange={(v) => setViewOf({ run: rsa.id, view: v })}
+      options={[
+        { value: "surface", label: "Surface" },
+        { value: "data", label: "Data and curves" },
+      ]}
+    />
+  ) : null;
 
   // Live, no Apply: the numbers follow the settings 150 ms after the last change.
   const settings = useDebounced(
@@ -414,9 +536,27 @@ function Workspace({ data }: { data: LoadedData }) {
         Loading…
       </p>
     );
+  } else if (showSurface && rsa) {
+    plot = (
+      <SurfacePlot
+        fit={rsa.fit}
+        kscan={rsa.options.linfFix !== null}
+        unit={data.unit}
+        fileBase={exportName(rsa)}
+        label={surfaceLabel(rsa)}
+        stopped={rsa.stoppedAt !== null}
+        toolbarStart={viewToggle}
+        table={surfaceTable}
+        onTable={setSurfaceTable}
+        onPlotElement={(el) => {
+          plotElement.current = el;
+        }}
+      />
+    );
   } else {
     plot = (
       <LfqPlot
+        toolbarStart={viewToggle}
         midLengths={data.lfq.midLengths}
         dates={data.lfq.dates}
         yearDecimals={analysis.yearDecimals}
@@ -451,9 +591,19 @@ function Workspace({ data }: { data: LoadedData }) {
       <main className="min-w-0 px-5 pt-4 pb-6">
         <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-xl" style={{ letterSpacing: "-0.01em" }}>
-            {fittingMethod ? `Fitting ${fittingMethod}` : "Restructured data"}
+            {fittingMethod
+              ? `Fitting ${fittingMethod}`
+              : showSurface
+                ? rsa?.options.linfFix !== null
+                  ? "K-scan"
+                  : "Score surface"
+                : "Restructured data"}
           </h1>
-          {subtitle ? <span className="text-sm text-text-muted">{subtitle}</span> : null}
+          {showSurface && rsa ? (
+            <span className="text-sm text-text-muted">{surfaceSubtitle(rsa)}</span>
+          ) : subtitle ? (
+            <span className="text-sm text-text-muted">{subtitle}</span>
+          ) : null}
         </div>
         {plot}
         <Progress run={run} />

@@ -2,7 +2,7 @@
 // session's runs (method, seed, `Rn`, `Linf`, `K`), in memory only. Choosing one shows it: its curves,
 // estimates, progress and exports.
 
-import type { FitRun } from "../app/fit";
+import { type FitRun, seedOf } from "../app/fit";
 import { fixed } from "../app/format";
 
 export interface RunListProps {
@@ -27,7 +27,8 @@ export function RunList({ runs, current, onSelect }: RunListProps) {
                 className={`flex w-full flex-wrap items-baseline justify-between gap-x-2 rounded-control px-1 py-1.5 text-left hover:bg-surface-sunken ${on ? "font-semibold text-text" : "text-text-muted"}`}
               >
                 <span className="font-mono whitespace-nowrap">
-                  #{run.id} · {run.method} · seed {run.options.seed}
+                  #{run.id} · {run.method}
+                  {seedOf(run) !== null ? ` · seed ${seedOf(run)}` : ""}
                   {run.stoppedAt !== null ? ` · stopped at ${run.stoppedAt}` : ""}
                 </span>
                 <span className="ml-auto text-right whitespace-nowrap">

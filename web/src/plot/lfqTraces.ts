@@ -12,7 +12,7 @@ import type { CurveLine } from "../app/analysis";
 import { fixed, grouped, monthName, plain } from "../app/format";
 import type { PlotShow, PlotStyle } from "../app/workspace";
 import type { Data, Layout } from "./plotly";
-import type { TokenReader } from "./plotTheme";
+import { hoverHead, type TokenReader } from "./plotTheme";
 
 /** `hist.sc`: the longest bar is this fraction of the shortest gap between samples. */
 export const HIST_SC = 0.5;
@@ -151,7 +151,7 @@ function tooltip(input: LfqPlotInput, cell: Cell): string {
   const date = input.dates[sample] ?? "";
   const count = value(input.counts, length, sample);
   const rows = [
-    `<span style="font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-weight:600">${date}</span>`,
+    hoverHead(date),
     `Length  ${plain(input.midLengths[length] as number)} ${input.unit}`,
     `Count  ${grouped(count)}`,
   ];

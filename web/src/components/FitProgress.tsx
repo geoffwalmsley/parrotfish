@@ -3,9 +3,11 @@
 // `maxiter`, a bar, the best and mean `Rn`, the `run` counter, the seed, the time, the fitness
 // chart (`GA::plot`'s best and mean per generation) and Stop. Running `ELEFAN_SA` (#107): step k
 // of `maxit`, the bar against `maxit` and the clock against `SA_time`, the best `Rn`, the
-// temperature, the evaluations, the seed, the best `Rn` per temperature step and Stop. Then
-// finished, stopped (with Keep and Discard) or failed. The values are the package's
-// (`GaProgress`, `GaFit.bestFitness`, `meanFitness`; `SaProgress`).
+// temperature, the evaluations, the seed, the best `Rn` per temperature step and Stop. Running
+// `ELEFAN` (#108): cell k of the grid, a bar, the best `Rn` so far and the cell just scored, and
+// Stop; no chart (the score surface is the plot). Then finished, stopped (with Keep and Discard)
+// or failed. The values are the package's (`GaProgress`, `GaFit.bestFitness`, `meanFitness`;
+// `SaProgress`; `RsaProgress`).
 
 import { useMemo } from "react";
 import { fixed, grouped } from "../app/format";
@@ -21,13 +23,14 @@ export type FitProgressState = "running" | "finished" | "stopped" | "failed";
 
 interface Common {
   state: FitProgressState;
-  /** The generations (temperature steps) run so far, or in all. */
+  /** The generations (temperature steps, cells) run so far, or in all. */
   iter: number;
-  /** `maxiter` (`ELEFAN_GA`) or `maxit` (`ELEFAN_SA`). */
+  /** `maxiter` (`ELEFAN_GA`), `maxit` (`ELEFAN_SA`) or the cells of the grid (`ELEFAN`). */
   maxiter: number;
-  /** Best fitness (`Rn`) per generation or step. */
+  /** Best fitness (`Rn`) per generation or step; for `ELEFAN` the best so far alone. */
   best: readonly number[];
-  seed: number;
+  /** The seed; `ELEFAN` has none (null). */
+  seed: number | null;
   /** Elapsed time, formatted ("0:02 elapsed", or "3.1 s" once ended). */
   time: string;
   /** How it ended, for finished and stopped ("50 of 50 generations: maxiter reached"). */
@@ -60,11 +63,17 @@ interface SaDetail {
   elapsedMs: number;
 }
 
-export type FitProgressProps = Common & (GaDetail | SaDetail);
+interface RsaDetail {
+  method: "ELEFAN";
+  /** The cell just scored (its `Linf` and `K`), while running. */
+  cell: { Linf: number; K: number } | null;
+}
 
-/** The unit of a fit's progress: a generation of the GA, a temperature step of GenSA. */
+export type FitProgressProps = Common & (GaDetail | SaDetail | RsaDetail);
+
+/** The unit of a fit's progress: a generation of the GA, a temperature step of GenSA, a cell. */
 function unitOf(p: FitProgressProps): string {
-  return p.method === "ELEFAN_SA" ? "step" : "generation";
+  return p.method === "ELEFAN_SA" ? "step" : p.method === "ELEFAN" ? "cell" : "generation";
 }
 
 /** A temperature to 3 significant digits, as R prints it short (`1e+05` as `100000`). */
@@ -185,13 +194,21 @@ function announcement(p: FitProgressProps): string {
   const unit = unitOf(p);
   switch (p.state) {
     case "running": {
-      const tens = Math.floor(p.iter / 10) * 10;
+      // ELEFAN's cells are many and quick: every tenth of the grid
+      const every = p.method === "ELEFAN" ? Math.max(10, Math.ceil(p.maxiter / 10)) : 10;
+      const tens = Math.floor(p.iter / every) * every;
+      if (p.method === "ELEFAN")
+        return tens > 0
+          ? `Scoring: cell ${grouped(tens)} of ${grouped(p.maxiter)}${rn}.`
+          : "Scoring started.";
       return tens > 0 ? `Fitting: ${unit} ${tens} of ${p.maxiter}${rn}.` : "Fitting started.";
     }
     case "finished":
       return `Fit finished: ${p.ended}${rn}.`;
     case "stopped":
-      return `Fit stopped at ${unit} ${p.iter} of ${p.maxiter}${rn}.`;
+      return p.method === "ELEFAN"
+        ? `Fit stopped after ${grouped(p.iter)} of ${grouped(p.maxiter)} cells${rn}.`
+        : `Fit stopped at ${unit} ${p.iter} of ${p.maxiter}${rn}.`;
     case "failed":
       return `The fit failed: ${p.message}`;
   }
@@ -214,7 +231,8 @@ function limitClock(seconds: number): string {
 export function FitProgress(props: FitProgressProps) {
   const { state, iter, maxiter, best, seed, time, pending } = props;
   const sa = props.method === "ELEFAN_SA" ? props : null;
-  const ga = props.method === "ELEFAN_SA" ? null : props;
+  const rsa = props.method === "ELEFAN" ? props : null;
+  const ga = props.method === "ELEFAN_SA" || props.method === "ELEFAN" ? null : props;
   const unit = unitOf(props);
   const last = best.length;
   let head: React.ReactNode;
@@ -222,7 +240,9 @@ export function FitProgress(props: FitProgressProps) {
     head = (
       <>
         <h2 className="text-md">
-          Fitting: {unit} {iter} of {maxiter}
+          {rsa
+            ? `Scoring: cell ${grouped(iter)} of ${grouped(maxiter)}`
+            : `Fitting: ${unit} ${iter} of ${maxiter}`}
         </h2>
         <Badge tone="accent">Running</Badge>
         <span className="flex-1" />
@@ -243,7 +263,9 @@ export function FitProgress(props: FitProgressProps) {
     head = (
       <>
         <h2 className="text-md">
-          Fit stopped at {unit} {iter} of {maxiter}
+          {rsa
+            ? `Fit stopped after ${grouped(iter)} of ${grouped(maxiter)} cells`
+            : `Fit stopped at ${unit} ${iter} of ${maxiter}`}
         </h2>
         <Badge tone="warning">Stopped</Badge>
       </>
@@ -283,7 +305,13 @@ export function FitProgress(props: FitProgressProps) {
       {state === "stopped" && pending ? (
         <>
           <p className="mt-2 mb-0 text-sm">
-            {sa ? (
+            {rsa ? (
+              <>
+                The result is the best of the {grouped(iter)} cells scored, of {grouped(maxiter)}. R
+                scores every cell, so its call gives the whole grid's estimates; Python's stops here
+                too.
+              </>
+            ) : sa ? (
               <>
                 The result is the best of the {iter} steps run: the same as a run with{" "}
                 <Name>{`maxit = ${iter + 1}`}</Name> and no <Name>SA_time</Name> (GenSA's last step
@@ -328,6 +356,18 @@ export function FitProgress(props: FitProgressProps) {
             >
               <i className="block h-full bg-accent" style={{ width: `${share(props) * 100}%` }} />
             </div>
+          ) : rsa ? (
+            <div
+              role="progressbar"
+              aria-label="Cells"
+              aria-valuemin={0}
+              aria-valuemax={maxiter}
+              aria-valuenow={iter}
+              aria-valuetext={`Cell ${iter} of ${maxiter}`}
+              className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-sunken"
+            >
+              <i className="block h-full bg-accent" style={{ width: `${share(props) * 100}%` }} />
+            </div>
           ) : (
             <div
               role="progressbar"
@@ -359,11 +399,27 @@ export function FitProgress(props: FitProgressProps) {
                 <Stat label="Evaluations">{grouped(sa.evaluations)}</Stat>
               </>
             ) : null}
-            <Stat label="Seed">
-              <span className="font-mono">{seed}</span>
-            </Stat>
+            {rsa ? (
+              <>
+                <Stat label="Cells">
+                  {grouped(iter)} of {grouped(maxiter)}
+                </Stat>
+                {rsa.cell && state === "running" ? (
+                  <Stat label="Scoring">
+                    <span className="font-mono text-base">
+                      Linf {fixed(rsa.cell.Linf, 2)} · K {fixed(rsa.cell.K, 3)}
+                    </span>
+                  </Stat>
+                ) : null}
+              </>
+            ) : null}
+            {seed !== null ? (
+              <Stat label="Seed">
+                <span className="font-mono">{seed}</span>
+              </Stat>
+            ) : null}
           </dl>
-          <FitnessChart best={best} mean={ga ? ga.mean : null} maxiter={maxiter} />
+          {rsa ? null : <FitnessChart best={best} mean={ga ? ga.mean : null} maxiter={maxiter} />}
         </>
       )}
     </section>

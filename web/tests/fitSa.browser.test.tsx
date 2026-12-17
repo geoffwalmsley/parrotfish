@@ -190,7 +190,7 @@ test("Stop keeps the best fit so far: the run with maxit set to that step plus o
   await userEvent.click(runButton());
   await until(() => {
     const p = useFitStore.getState().phase;
-    return p.phase === "running" && (p.last?.iter ?? 0) >= 3;
+    return p.phase === "running" && p.method !== "ELEFAN" && (p.last?.iter ?? 0) >= 3;
   });
   expect(text()).toContain("Fitting ELEFAN_SA");
   expect(text()).toMatch(/Fitting: step \d+ of 5000/);
@@ -266,7 +266,7 @@ describe.each(["light", "dark"] as const)("%s theme", (theme) => {
     await userEvent.click(runButton());
     await until(() => {
       const p = useFitStore.getState().phase;
-      return p.phase === "running" && (p.last?.iter ?? 0) >= 3;
+      return p.phase === "running" && p.method !== "ELEFAN" && (p.last?.iter ?? 0) >= 3;
     });
     await userEvent.click(page.getByRole("button", { name: "Stop" }));
     await until(() => text().includes("Keep the result"));

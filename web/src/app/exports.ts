@@ -1,13 +1,15 @@
 // A run's exports and code (DESIGN.md, Behaviour, "Exports" and "Run it in R"; board
 // docs/design/results.html): the estimates and settings as CSV, the settings as JSON that load
-// back, and the TropFishR and Python calls that give the same estimates, for `ELEFAN_GA` (#24)
-// and `ELEFAN_SA` (#107). Text only: the numbers are the package's (`GaFit`, `SaFit`) and the
+// back, and the TropFishR and Python calls that give the same estimates, for `ELEFAN_GA` (#24),
+// `ELEFAN_SA` (#107) and `ELEFAN` (#108, with its score surface as CSV). Text only: the numbers
+// are the package's (`GaFit`, `SaFit`, `RsaFit`) and the
 // settings posted, written with every digit (the shortest text that reads back as the same
 // double, in R, Python and JavaScript alike).
 
-import type { GrowthPar } from "parrotfish-wasm";
+import type { GrowthPar, RsaFit } from "parrotfish-wasm";
 import { EXAMPLES } from "../data/examples";
 import {
+  DEFAULT_K_GRID,
   FIT_DEFAULTS,
   type FitMethod,
   type FitRun,
@@ -18,7 +20,11 @@ import {
   type GaRun,
   GENSA_SEED,
   GENSA_VERSION,
+  type GridSpec,
   R_NAME,
+  RSA_DEFAULTS,
+  type RsaRun,
+  type RsaSettings,
   type RunData,
   SA_DEFAULTS,
   type SaRun,
@@ -64,7 +70,9 @@ function examplePath(name: string): string | undefined {
 /** The base of the exports' file names: `parrotfish-synLFQ4-ELEFAN_GA-seed1111`. */
 export function exportName(run: FitRun): string {
   const stopped = run.stoppedAt !== null ? `-stopped${run.stoppedAt}` : "";
-  return `parrotfish-${fileStem(run.data.fileName)}-${run.method}-seed${run.options.seed}${stopped}`;
+  // ELEFAN draws no random numbers: no seed
+  const seed = run.method === "ELEFAN" ? "" : `-seed${run.options.seed}`;
+  return `parrotfish-${fileStem(run.data.fileName)}-${run.method}${seed}${stopped}`;
 }
 
 /** The R list of the bounds, over two lines: `list(Linf = 70, K = 0.25,\n t_anchor = 0, ...)`. */
@@ -117,6 +125,7 @@ function rData(data: RunData): { lines: string[]; lfq: string } {
  */
 export function rCall(run: FitRun): string {
   if (run.method === "ELEFAN_SA") return rCallSa(run);
+  if (run.method === "ELEFAN") return rCallRsa(run);
   const { data, options, fit } = run;
   const { lines, lfq } = rData(data);
   if (run.stoppedAt !== null) {
@@ -177,6 +186,7 @@ function pyDict(par: GrowthPar): string {
  */
 export function pythonCall(run: FitRun): string {
   if (run.method === "ELEFAN_SA") return pythonCallSa(run);
+  if (run.method === "ELEFAN") return pythonCallRsa(run);
   const { options, fit } = run;
   const lines = pyData(run.data);
   if (run.stoppedAt !== null) {
@@ -216,6 +226,7 @@ function field(value: string): string {
  */
 export function estimatesCsv(run: FitRun, versions: Versions, exported: Date): string {
   if (run.method === "ELEFAN_SA") return estimatesCsvSa(run, versions, exported);
+  if (run.method === "ELEFAN") return estimatesCsvRsa(run, versions, exported);
   const { data, options, fit } = run;
   const rows: [string, string][] = [
     ["method", "ELEFAN_GA"],
@@ -281,6 +292,7 @@ const FORMAT = "parrotfish settings";
 /** "Settings (JSON)": the run's settings alone, which load back (`readSettingsJson`). */
 export function settingsJson(run: FitRun): string {
   if (run.method === "ELEFAN_SA") return settingsJsonSa(run);
+  if (run.method === "ELEFAN") return settingsJsonRsa(run);
   const { data, options, fit } = run;
   const settings = {
     format: FORMAT,
@@ -338,9 +350,9 @@ export function readSettingsJson(text: string): { settings: LoadedSettings } | {
       error: 'This file is not parrotfish\'s settings: it has no format "parrotfish settings".',
     };
   }
-  if (o.method !== "ELEFAN_GA" && o.method !== "ELEFAN_SA") {
+  if (o.method !== "ELEFAN_GA" && o.method !== "ELEFAN_SA" && o.method !== "ELEFAN") {
     return {
-      error: `These settings are for ${String(o.method)}; the app runs ELEFAN_GA and ELEFAN_SA.`,
+      error: `These settings are for ${String(o.method)}; the app runs ELEFAN_GA, ELEFAN_SA and ELEFAN.`,
     };
   }
   const method = o.method as FitMethod;
@@ -368,6 +380,7 @@ export function readSettingsJson(text: string): { settings: LoadedSettings } | {
         low: side(o.low_par),
         up: side(o.up_par),
         init: method === "ELEFAN_SA" ? side(o.init_par) : {},
+        rsa: method === "ELEFAN" ? rsaSettingsOf(o) : RSA_DEFAULTS,
         sa:
           method === "ELEFAN_SA"
             ? {
@@ -584,7 +597,229 @@ function settingsJsonSa(run: SaRun): string {
  * The line under "Run it in R": whether TropFishR gives these estimates (`saRepeatsInR`), and
  * which versions.
  */
-export function repeatNote(run: FitRun): "same" | "seed" | "time" {
+export function repeatNote(run: FitRun): "same" | "seed" | "time" | "cells" {
+  if (run.method === "ELEFAN") return run.stoppedAt !== null ? "cells" : "same";
   if (run.method !== "ELEFAN_SA" || saRepeatsInR(run)) return "same";
   return run.options.seed !== GENSA_SEED ? "seed" : "time";
+}
+
+// ELEFAN (#108)
+
+/** Whether a `K_range` is TropFishR's default, which the calls leave out. */
+function isDefaultK(k: GridSpec): boolean {
+  return (
+    k.from === DEFAULT_K_GRID.from && k.to === DEFAULT_K_GRID.to && k.steps === DEFAULT_K_GRID.steps
+  );
+}
+
+/** The comments the calls of an `ELEFAN` run carry: a stopped run scored only some cells. */
+function rsaComments(run: RsaRun, python: boolean): string[] {
+  if (run.stoppedAt === null) return [];
+  return python
+    ? [`# Stopped after ${run.stoppedAt} of ${run.nCells} cells: progress stops the fit there`]
+    : [
+        `# Stopped after ${run.stoppedAt} of ${run.nCells} cells in parrotfish: R scores every cell,`,
+        "# so this call gives the whole grid's estimates. The Python call stops where the app did.",
+      ];
+}
+
+/** The grid and the rest of `ELEFAN`'s arguments, as `name = value` (R) or `name=value` (Python). */
+function rsaArgs(run: RsaRun, python: boolean): string[] {
+  const { options } = run;
+  const set = python
+    ? (k: string, v: string) => `${k}=${v}`
+    : (k: string, v: string) => `${k} = ${v}`;
+  const grid = (g: GridSpec, log: boolean) =>
+    python
+      ? `parrotfish.elefan.grid(${exact(g.from)}, ${exact(g.to)}, ${g.steps}${log ? ", log=True" : ""})`
+      : log
+        ? `exp(seq(log(${exact(g.from)}), log(${exact(g.to)}), length.out = ${g.steps}))`
+        : `seq(${exact(g.from)}, ${exact(g.to)}, length.out = ${g.steps})`;
+  const args: string[] = [];
+  if (options.addlSqrt)
+    args.push(set(python ? "addl_sqrt" : "addl.sqrt", python ? "True" : "TRUE"));
+  if (options.linfFix !== null)
+    args.push(set(python ? "linf_fix" : "Linf_fix", exact(options.linfFix)));
+  else if (options.linfGrid)
+    args.push(set(python ? "linf_range" : "Linf_range", grid(options.linfGrid, false)));
+  if (!isDefaultK(options.kGrid))
+    args.push(set(python ? "k_range" : "K_range", grid(options.kGrid, true)));
+  if (options.C !== 0) args.push(set("C", exact(options.C)));
+  if (options.ts !== 0) args.push(set("ts", exact(options.ts)));
+  if (options.method === "cross") {
+    args.push(set("method", quoted("cross")));
+    if (options.crossMax)
+      args.push(set(python ? "cross_max" : "cross.max", python ? "True" : "TRUE"));
+    else {
+      const date = quoted(options.crossDate as string);
+      args.push(
+        set(python ? "cross_date" : "cross.date", python ? date : `as.Date(${date})`),
+        set(
+          python ? "cross_mid_length" : "cross.midLength",
+          exact(options.crossMidLength as number),
+        ),
+      );
+    }
+  }
+  return args;
+}
+
+/** The arguments, an indented line each, the last closing the call. */
+function argLines(head: string, args: string[], indent: string): string[] {
+  if (args.length === 0) return [`${head})`];
+  return [`${head},`, ...args.map((a, i) => `${indent}${a}${i === args.length - 1 ? ")" : ","}`)];
+}
+
+/**
+ * The TropFishR call for an `ELEFAN` run: `MA`, the grid as typed (`seq(...)`, `exp(seq(log
+ * ...))`, left out at R's defaults), `Linf_fix` for a K-scan, `C` and `ts` when not 0, and the
+ * cross method's bin.
+ */
+export function rCallRsa(run: RsaRun): string {
+  const { lines, lfq } = rData(run.data);
+  lines.push(...rsaComments(run, false));
+  return [
+    ...lines,
+    ...argLines(`fit <- ELEFAN(${lfq}, MA = ${run.options.ma}`, rsaArgs(run, false), "  "),
+  ].join("\n");
+}
+
+/**
+ * The Python call for an `ELEFAN` run (`parrotfish.elefan.fit_rsa`), the grid from
+ * `parrotfish.elefan.grid` (R's values; numpy's are not); a stopped run stops at the same cell.
+ */
+export function pythonCallRsa(run: RsaRun): string {
+  const lines = [...pyData(run.data), ...rsaComments(run, true)];
+  const args = rsaArgs(run, true);
+  if (run.stoppedAt !== null) args.push(`progress=lambda p: p["cell"] < ${run.stoppedAt}`);
+  return [
+    ...lines,
+    ...argLines(`fit = parrotfish.elefan.fit_rsa(lfq, ma=${run.options.ma}`, args, "    "),
+    'print(fit["par"], fit["Rn_max"])',
+  ].join("\n");
+}
+
+/** The grid's rows of the CSV: as typed, or `default`. */
+function gridRows(name: string, g: GridSpec | null): [string, string][] {
+  if (!g) return [[name, "default"]];
+  return [
+    [`${name}.from`, exact(g.from)],
+    [`${name}.to`, exact(g.to)],
+    [`${name}.length.out`, String(g.steps)],
+  ];
+}
+
+/** "Estimates and settings (CSV)" of an `ELEFAN` run. */
+function estimatesCsvRsa(run: RsaRun, versions: Versions, exported: Date): string {
+  const { data, options, fit } = run;
+  const rows: [string, string][] = [
+    ["method", "ELEFAN"],
+    [
+      "result",
+      run.stoppedAt !== null
+        ? `stopped after ${run.stoppedAt} of ${run.nCells} cells (the best of those scored)`
+        : `finished: ${run.nCells} cells`,
+    ],
+    ["Linf", exact(fit.Linf)],
+    ["K", exact(fit.K)],
+    ["t_anchor", exact(fit.tAnchor)],
+    ["C", exact(fit.C)],
+    ["ts", exact(fit.ts)],
+    ["phiL", exact(fit.phiL)],
+    ["Rn", exact(fit.RnMax)],
+    ["ncohort", exact(fit.ncohort)],
+    ["agemax", exact(fit.agemax)],
+    ["cells", String(run.nCells)],
+    ...dataRows(data),
+    ["MA", String(options.ma)],
+    ["addl.sqrt", options.addlSqrt ? "TRUE" : "FALSE"],
+    ["Linf_fix", options.linfFix === null ? "NA" : exact(options.linfFix)],
+  ];
+  if (options.linfFix === null) rows.push(...gridRows("Linf_range", options.linfGrid));
+  rows.push(...gridRows("K_range", options.kGrid), ["K_range.log", "TRUE"]);
+  rows.push(
+    ["method_t_anchor", options.method],
+    ["cross.date", options.crossDate ?? "NULL"],
+    ["cross.midLength", options.crossMidLength === null ? "NULL" : exact(options.crossMidLength)],
+    ["cross.max", options.crossMax ? "TRUE" : "FALSE"],
+    ["parrotfish_version", versions.parrotfish],
+    ["tropfishr_commit", versions.tropfishr],
+    ["exported", exported.toISOString()],
+  );
+  return csvOf(rows);
+}
+
+/**
+ * "Score surface (CSV)": `score_mat` as R names it, a row per `K` (`rownames`, rounded to 2
+ * decimals) and a column per `Linf` (`colnames`), every digit; NA for a cell not scored
+ * (a stopped run), as the app's other CSVs write a missing value.
+ */
+export function surfaceCsv(fit: Pick<RsaFit, "scoreMat" | "kNames" | "linfNames">): string {
+  const { data, shape } = fit.scoreMat;
+  const [rows, cols] = shape;
+  const lines = [["K", ...fit.linfNames].map(field).join(",")];
+  for (let i = 0; i < rows; i++) {
+    // Row-major (`Matrix`): row i is data[i * cols .. (i + 1) * cols]
+    const scores = Array.from(data.subarray(i * cols, (i + 1) * cols), exact);
+    lines.push([field(fit.kNames[i] ?? ""), ...scores].join(","));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** "Settings (JSON)" of an `ELEFAN` run: its arguments, the grid as typed. */
+function settingsJsonRsa(run: RsaRun): string {
+  const { data, options } = run;
+  const grid = (g: GridSpec | null) =>
+    g ? { from: g.from, to: g.to, "length.out": g.steps } : null;
+  const settings = {
+    format: FORMAT,
+    version: 1,
+    method: "ELEFAN",
+    data: {
+      file: data.fileName,
+      example: data.example,
+      sha256: data.sha256,
+      samplesLeftOut: data.leftOut.map((s) => s.date),
+    },
+    ...(run.stoppedAt !== null ? { stopped: { cell: run.stoppedAt, cells: run.nCells } } : {}),
+    MA: options.ma,
+    "addl.sqrt": options.addlSqrt,
+    Linf_fix: options.linfFix,
+    Linf_range: options.linfFix === null ? grid(options.linfGrid) : null,
+    K_range: { ...grid(options.kGrid), log: true },
+    C: options.C,
+    ts: options.ts,
+    t_anchor: {
+      method: options.method,
+      "cross.date": options.crossDate,
+      "cross.midLength": options.crossMidLength,
+      "cross.max": options.crossMax,
+    },
+  };
+  return `${JSON.stringify(settings, null, 2)}\n`;
+}
+
+/** `ELEFAN`'s settings read back from its JSON, as the fields' text. */
+function rsaSettingsOf(o: Record<string, unknown>): RsaSettings {
+  const num = (v: unknown, fallback: string) => (typeof v === "number" ? exact(v) : fallback);
+  const grid = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+  const linf = grid(o.Linf_range);
+  const k = grid(o.K_range);
+  const t = grid(o.t_anchor);
+  return {
+    grid: typeof o.Linf_fix === "number" ? "kscan" : "surface",
+    linfFrom: num(linf.from, ""),
+    linfTo: num(linf.to, ""),
+    linfSteps: num(linf["length.out"], ""),
+    linfFix: num(o.Linf_fix, ""),
+    kFrom: num(k.from, RSA_DEFAULTS.kFrom),
+    kTo: num(k.to, RSA_DEFAULTS.kTo),
+    kSteps: num(k["length.out"], RSA_DEFAULTS.kSteps),
+    C: num(o.C, RSA_DEFAULTS.C),
+    ts: num(o.ts, RSA_DEFAULTS.ts),
+    method: t.method === "cross" ? "cross" : "optimise",
+    crossMax: t["cross.max"] === true,
+    crossDate: typeof t["cross.date"] === "string" ? t["cross.date"] : "",
+    crossMidLength: num(t["cross.midLength"], ""),
+  };
 }
