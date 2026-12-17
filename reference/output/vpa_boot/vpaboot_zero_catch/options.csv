@@ -1,0 +1,13 @@
+name,value
+natMort,M
+a,0.0001
+b,3
+catch_unit,
+catch_corFac,0
+LW_unit,kg
+analysis_type,VPA
+algorithm,new
+yearSel,
+yearCombine,TRUE
+binSize,
+CI,95

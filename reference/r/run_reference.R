@@ -298,6 +298,26 @@
 #   predict.csv    x, then predict(fit, x, deriv = 0), ..., deriv = 4, as d0, ..., d4
 #   predict_error.txt   R's message, instead of predict.csv, when predict() stops
 #
+# vpa_boot (VPA with boot: VPA_boot, with bootLfq, lfqRaise and lfqModify's plus group; plot off):
+#   input.csv      the length-frequency data passed as param (wide format, NA kept)
+#   boot.csv       the columns of boot$bootRaw VPA_boot reads, a row per resample: x, seed
+#                  (boot$seed), Linf, K, M (the natMort column) and FM
+#   options.csv    the other arguments (name,value): natMort (the column's name), a and b as
+#                  VPA_boot reads them (param$par's, else param's; before LW_unit; no row when
+#                  NULL), catch_unit and binSize (empty for R's default NA), catch_corFac (its
+#                  values separated by blanks, empty for NA), LW_unit, analysis_type, algorithm,
+#                  yearSel (repeated; empty for NA), yearCombine, CI
+#   landings.csv   with landings only: the landings, as for lfqraise; sampleweight.csv the
+#                  sampleWeight, when given; raise.csv raiseBy (name,value)
+#   resamples.csv  a row per resample: x, N, B (bootRaw's new columns), plus_group (the
+#                  plus_group VPA_boot passed to VPA, read by a trace on VPA; NA when the
+#                  resample was skipped before) and skip (the reason it was skipped, NA if not;
+#                  read by a trace on exit of VPA_boot)
+#   fmvec.csv      misc$FMvecVPA: per resample, the mid-lengths and the fishing mortality at
+#                  length (x,i,midLength,FM)
+#   summary.csv    what,name,value: maxDen, median and CI (lo, up) of N and B
+#   messages.txt   what VPA prints (writeLines) for the resamples, when it prints
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -2406,6 +2426,153 @@ run_predictmod_tb_grid <- function(case) {
               paste(format(res$df_Es$Fmax, digits = 6), collapse = " ")))
 }
 
+# vpa_boot: VPA(param, boot = boot, ...), which calls VPA_boot. source is the lfq data (as for
+# catchcurve_boot), with a and b (R expressions; empty: none) added as param$a and param$b; boot
+# an R expression giving the lfqBoot object (vb_chain and vb_hand below help); natMort the name
+# of its column; catch_corFac, landings, sampleWeight, yearSel, binSize and CI R expressions,
+# and catch_unit, LW_unit, raiseBy, analysis_type, algorithm and yearCombine as they are (empty:
+# R's default).
+#
+# vb_chain(rows): the assessment chain of test-bootstrap-assessment.R on the resamples `rows`
+# of alba_boot: M_empirical's Then_growth, a third of it as M_low (Then's M is above Z for
+# alba), and catchCurve with the selection ogive and natMort = "M_low", alba's two years
+# combined. Computed once per `rows`.
+VB_CHAIN <- new.env()
+vb_chain <- function(rows = 1:15) {
+  key <- paste(c(range(rows), length(rows)), collapse = "_")
+  if (is.null(VB_CHAIN[[key]])) {
+    lfq <- alba
+    lfq$a <- 0.0001
+    lfq$b <- 3
+    m <- M_empirical(method = "Then_growth", boot = cc_boot(alba_boot, rows))
+    m$bootRaw$M_low <- m$bootRaw$M_Then / 3
+    VB_CHAIN[[key]] <- suppressWarnings(suppressMessages(
+      catchCurve(lfq, boot = m, calc_ogive = TRUE, natMort = "M_low", yearCombine = TRUE,
+                 plot = FALSE)))
+  }
+  VB_CHAIN[[key]]
+}
+# vb_hand(Linf, K, M, FM): an lfqBoot object made by hand, with the seeds 1, 2, ...
+vb_hand <- function(Linf, K = 2, M = 0.8, FM = 1.2) {
+  br <- data.frame(Linf = Linf, K = K, M = M, FM = FM)
+  structure(list(bootRaw = br, seed = seq_len(nrow(br))), class = "lfqBoot")
+}
+run_vpa_boot <- function(case) {
+  dir <- case_dir("vpa_boot", case$case)
+  lfq <- load_lfq(case$source)
+  arg <- function(name, default = NULL, f = eval_r)
+    if (nzchar(case[[name]])) f(case[[name]]) else default
+  if (nzchar(case$a)) lfq$a <- eval_r(case$a)
+  if (nzchar(case$b)) lfq$b <- eval_r(case$b)
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+  boot <- eval_r(case$boot)
+  br <- boot$bootRaw
+  natMort <- case$natMort
+  stopifnot(nzchar(natMort), all(c("Linf", "K", "FM", natMort) %in% names(br)))
+  n <- nrow(br)
+  writeLines(c("x,seed,Linf,K,M,FM", vapply(seq_len(n), function(x)
+    paste(c(x, num(c(boot$seed[x], br$Linf[x], br$K[x], br[[natMort]][x], br$FM[x]))),
+          collapse = ","), "")),
+    file.path(dir, "boot.csv"))
+
+  args <- list(natMort = natMort, catch_unit = arg("catch_unit", NA, identity),
+               catch_corFac = arg("catch_corFac", NA), LW_unit = arg("LW_unit", "kg", identity),
+               analysis_type = arg("analysis_type", "VPA", identity),
+               algorithm = arg("algorithm", "new", identity),
+               yearSel = arg("yearSel", NA),
+               yearCombine = as.logical(arg("yearCombine", "FALSE", identity)),
+               binSize = arg("binSize", NA), CI = arg("CI", 95))
+  # a and b as VPA_boot reads them (lines 18-19)
+  a <- if (!is.null(lfq$par$a)) lfq$par$a else lfq$a
+  b <- if (!is.null(lfq$par$b)) lfq$par$b else lfq$b
+  writeLines(c("name,value",
+               paste0("natMort,", natMort),
+               if (!is.null(a)) paste0("a,", num(a)),
+               if (!is.null(b)) paste0("b,", num(b)),
+               paste0("catch_unit,", if (is.na(args$catch_unit)) "" else args$catch_unit),
+               paste0("catch_corFac,", if (is.na(args$catch_corFac[1])) "" else
+                 paste(num(args$catch_corFac), collapse = " ")),
+               paste0("LW_unit,", args$LW_unit),
+               paste0("analysis_type,", args$analysis_type),
+               paste0("algorithm,", args$algorithm),
+               if (is.na(args$yearSel[1])) "yearSel," else paste0("yearSel,", num(args$yearSel)),
+               paste0("yearCombine,", toupper(args$yearCombine)),
+               paste0("binSize,", if (is.na(args$binSize)) "" else num(args$binSize)),
+               paste0("CI,", num(args$CI))),
+             file.path(dir, "options.csv"))
+  landings <- arg("landings")
+  if (!is.null(landings)) {
+    args <- c(args, list(landings = landings, sampleWeight = arg("sampleWeight"),
+                         raiseBy = arg("raiseBy", "sample", identity)))
+    write_named(file.path(dir, "landings.csv"), landings)
+    if (!is.null(args$sampleWeight))
+      write_named(file.path(dir, "sampleweight.csv"), args$sampleWeight)
+    writeLines(c("name,value", paste0("raiseBy,", args$raiseBy)), file.path(dir, "raise.csv"))
+  }
+
+  # the plus_group VPA_boot passes to VPA for each resample (x, from VPA_boot's frame), and
+  # VPA_boot's skip on exit
+  for (v in c(".parrotfish_pg", ".parrotfish_vb")) {
+    if (exists(v, envir = globalenv())) rm(list = v, envir = globalenv())
+  }
+  assign(".parrotfish_pg", list(), envir = globalenv())
+  ns <- asNamespace("TropFishR")
+  capture.output(suppressMessages({
+    trace("VPA", where = ns, print = FALSE, tracer = quote({
+      .pf <- Filter(function(e) exists("FMvecVPA", envir = e, inherits = FALSE), sys.frames())
+      if (is.null(boot) && length(.pf) > 0)
+        assign(".parrotfish_pg", c(get(".parrotfish_pg", envir = globalenv()),
+          list(c(get("x", envir = .pf[[length(.pf)]]), plus_group))), envir = globalenv())
+    }))
+    trace("VPA_boot", where = ns, print = FALSE, exit = quote(if (exists("FMvecVPA", inherits = FALSE))
+      assign(".parrotfish_vb", list(skip = skip), envir = globalenv())))
+  }))
+  on.exit(suppressMessages({
+    untrace("VPA", where = ns)
+    untrace("VPA_boot", where = ns)
+  }))
+  msgs <- character(0)
+  res <- call_r(dir, case$case, function() {
+    tc <- textConnection(NULL, "w")
+    sink(tc)
+    on.exit({ sink(); msgs <<- textConnectionValue(tc); close(tc) })
+    do.call(TropFishR::VPA, c(list(param = lfq, boot = boot, plot = FALSE), args))
+  })
+  if (length(msgs) > 0) writeLines(msgs, file.path(dir, "messages.txt"))
+  if (is.null(res)) return(invisible())
+
+  # VPA_boot adds N and B to bootRaw, maxDen, median and CI, and FMvecVPA to misc
+  stopifnot(inherits(res, "lfqBoot"), identical(res$seed, boot$seed),
+            identical(res$bootRaw[names(br)], br),
+            identical(setdiff(names(res$bootRaw), names(br)), c("N", "B")),
+            identical(setdiff(names(res$misc), names(boot$misc)), "FMvecVPA"),
+            length(res$misc$FMvecVPA) == n)
+  skip <- get(".parrotfish_vb", envir = globalenv())$skip
+  pg <- rep(NA, n)
+  for (r in get(".parrotfish_pg", envir = globalenv())) pg[r[1]] <- as.logical(r[2])
+  writeLines(c("x,N,B,plus_group,skip", vapply(seq_len(n), function(x)
+    paste(x, num(res$bootRaw$N[x]), num(res$bootRaw$B[x]),
+          if (is.na(pg[x])) "NA" else toupper(pg[x]),
+          if (is.na(skip[x])) "NA" else skip[x], sep = ","), "")),
+    file.path(dir, "resamples.csv"))
+  fm <- unlist(lapply(seq_len(n), function(x) {
+    d <- res$misc$FMvecVPA[[x]]
+    if (is.null(d)) character(0) else
+      paste(x, seq_len(nrow(d)), num(d$midLengths), num(d$FM), sep = ",")
+  }))
+  writeLines(c("x,i,midLength,FM", fm), file.path(dir, "fmvec.csv"))
+  pars <- c("N", "B")
+  writeLines(c("what,name,value",
+               paste("median", pars, num(res$median[pars]), sep = ","),
+               paste("CI_lo", pars, num(res$CI["lo", pars]), sep = ","),
+               paste("CI_up", pars, num(res$CI["up", pars]), sep = ","),
+               paste("maxDen", pars, num(res$maxDen[pars]), sep = ",")),
+             file.path(dir, "summary.csv"))
+  cat(sprintf("%-26s %d resamples, %d skipped, median N %s, B %s\n", case$case, n,
+              sum(!is.na(skip)), format(res$median[["N"]], digits = 6),
+              format(res$median[["B"]], digits = 6)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2439,7 +2606,8 @@ RUNNERS <- list(
   lfqraise = run_lfqraise,
   smoothspline = run_smoothspline,
   stocksim = run_stocksim,
-  predictmod_tb_grid = run_predictmod_tb_grid
+  predictmod_tb_grid = run_predictmod_tb_grid,
+  vpa_boot = run_vpa_boot
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

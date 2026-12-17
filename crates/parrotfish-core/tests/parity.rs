@@ -61,6 +61,10 @@
 //!   (`parity/thomp_bell.rs`): the reference points `F01`, `Fmax` and `F05` and the shapes
 //!   `EXACT`; `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, the six matrices,
 //!   the rest of `df_Es` and `currents` `CLOSE`.
+//! - `VPA` with `boot` (`parity/vpa_boot.rs`): each resample's skip reason, plus group and
+//!   number of length classes, R's warnings (in order) and errors `EXACT`; each resample's N,
+//!   B, mid-lengths and fishing mortality at length, the medians and the confidence intervals
+//!   `CLOSE`; `maxDen` (univariate `ks::kde()`) `EXACT`, bit for bit.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -129,6 +133,8 @@ mod smoothspline;
 mod thomp_bell;
 #[path = "parity/vpa.rs"]
 mod vpa;
+#[path = "parity/vpa_boot.rs"]
+mod vpa_boot;
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
@@ -182,7 +188,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 32] = [
+const FAMILIES: [Family; 33] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -342,6 +348,11 @@ const FAMILIES: [Family; 32] = [
         name: "predictmod_tb_grid",
         r_function: "predict_mod (type = \"ThompBell\", Lc_change or tc_change)",
         check: thomp_bell::check_predictmod_tb_grid,
+    },
+    Family {
+        name: "vpa_boot",
+        r_function: "VPA(boot = )",
+        check: vpa_boot::check_vpa_boot,
     },
 ];
 

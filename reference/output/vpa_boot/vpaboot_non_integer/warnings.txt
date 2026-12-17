@@ -1,0 +1,1 @@
+The catch in lfq contains non-integer values. VPA with boot resamples the measured fish and requires the sampled numbers of fish, not raised catches or weights.

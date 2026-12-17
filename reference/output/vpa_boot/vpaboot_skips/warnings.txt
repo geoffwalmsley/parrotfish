@@ -1,0 +1,1 @@
+VPA: 8 of 15 resamples were skipped (estimates are NA): FM not available or <= 0 (4), M not available (3), VPA failed (1).

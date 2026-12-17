@@ -22,8 +22,12 @@
 //!   the landings; `vpa_length` calls it for [`VpaOptions::landings`] (lines 249-265), and
 //!   sums the raised catch per year.
 //!
-//! Not ported: `boot` (`VPA_boot`, #110) and the plot. The R behaviours reproduced on purpose
-//! are listed in TECHNICAL.md, "VPA" and "lfqRaise".
+//! - [`vpa_boot`]: `VPA(boot = )`, the internal `VPA_boot` (`R/VPA_boot.R`): the length-based
+//!   VPA of every resample of a bootstrapped assessment, with the summaries of the stock's
+//!   numbers and biomass.
+//!
+//! Not ported: the plot. The R behaviours reproduced on purpose are listed in TECHNICAL.md,
+//! "VPA", "lfqRaise" and "VPA with boot".
 //!
 //! `exp` and `log` go through C's (`rnum::c_exp`, `rnum::c_log`: glibc's, as on R's reference
 //! platform), which R's byte code calls for a length-1 argument and `log()` for a vector; `^`
@@ -42,7 +46,11 @@ use crate::mortality::{AgeClasses, Catch};
 use crate::roptim::{DEFAULT_TOL, optimize};
 use crate::{rformat, rnum};
 
+mod boot;
 mod raise;
+pub use boot::{
+    VpaBoot, VpaBootLandings, VpaBootOptions, VpaBootResample, VpaFmVec, VpaSkipReason, vpa_boot,
+};
 pub use raise::{PerGroup, RaiseBy, RaiseOptions, Raised, RaisedCatch, Raising, lfq_raise};
 
 /// `analysis_type`: how the fishing mortality of each class is found.
@@ -515,7 +523,29 @@ pub fn vpa_length(
 ) -> Result<Vpa> {
     let mut warnings = Vec::new();
     let mut messages = Vec::new();
-    let terminal = check_terminal(options.terminal_f, options.terminal_e, &mut warnings)?;
+    vpa_length_conditions(
+        mid_lengths,
+        catch,
+        params,
+        options,
+        &mut warnings,
+        &mut messages,
+    )
+}
+
+/// [`vpa_length`], with R's warnings and printed notes added to `warnings` and `messages` as
+/// they are given: the caller has them when the VPA fails too, as R's calling handlers have
+/// the warnings given before a `stop()` (`VPA_boot` runs `VPA` inside `try()`). On success
+/// they are moved into the result.
+pub(crate) fn vpa_length_conditions(
+    mid_lengths: &[f64],
+    catch: Catch<'_>,
+    params: &VpaParams,
+    options: &VpaOptions,
+    warnings: &mut Vec<VpaWarning>,
+    messages: &mut Vec<VpaMessage>,
+) -> Result<Vpa> {
+    let terminal = check_terminal(options.terminal_f, options.terminal_e, warnings)?;
     // lwUnitA: a in g is divided by 1000
     let a = params.a.map(|a| match options.lw_unit {
         LwUnit::Kg => a,
@@ -564,7 +594,7 @@ pub fn vpa_length(
         });
     }
     let k = params.k.ok_or(Error::VpaMissingK)?;
-    let m_vec = m_vec(m, n, &mut messages);
+    let m_vec = m_vec(m, n, messages);
     let (terminal_f, terminal_e, terminal_z) = terminal.complete(m_vec[n - 1]);
     let catch_cor = correct_catch(&catch, options.catch_cor_fac);
 
@@ -628,8 +658,8 @@ pub fn vpa_length(
         .ok_or(Error::VpaMissingLinf { plus_group: false })?;
     // t_L1 <- t0 - (1/K) * log(1 - (lowerLength / Linf)) and t_L2 of upperLength: not used,
     // but R warns when a log() is of a negative number
-    log_warning(lower.iter().map(|l| 1.0 - (l / linf)), &mut warnings);
-    log_warning(upper.iter().map(|u| 1.0 - (u / linf)), &mut warnings);
+    log_warning(lower.iter().map(|l| 1.0 - (l / linf)), warnings);
+    log_warning(upper.iter().map(|u| 1.0 - (u / linf)), warnings);
     // if(upperLength[length(upperLength)] > Linf) writeLines(...): if (NA) stops
     let upper_last = upper[n - 1];
     if upper_last.is_nan() || linf.is_nan() {
@@ -644,13 +674,13 @@ pub fn vpa_length(
         .zip(&upper)
         .map(|(l, u)| (linf - l) / (linf - u))
         .collect();
-    log_warning(dt_arg.iter().copied(), &mut warnings);
+    log_warning(dt_arg.iter().copied(), warnings);
     let dt: Vec<f64> = dt_arg.iter().map(|x| (1.0 / k) * rnum::c_log(*x)).collect();
 
     let mut survivors = vec![f64::NAN; n];
     // lastLengthClass <- max(which(!is.na(catch_numbers)), na.rm = TRUE): -Inf without a
     // catch, which only the VPA uses (and stops at)
-    let last = last_class(&catch_numbers, &mut warnings);
+    let last = last_class(&catch_numbers, warnings);
     // the survivors of the last class (not lastLengthClass)
     survivors[n - 1] = if options.plus_group {
         catch_numbers[n - 1] / terminal_e
@@ -699,7 +729,7 @@ pub fn vpa_length(
             last.ok_or(Error::VpaNoCatch)?,
             terminal_f,
             options.algorithm,
-            &mut warnings,
+            warnings,
         )?,
     };
 
@@ -731,8 +761,8 @@ pub fn vpa_length(
         mean_biomass_ton: Some(mean_biomass_ton),
         yield_ton: Some(yield_ton),
         raising,
-        warnings,
-        messages,
+        warnings: std::mem::take(warnings),
+        messages: std::mem::take(messages),
     })
 }
 

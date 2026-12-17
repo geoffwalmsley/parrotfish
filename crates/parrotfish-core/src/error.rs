@@ -918,6 +918,41 @@ pub enum Error {
         groups: Vec<String>,
     },
 
+    // ---- VPA with boot ----------------------------------------------------------------------
+    /// `bootLfq`: `catch_corFac` has neither one value nor one per sample (of the selected
+    /// years). R: "catch_corFac has to be a single value or one value per sample."
+    #[error(
+        "catch_corFac has to be a single value or one value per sample ({samples}), but has {got}"
+    )]
+    CatchCorFacLength {
+        /// The number of samples (of the selected years).
+        samples: usize,
+        /// The number of factors given.
+        got: usize,
+    },
+
+    /// `VPA` with `boot`: the fishing mortality has another number of values than there are
+    /// resamples. Rust only: in R, `FM` is a column of the resamples' table.
+    #[error("FM has {got} values, but there are {resamples} resamples")]
+    BootFmLength {
+        /// The number of resamples.
+        resamples: usize,
+        /// The number of fishing mortality values.
+        got: usize,
+    },
+
+    /// `VPA` with `boot`: the resample (0-based) has no `Linf` (NA), or its data a single
+    /// length class, whose upper limit is NA: `if(growth$Linf < max(upperLength))` has no
+    /// condition. R stops with "missing value where TRUE/FALSE needed".
+    #[error(
+        "the plus group of resample {} needs its Linf and at least two length classes",
+        .resample + 1
+    )]
+    VpaBootPlusGroup {
+        /// The resample, 0-based.
+        resample: usize,
+    },
+
     // ---- predict_mod (ypr) -------------------------------------------------------------------
     /// `LW_unit` is neither `"kg"` nor `"g"` ([`LwUnit`](crate::vpa::LwUnit)'s `FromStr`). R:
     /// `match.arg` stops with "'arg' should be one of “kg”, “g”" (`lwUnitA`, `R/VPA.R`).

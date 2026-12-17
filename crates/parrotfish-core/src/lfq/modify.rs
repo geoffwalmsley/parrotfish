@@ -477,6 +477,31 @@ fn add_plus_group(
     Ok((catch, mid_lengths))
 }
 
+/// `lfqModify(lfq, plus_group = pg)` for a catch vector with its length classes, such as the
+/// catch of one year `bootLfq` returns (`lfqModify.R`, lines 79 and 370-442): missing counts
+/// are 0, and the class with mid-length `plus_group` gets the counts of every larger class,
+/// which are dropped. Returns the mid-lengths and the catch.
+///
+/// # Errors
+/// [`Error::PlusGroupNotMidLength`] when `as.numeric(as.character(plus_group))` (15
+/// significant digits) is not a mid-length, as R stops.
+pub(crate) fn plus_group_of_vector(
+    mid_lengths: Vec<f64>,
+    catch: Vec<f64>,
+    plus_group: f64,
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    // Line 79: catch[which(is.na(catch))] <- 0
+    let catch = catch
+        .into_iter()
+        .map(|x| if x.is_nan() { 0.0 } else { x })
+        .collect();
+    let (catch, mid_lengths) = add_plus_group(Catch::Vector(catch), mid_lengths, 1, plus_group)?;
+    let Catch::Vector(catch) = catch else {
+        unreachable!("the plus group of a vector is a vector")
+    };
+    Ok((mid_lengths, catch))
+}
+
 /// The plus group of a matrix or data frame (`lfqModify.R`, lines 431-440), at the 1-based
 /// row `kk`.
 fn plus_group_rows(a: &Array2<f64>, kk: usize, frame: bool) -> Result<Array2<f64>> {

@@ -14,6 +14,7 @@ mod create;
 pub(crate) use create::seq_by;
 pub use create::{CreateOptions, LengthUnit, MAX_LENGTH_CLASSES, Measurements, lfq_create};
 mod modify;
+pub(crate) use modify::plus_group_of_vector;
 pub(crate) use modify::rebin_breaks;
 pub use modify::{Aggregate, ModifyOptions, lfq_modify};
 mod resample;

@@ -1,7 +1,7 @@
 //! The catch curve with bootstrapped growth parameters: TropFishR's `catchCurve(param, boot =
 //! boot, ...)`, which calls `catchCurve_boot` and `ccAutoRegInt` (`R/catchCurve_boot.R`) with
 //! the helpers `bootLfq`, `bootGrowthPar`, `bootUniSummary` and `bootAddPars`
-//! (`R/lfqBoot_internal.R`) at the pinned commit.
+//! (`R/lfqBoot_internal.R`, in [`crate::boot`]) at the pinned commit.
 //!
 //! For each resample of a bootstrapped growth analysis (an `lfqBoot` object, such as
 //! `ELEFAN_GA_boot`'s, [`crate::elefan::elefan_ga_boot`]), the resampled data set is made again
@@ -15,63 +15,14 @@
 //! mode of the kernel density (`maxDen`), the median and the confidence interval of Z, FM,
 //! `L50` and `L75`.
 
-use ndarray::Axis;
-
-pub use crate::boot::BootUniSummary;
-use crate::boot::boot_uni_summary;
+use crate::boot::{BootLfqOptions, boot_lfq, boot_uni_summary};
+pub use crate::boot::{BootResample, BootUniSummary};
 use crate::error::{Error, Result};
-use crate::lfq::{Aggregate, LfqData, ModifyOptions, lfq_modify, lfq_resample};
+use crate::lfq::LfqData;
 use crate::mortality::catch_curve::{
     Catch, CatchCurveGrowth, CatchCurveOptions, RegressionPoints, catch_curve,
 };
-use crate::rnum;
-use crate::rrandom::RRng;
 use crate::rstats::lm_line;
-
-/// One resample of a bootstrapped growth analysis: a row of an `lfqBoot` object's `bootRaw`,
-/// with its `seed`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BootResample {
-    /// `boot$seed[x]`: `bootLfq` makes the resampled data again after `set.seed(seed)`.
-    pub seed: i32,
-    /// `bootRaw$Linf[x]`. NaN (R's NA) makes the resample's catch curve fail.
-    pub linf: f64,
-    /// `bootRaw$K[x]`.
-    pub k: f64,
-    /// `bootRaw$C[x]`, when `bootRaw` has both `C` and ts (`bootGrowthPar`); 0 otherwise,
-    /// which is `catchCurve`'s default.
-    pub c: f64,
-    /// `bootRaw$ts[x]`, as `c`.
-    pub ts: f64,
-}
-
-impl BootResample {
-    /// A resample without seasonal growth (`C = 0`, `ts = 0`).
-    pub fn new(seed: i32, linf: f64, k: f64) -> Self {
-        Self {
-            seed,
-            linf,
-            k,
-            c: 0.0,
-            ts: 0.0,
-        }
-    }
-
-    /// The resamples of an `ELEFAN_GA_boot` run, with `C` and `ts` when it was seasonalised
-    /// (0 otherwise, as [`crate::elefan::BootFit::par`] has them).
-    pub fn from_elefan_ga_boot(boot: &crate::elefan::ElefanGaBoot) -> Vec<Self> {
-        boot.fits
-            .iter()
-            .map(|f| Self {
-                seed: f.seed,
-                linf: f.par.linf,
-                k: f.par.k,
-                c: f.par.c,
-                ts: f.par.ts,
-            })
-            .collect()
-    }
-}
 
 /// The arguments of `catchCurve` that `catchCurve_boot` takes, with R's defaults.
 #[derive(Debug, Clone, PartialEq)]
@@ -222,10 +173,11 @@ pub struct CatchCurveBoot {
 ///
 /// # Errors
 /// As R stops: [`Error::OgiveWithCumulative`] for `calc_ogive` with `cumulative` (before any
-/// resample); at the first resample that has them, [`lfq_resample`]'s and [`lfq_modify`]'s
-/// errors, [`Error::YearsNotInData`], [`Error::VectoriseCatchNotMatrix`],
-/// [`Error::SeveralYears`] and [`Error::RobustRegressionNoPoints`]. Rust also rejects natural mortality of another length than the
-/// resamples ([`Error::NatMortLength`]).
+/// resample); at the first resample that has them, [`crate::lfq::lfq_resample`]'s and
+/// [`crate::lfq::lfq_modify`]'s errors, [`Error::YearsNotInData`],
+/// [`Error::VectoriseCatchNotMatrix`], [`Error::SeveralYears`] and
+/// [`Error::RobustRegressionNoPoints`]. Rust also rejects natural mortality of another length
+/// than the resamples ([`Error::NatMortLength`]).
 pub fn catch_curve_boot(
     lfq: &LfqData,
     boot: &[BootResample],
@@ -309,7 +261,18 @@ fn catch_curve_resample(
     b: &BootResample,
     options: &CatchCurveBootOptions,
 ) -> Result<CatchCurveResample> {
-    let (mid_lengths, catch) = boot_lfq(lfq, b.seed, options)?;
+    // lfqx <- bootLfq(param, boot, x, yearSel = yearSel, yearCombine = yearCombine, binSize =
+    // binSize)
+    let (mid_lengths, catch) = boot_lfq(
+        lfq,
+        b.seed,
+        &BootLfqOptions {
+            year_sel: &options.year_sel,
+            year_combine: options.year_combine,
+            bin_size: options.bin_size,
+            ..BootLfqOptions::default()
+        },
+    )?;
     // lfqx <- c(lfqx, bootGrowthPar(boot, x)): Linf, K, t0 = 0, and C and ts
     let growth = CatchCurveGrowth {
         c: b.c,
@@ -414,76 +377,6 @@ fn catch_curve_resample(
         }
     }
     Ok(res)
-}
-
-/// The length classes and catch vector of one resample: TropFishR's `bootLfq(lfq, boot, x,
-/// yearSel, yearCombine, binSize)` (`R/lfqBoot_internal.R`, lines 198-247), without
-/// `catch_corFac` and `raise`, which `catchCurve_boot` does not pass.
-fn boot_lfq(
-    lfq: &LfqData,
-    seed: i32,
-    options: &CatchCurveBootOptions,
-) -> Result<(Vec<f64>, Vec<f64>)> {
-    // set.seed(boot$seed[x]); lfqb <- lfqResample(lfq)
-    let mut rng = RRng::set_seed(seed)?;
-    let mut lfqb = lfq_resample(lfq, None, &mut rng)?;
-
-    // if(!is.na(yearSel[1])): sel <- format(lfqb$dates, "%Y") %in% as.character(yearSel);
-    // lfqb$catch <- lfqb$catch[, sel, drop = FALSE]
-    if !options.year_sel.is_empty() {
-        let sel: Vec<usize> = (0..lfqb.n_samples())
-            .filter(|&j| {
-                let year = chrono::Datelike::year(&lfqb.dates()[j]);
-                options.year_sel.contains(&year)
-            })
-            .collect();
-        if sel.is_empty() {
-            return Err(Error::YearsNotInData(options.year_sel.clone()));
-        }
-        let dates = sel.iter().map(|&j| lfqb.dates()[j]).collect();
-        let catch = lfqb.catch().select(Axis(1), &sel);
-        lfqb = LfqData::new(lfqb.mid_lengths().to_vec(), dates, catch)?;
-    }
-
-    // lfqb <- lfqModify(lfqb, vectorise_catch = TRUE, bin_size = binSize): re-bin, then stop
-    // unless the catch is still a matrix (ismat), then sum per year (aggregate = "year")
-    if let Some(bin_size) = options.bin_size.filter(|b| !b.is_nan()) {
-        lfqb = lfq_modify(
-            &lfqb,
-            &ModifyOptions {
-                bin_size: Some(bin_size),
-                ..ModifyOptions::default()
-            },
-        )?;
-        // catch[lowRow:upRow, ] drops to a vector for one sample or one class, unless every
-        // count is 0 (then nothing is cut, and the catch stays a matrix)
-        let dropped = lfqb.n_samples() == 1 || lfqb.n_lengths() == 1;
-        if dropped && lfqb.catch().iter().any(|&c| c != 0.0) {
-            return Err(Error::VectoriseCatchNotMatrix);
-        }
-    }
-    let lfqb = lfq_modify(
-        &lfqb,
-        &ModifyOptions {
-            aggregate: Some(Aggregate::Year),
-            ..ModifyOptions::default()
-        },
-    )?;
-
-    // if(is.matrix(lfqb$catch)): one column as.numeric(), several rowSums() with yearCombine
-    let catch = lfqb.catch();
-    let catch: Vec<f64> = if catch.ncols() == 1 {
-        catch.column(0).to_vec()
-    } else if options.year_combine {
-        catch
-            .rows()
-            .into_iter()
-            .map(|r| rnum::sum(r.iter().copied()))
-            .collect()
-    } else {
-        return Err(Error::SeveralYears);
-    };
-    Ok((lfqb.mid_lengths().to_vec(), catch))
 }
 
 /// The index of the largest finite value, the first of ties: R's `which.max()`, which skips

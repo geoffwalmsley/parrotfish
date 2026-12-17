@@ -1,0 +1,2 @@
+8.25 is not an element of midLengths. Set 'plus_group' TRUE and pick a length class 
+ or check the vector 'midLengths' in your data.
