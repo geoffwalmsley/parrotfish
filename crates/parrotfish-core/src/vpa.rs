@@ -1135,7 +1135,7 @@ fn log_warning(xs: impl Iterator<Item = f64>, warnings: &mut Vec<VpaWarning>) {
 
 /// The ages as numbers: `as.numeric` of the text up to the first `+` (`"7+"` is 7), of
 /// `as.character(res$age)`. Rejects an empty label, as `catch_curve_age` does.
-fn age_classes_num(ages: AgeClasses<'_>) -> Result<Vec<f64>> {
+pub(crate) fn age_classes_num(ages: AgeClasses<'_>) -> Result<Vec<f64>> {
     Ok(match ages {
         AgeClasses::Numeric(ages) => ages
             .iter()

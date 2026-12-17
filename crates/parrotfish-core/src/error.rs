@@ -977,7 +977,8 @@ pub enum Error {
     /// recruit (`Fmax`), every derivative up to `Fmax` (`F01`) or every biomass percentage
     /// (`F05`) is missing (NaN), as when `FM_change` is empty or NA (a single `E_change` is
     /// not used). R stops ("argument of length 0", "arguments imply differing number of rows",
-    /// "replacement has 0 rows").
+    /// "replacement has 0 rows"). The Thompson and Bell grid returns it too, when every yield
+    /// of a length at first capture is NaN (`Fmax`).
     #[error("run {}: {point} cannot be found, its values are all missing", .run + 1)]
     YprNoReferencePoint {
         /// The 0-based run.
@@ -1064,6 +1065,139 @@ pub enum Error {
     /// reach this (TECHNICAL.md, "Differences between Rust and R").
     #[error("the ends of the smoothing spline's range do not scale to 0 and 1")]
     SmoothSplineEndOutsideRange,
+
+    /// `stock_sim` with fewer than two age or length classes. R's `for(x1 in 2:length(N))`
+    /// runs backwards to `N[0]` and stops ("replacement has length zero").
+    #[error("stock_sim needs at least 2 age or length classes, got {0}")]
+    StockSimTooFewClasses(usize),
+
+    /// `stock_sim` with neither `M` nor `Z` in `param` (`param$par`'s are not read). R
+    /// computes with `NULL` and stops ("invalid argument to unary operator" for age data,
+    /// "replacement has length zero" for length data).
+    #[error("stock_sim needs the natural mortality M or the total mortality Z in param")]
+    StockSimMissingMortality,
+
+    /// `stock_sim` without `FM` in `param`. For length data R stops ("replacement has length
+    /// zero"); for age data it returns NA numbers and totals of 0, which Rust rejects.
+    #[error("stock_sim needs the fishing mortality FM of each class in param")]
+    StockSimMissingFm,
+
+    /// A vector of `stock_sim`'s `param` (`FM`, `Z`, `M`, `meanWeight`, `meanValue`) has
+    /// another number of values than there are classes (`M` may also have one). R recycles
+    /// it or reads NA past its end, so the stock is NA from the second or third class on;
+    /// Rust rejects it.
+    #[error("{name} has {len} values, but there are {classes} age or length classes")]
+    StockSimLengthMismatch {
+        /// The element, by its R name.
+        name: &'static str,
+        /// Its number of values.
+        len: usize,
+        /// The number of age or length classes.
+        classes: usize,
+    },
+
+    /// `stock_sim`'s `plus_group` is the first age or beyond the last. R stops ("incorrect
+    /// number of dimensions" for the first, whose one row is a vector; "subscript out of
+    /// bounds" beyond the last).
+    #[error(
+        "plus_group has to be an age class after the first (2 to {classes}), got {}",
+        .plus_group + 1
+    )]
+    StockSimPlusGroup {
+        /// The 0-based age class.
+        plus_group: usize,
+        /// The number of age classes.
+        classes: usize,
+    },
+
+    /// `stock_sim` with a plus group but without `meanWeight` or `meanValue`: the yield,
+    /// biomass or value is `numeric(0)`, `cbind()` drops it, and R stops assigning the plus
+    /// group's ("subscript out of bounds").
+    #[error("a plus group needs {name} in param")]
+    StockSimPlusGroupMissing {
+        /// `"meanWeight"` or `"meanValue"`.
+        name: &'static str,
+    },
+
+    /// An `age_unit` other than `"year"` and `"month"`. R takes anything but `"month"` as
+    /// years; Rust rejects it.
+    #[error("unknown age_unit '{0}': use \"year\" or \"month\"")]
+    UnknownAgeUnit(String),
+
+    /// `predict_mod(type = "ThompBell")` with neither `M` nor `Z`, in `param$par` or `param`.
+    /// R: "Either M or Z has to be provided (in 'param$par' or 'param')!".
+    #[error("Either M or Z has to be provided (in 'param$par' or 'param')!")]
+    ThompBellMissingMortality,
+
+    /// `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change` has the lengths at
+    /// first capture without their ages, or the ages without their lengths: `Linf` (and `K`)
+    /// to convert one into the other is missing, and only one of `Lc_change` and `tc_change`
+    /// (or `Lc` and `tc`) is given. R stops in an `if()` of `NULL` ("argument is of length
+    /// zero"): in `select_ogive` without the lengths, after the simulations without the ages.
+    #[error(
+        "the Thompson and Bell model with Lc_change or tc_change needs both the lengths and the ages at first capture: give Linf and K to convert one into the other, or both"
+    )]
+    ThompBellMissingFirstCapture,
+
+    /// `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change` on age data.
+    /// `stock_sim`'s totals have no `meanSSB` for age data, and R stops reading it
+    /// ("undefined columns selected") after the first length at first capture.
+    #[error(
+        "the Thompson and Bell model with Lc_change or tc_change needs length data (midLengths): stock_sim gives no spawning stock biomass for age data"
+    )]
+    ThompBellGridWithAges,
+
+    /// `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change` and fewer than three
+    /// fishing mortalities (as for a single `E_change`, which is not used and leaves
+    /// `FM_change` NA). R's slopes read rows 2 and 3 of the yield matrix and stop ("subscript
+    /// out of bounds").
+    #[error(
+        "the Thompson and Bell model with Lc_change or tc_change needs at least 3 fishing mortalities (FM_change), got {0}"
+    )]
+    ThompBellTooFewFishingMortalities(usize),
+
+    /// `predict_mod(type = "ThompBell")` with a single length at first capture (one
+    /// `Lc_change` or `tc_change` and no `Lc` or `tc` in `param`). R's `t(apply())` of a
+    /// matrix of one column is a row, and R stops ("subscript out of bounds", or "NA/NaN
+    /// argument" when the largest yield is the first).
+    #[error(
+        "the Thompson and Bell model with Lc_change or tc_change needs at least 2 lengths at first capture, got 1"
+    )]
+    ThompBellSingleFirstCapture,
+
+    /// `predict_mod(type = "ThompBell")`: the lengths and the ages at first capture do not
+    /// make the rows of `df_Es` (one's number is not a multiple of the other's, as for a
+    /// `tc_change` of 3 with an `Lc_change` of 2; or `K` is missing, so `VBGF` gives no ages).
+    /// R's `data.frame()`: "arguments imply differing number of rows".
+    #[error(
+        "{lc} lengths and {tc} ages at first capture do not fit together (with Linf, K is needed to convert them)"
+    )]
+    ThompBellFirstCaptureRows {
+        /// The number of lengths at first capture.
+        lc: usize,
+        /// The number of ages at first capture.
+        tc: usize,
+    },
+
+    /// `predict_mod(type = "ThompBell")` lacks a parameter it needs for part of its result:
+    /// `Linf` or `K` for `curr.tc` (`VBGF(L = curr.Lc)`), or `t0` in `param$par` when `param`
+    /// itself has one. R computes with `NULL` and stops ("replacement has length zero",
+    /// "arguments imply differing number of rows").
+    #[error("{needed_for} cannot be computed without {parameter}")]
+    ThompBellMissingParameter {
+        /// The parameter, by its R name.
+        parameter: &'static str,
+        /// What needs it.
+        needed_for: &'static str,
+    },
+
+    /// `predict_mod(type = "ThompBell")` without `Lc_change` and `tc_change` (changes of the
+    /// fishing mortality only), whose reference points need R's `smooth.spline()`: not
+    /// ported yet (#122).
+    #[error(
+        "predict_mod(type = \"ThompBell\") without Lc_change and tc_change is not ported yet (#122)"
+    )]
+    ThompBellFmChangeNotPorted,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

@@ -55,6 +55,12 @@
 //! - R's `smooth.spline` and `predict` of it (`parity/smoothspline.rs`): the counts (`n`, the
 //!   unique `x`, `nk`), LINPACK's `info`, whether R warns, and R's errors `EXACT`; the fit, its
 //!   knots and coefficients and the predictions of every derivative `CLOSE`.
+//! - `stock_sim` (`parity/thomp_bell.rs`): which outputs R has and their lengths `EXACT`; every
+//!   value of them and the totals `CLOSE`.
+//! - `predict_mod` with `type = "ThompBell"` and `Lc_change` or `tc_change`
+//!   (`parity/thomp_bell.rs`): the reference points `F01`, `Fmax` and `F05` and the shapes
+//!   `EXACT`; `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, the six matrices,
+//!   the rest of `df_Es` and `currents` `CLOSE`.
 //!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
@@ -119,6 +125,8 @@ mod sa_boot;
 mod selectivity;
 #[path = "parity/smoothspline.rs"]
 mod smoothspline;
+#[path = "parity/thomp_bell.rs"]
+mod thomp_bell;
 #[path = "parity/vpa.rs"]
 mod vpa;
 
@@ -174,7 +182,7 @@ struct Family {
     check: fn(&Case, &Path) -> Result<Checked, String>,
 }
 
-const FAMILIES: [Family; 30] = [
+const FAMILIES: [Family; 32] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -324,6 +332,16 @@ const FAMILIES: [Family; 30] = [
         name: "smoothspline",
         r_function: "smooth.spline and predict (R's stats)",
         check: smoothspline::check_smoothspline,
+    },
+    Family {
+        name: "stocksim",
+        r_function: "stock_sim",
+        check: thomp_bell::check_stocksim,
+    },
+    Family {
+        name: "predictmod_tb_grid",
+        r_function: "predict_mod (type = \"ThompBell\", Lc_change or tc_change)",
+        check: thomp_bell::check_predictmod_tb_grid,
     },
 ];
 
@@ -612,6 +630,36 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
                 || r_message.contains("'by' argument is much too small")
                 || r_message.contains("must be a finite number")
                 || r_message.contains("invalid '(to - from)/by'")
+        }
+        // stock_sim: R computes with NULL, or indexes a data frame that lost its columns
+        Error::StockSimTooFewClasses(_) | Error::StockSimMissingFm => {
+            r_message.contains("replacement has length zero")
+        }
+        Error::StockSimMissingMortality => {
+            r_message.contains("invalid argument to unary operator")
+                || r_message.contains("replacement has length zero")
+        }
+        Error::StockSimPlusGroup { .. } => {
+            r_message.contains("incorrect number of dimensions")
+                || r_message.contains("subscript out of bounds")
+        }
+        Error::StockSimPlusGroupMissing { .. } => r_message.contains("subscript out of bounds"),
+        Error::ThompBellMissingMortality => r_message
+            .contains("Either M or Z has to be provided (in 'param$par' or 'param')!"),
+        Error::ThompBellMissingFirstCapture => r_message.contains("argument is of length zero"),
+        Error::ThompBellGridWithAges => r_message.contains("undefined columns selected"),
+        Error::ThompBellTooFewFishingMortalities(_) => {
+            r_message.contains("subscript out of bounds")
+        }
+        Error::ThompBellSingleFirstCapture => {
+            r_message.contains("subscript out of bounds") || r_message.contains("NA/NaN argument")
+        }
+        Error::ThompBellFirstCaptureRows { .. } => {
+            r_message.contains("arguments imply differing number of rows")
+        }
+        Error::ThompBellMissingParameter { .. } => {
+            r_message.contains("replacement has length zero")
+                || r_message.contains("arguments imply differing number of rows")
         }
         Error::YprNoReferencePoint { .. } => {
             r_message.contains("argument of length 0")

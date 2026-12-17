@@ -17,11 +17,11 @@ use crate::{
     read_numbers,
 };
 
-fn numbers(value: &str) -> Result<Vec<f64>, String> {
+pub fn numbers(value: &str) -> Result<Vec<f64>, String> {
     value.split_whitespace().map(parse_r_number).collect()
 }
 
-fn scalar(value: &str) -> Result<f64, String> {
+pub fn scalar(value: &str) -> Result<f64, String> {
     match numbers(value)?.as_slice() {
         [x] => Ok(*x),
         other => Err(format!("'{value}': {} values, expected 1", other.len())),
@@ -88,7 +88,7 @@ fn read_inputs(dir: &Path) -> Result<(YprParams, YprOptions), String> {
 }
 
 /// A data frame R wrote: its header and rows of numbers.
-fn read_frame(path: &Path) -> Result<(Vec<String>, Vec<Vec<f64>>), String> {
+pub fn read_frame(path: &Path) -> Result<(Vec<String>, Vec<Vec<f64>>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut lines = text.lines();
     let header = lines
@@ -138,7 +138,7 @@ fn compare_columns(
     }
 }
 
-fn compare_vector(
+pub fn compare_vector(
     what: &str,
     rust: &[f64],
     r: &[f64],
