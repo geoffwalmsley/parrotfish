@@ -36,8 +36,8 @@ for the architecture, the parity testing and every difference between the Rust a
 - Run `cargo test --workspace` once, then read the parity summary from `.parity-summary.txt`
   (git-ignored) instead of re-running. Check its timestamp is from your run. Report the summary,
   before and after, for every change that touches ported code. Every value is currently
-  bit-identical to R on x86_64 Linux (as CI), but one yield of `predictmod_tb_grid`
-  (`TECHNICAL.md`, "Summation"; #138); on macOS, 33 VBGF lengths differ in the last bits
+  bit-identical to R on x86_64 Linux (as CI), but one yield of `predictmod_tb_grid` and one
+  value of `predictmod_tb_fm` (`TECHNICAL.md`, "Summation"; #138); on macOS, 33 VBGF lengths differ in the last bits
   (`TECHNICAL.md`, "Maths library"). Say so if a change lowers an "identical" count, even within
   `CLOSE`.
 
