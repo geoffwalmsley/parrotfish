@@ -261,6 +261,21 @@ pub fn date_arg(value: &JsValue, what: &str) -> Result<NaiveDate, JsValue> {
     })
 }
 
+/// An array of dates, strings `YYYY-MM-DD` (sampling dates).
+pub fn date_vec(value: &JsValue, what: &str) -> Result<Vec<NaiveDate>, JsValue> {
+    string_vec(value, what)?
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            parse_date(s).ok_or_else(|| {
+                invalid_argument(&format!(
+                    "{what}[{i}]: '{s}' is not a date in the form YYYY-MM-DD"
+                ))
+            })
+        })
+        .collect()
+}
+
 /// An array of dates, strings `YYYY-MM-DD`, where `null` and `undefined` are missing dates
 /// (R's `NA`): the dates of individual measurements.
 pub fn optional_date_vec(value: &JsValue, what: &str) -> Result<Vec<Option<NaiveDate>>, JsValue> {

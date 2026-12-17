@@ -24,6 +24,7 @@ import {
   lfqCreate,
   lfqFitCurves,
   lfqModify,
+  lfqRaise,
   lfqResample,
   lfqRestructure,
   mEmpirical,
@@ -92,6 +93,11 @@ import {
   type ZBevertonHoltAge,
   type ZBevertonHoltOptions,
   type ZBevertonHoltPar,
+  type LfqRaiseData,
+  type LfqRaiseOptions,
+  type PerGroup,
+  type Raised,
+  type Raising,
   type Vpa,
   type VpaOptions,
   type VpaPar,
@@ -633,4 +639,58 @@ const vpaKinds: ParrotfishErrorKind[] = [
   "VpaMissingCondition",
 ];
 
-export { vpaFm, vpaWeights, vpaCohort, vpaWarnings, vpaMessages, vpaKinds };
+// lfqRaise, and VPA's landings
+const raiseData: LfqRaiseData = { midLengths: [10, 20], catch: { data: [2, 4, 1, 0], shape: [2, 2] }, dates: ["2020-06-01", "2021-06-01"] };
+const byName: PerGroup = { "2020": 1000, "2021": 200 };
+const raiseOptions: LfqRaiseOptions = { sampleWeight: [50, 40], by: "year", a: 0.01, b: 3, LWUnit: "g" };
+const raised: Raised = lfqRaise(raiseData, byName, raiseOptions);
+lfqRaise(lfq, new Float64Array([1000, 200]), { a: 0.01, b: 3 });
+lfqRaise({ midLengths: [10, 20], catch: [2, 1], dates: null }, 1000, { sampleWeight: { "2020": 50 } });
+lfqRaise({ midLengths: [10, 20], catch: [2, 1] }, [1000, null]);
+const raisedCatch: Float64Array | Matrix = raised.catch;
+const raising: Raising = raised.raising;
+const raisingBy: "sample" | "year" = raising.by;
+const raisingGroup: string[] = raising.group;
+const raisingFactor: Float64Array = raising.factor;
+const raisingEstimated: boolean = raising.estimated;
+const vpaRaised: Vpa = vpaLength(raiseData, { M: 0.3, a: 1e-5, b: 3, Linf: 65, K: 0.25 }, { terminalE: 0.5, landings: [3000, 9000], sampleWeight: null, raiseBy: "sample" });
+vpaLength(lfq, { M: 0.3, a: 1e-5, b: 3, Linf: 65, K: 0.25 }, { terminalE: 0.5, landings: byName, raiseBy: "year" });
+const vpaRaising: Raising | null = vpaRaised.raising;
+// @ts-expect-error: by is sample or year
+lfqRaise(raiseData, 1000, { by: "month" });
+// @ts-expect-error: the dates are strings
+lfqRaise({ midLengths: [10, 20], catch: [2, 1], dates: [new Date()] }, 1000);
+// @ts-expect-error: the landings are numbers
+lfqRaise(raiseData, ["1000", "200"]);
+// @ts-expect-error: the options are in camelCase
+lfqRaise(raiseData, 1000, { sample_weight: [50, 40] });
+// @ts-expect-error: raiseBy is sample or year
+vpaLength(lfq, vpaPar, { terminalE: 0.5, landings: 1000, raiseBy: "month" });
+const raiseKinds: ParrotfishErrorKind[] = [
+  "VpaLandingsForAges",
+  "VpaLandingsWithCatchUnit",
+  "UnknownRaiseBy",
+  "RaiseRowsMismatch",
+  "RaiseByYearWithoutDates",
+  "RaiseWrongLength",
+  "RaiseNamesNotYears",
+  "RaiseNotFinite",
+  "RaiseMissingLengthWeight",
+  "RaiseNoFish",
+];
+
+export {
+  vpaFm,
+  vpaWeights,
+  vpaCohort,
+  vpaWarnings,
+  vpaMessages,
+  vpaKinds,
+  raisedCatch,
+  raisingBy,
+  raisingGroup,
+  raisingFactor,
+  raisingEstimated,
+  vpaRaising,
+  raiseKinds,
+};

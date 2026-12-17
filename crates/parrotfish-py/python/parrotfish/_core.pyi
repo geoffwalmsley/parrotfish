@@ -36,7 +36,7 @@ from parrotfish.mortality import (
     ZBevertonHoltAge,
 )
 from parrotfish.selectivity import SelectivityList
-from parrotfish.vpa import Vpa, VpaPar
+from parrotfish.vpa import Raised, Vpa, VpaPar
 
 __all__ = [
     "LfqData",
@@ -57,6 +57,7 @@ __all__ = [
     "grid",
     "lfq_create",
     "lfq_modify",
+    "lfq_raise",
     "lfq_resample",
     "m_empirical",
     "powell_wetherall",
@@ -334,6 +335,9 @@ def vpa_age(
     algorithm: Literal["new", "old"] = "new",
     plus_group: bool = True,
     LW_unit: Literal["kg", "g"] = "kg",
+    landings: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    sample_weight: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    raise_by: Literal["sample", "year"] = "sample",
 ) -> Vpa: ...
 def vpa_length(
     data: LfqData | Mapping[str, Any],
@@ -348,4 +352,17 @@ def vpa_length(
     algorithm: Literal["new", "old"] = "new",
     plus_group: bool = True,
     LW_unit: Literal["kg", "g"] = "kg",
+    landings: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    sample_weight: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    raise_by: Literal["sample", "year"] = "sample",
 ) -> Vpa: ...
+def lfq_raise(
+    data: LfqData | Mapping[str, Any],
+    landings: float | npt.ArrayLike | Mapping[Any, float],
+    *,
+    sample_weight: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    by: Literal["sample", "year"] = "sample",
+    a: float | None = None,
+    b: float | None = None,
+    LW_unit: Literal["kg", "g"] = "kg",
+) -> Raised: ...

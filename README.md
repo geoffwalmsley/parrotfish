@@ -22,9 +22,9 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive` and `VPA` (without `landings` and `boot`), and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`) and `lfqRaise`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24); `ELEFAN_SA` in the same section, with its progress per temperature step, Stop and calls (#107) |
-| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive` and `VPA` (without `landings` and `boot`) in Rust, Python and JavaScript; `VPA`'s `landings` (`lfqRaise`) in Rust; `predict_mod(type = "ypr")` in Rust; the rest not started |
+| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`) and `lfqRaise` in Rust, Python and JavaScript; `predict_mod(type = "ypr")` in Rust; the rest not started |
 
 ## Setup
 
@@ -165,10 +165,11 @@ print(select_ogive({"selec_type": "trawl_ogive", "L50": 30, "L75": 35}, [25, 30,
 
 Virtual population analysis and cohort analysis (`VPA`, in `parrotfish.vpa`): `vpa_age` for age
 composition data, `vpa_length` for length-frequency data. R's warnings and printed messages
-come back with the result, as `warnings` and `messages`:
+come back with the result, as `warnings` and `messages`. Given `landings`, `vpa_length` first
+raises the sampled catch to the numbers caught (`lfqRaise`, which `lfq_raise` runs by itself):
 
 ```python
-from parrotfish.vpa import vpa_age, vpa_length
+from parrotfish.vpa import lfq_raise, vpa_age, vpa_length
 
 # hake, as VPA's example: the length-based VPA, the catch in thousands, a plus group at Linf
 hake = "reference/output/vpa/vpa_hake_vpa/"
@@ -186,6 +187,21 @@ w = vpa_age({"age": ages, "catch": np.loadtxt(wh + "catch.csv", skiprows=1, deli
             {"M": 0.2, "a": 0.00984, "b": 2.926}, catch_columns=1, terminal_E=0.5)
 print(w["FM_calc"][:3])   # [0.177846   0.3126018  1.25322492], as TropFishR
 print(w["warnings"])   # ['You did not specify catch_unit. The Method assumes that catch is provided in numbers!']
+
+# synLFQ7 with a plus group, as VPA's example with landings: eight samples of 2016
+syn = "reference/output/vpa/vpa_landings_example/"
+lfq7 = parrotfish.LfqData(np.loadtxt(syn + "midlengths.csv", skiprows=1),
+                          np.loadtxt(syn + "dates.csv", skiprows=1, dtype="datetime64[D]"),
+                          np.loadtxt(syn + "catch.csv", skiprows=1, delimiter=","))
+# the landings in kg, one value per sample; the raised catch is summed over the year
+v7 = vpa_length(lfq7, {"M": 0.2, "a": 0.015, "b": 3, "Linf": 123, "K": 0.2}, terminal_E=0.5,
+                LW_unit="g", landings=np.linspace(20000, 40000, 8))
+print(v7["raising"]["factor"][:2], v7["FM_calc"][:2])
+# [1.3481747  1.49650136] [7.55455934e-05 6.82856047e-05], as TropFishR
+# the raising by itself, with one factor for the year: a dict (or a pandas Series) names the years
+raised = lfq_raise(lfq7, {2016: 240000}, by="year", a=0.015, b=3, LW_unit="g")
+print(raised["raising"]["sampleWeight"], raised["raising"]["factor"])   # [122006.96316] [1.96710084]
+print(raised["catch"].shape)   # (58, 8): the numbers caught per length class and sample
 ```
 
 Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
@@ -256,7 +272,7 @@ Python API's names in camelCase:
 ```js
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
-  catchCurve, mEmpirical, powellWetherall, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
+  catchCurve, lfqRaise, mEmpirical, powellWetherall, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
   zBevertonHolt, bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
@@ -291,6 +307,14 @@ selectOgive({ selecType: "trawl_ogive", L50: 30, L75: 35 }, [25, 30, 35]);   // 
 const vpa = vpaLength({ midLengths: hakeMidLengths, catch: hakeCatch }, { M: 0.28, a: 1e-5, b: 3, Linf: 130, K: 0.1 },
   { catchUnit: "'000", terminalE: 0.5 });
 console.log(vpa.FM_calc[0], vpa.yieldTon[0], vpa.warnings);   // 0.040469499184367146 13.28967 []
+// with landings (kg, one value per sample or year), the catch is raised first: synLFQ7 as an
+// LfqData or { midLengths, catch, dates }, as VPA's example (reference/output/vpa/vpa_landings_example)
+const landed = vpaLength(lfq7, { M: 0.2, a: 0.015, b: 3, Linf: 123, K: 0.2 },
+  { terminalE: 0.5, LWUnit: "g", landings: Array.from({ length: 8 }, (_, i) => 20000 + (i * 20000) / 7) });
+console.log(landed.raising.factor[0], landed.FM_calc[0]);   // 1.3481746983217116 0.00007554559337783349
+// lfqRaise is the raising by itself: one factor for the year, the landings named by it
+lfqRaise(lfq7, { 2016: 240000 }, { by: "year", a: 0.015, b: 3, LWUnit: "g" }).raising;
+// { by: "year", group: ["2016"], landings: [240000], sampleWeight: [122006.96315999998], estimated: true, factor: [1.9671008423122858] }
 
 // ELEFAN and ELEFAN_SA take the same data, with their own options:
 const rsa = elefanRsa(lfq, { linfRange: [70, 75, 80, 85, 90], kRange: [0.3, 0.5, 0.7], ma: 11 });

@@ -331,6 +331,33 @@ export function sameError(error, rMessage) {
       return rMessage === "invalid function value in 'optimize'" || rMessage === "argument is of length zero";
     case "VpaMissingCondition":
       return rMessage === "missing value where TRUE/FALSE needed";
+    // lfqRaise, and VPA's landings: the core's messages keep R's names, numbers, years and samples
+    case "VpaLandingsForAges":
+      return rMessage === "'landings' is only available for the length-based VPA/CA.";
+    case "VpaLandingsWithCatchUnit":
+      return rMessage === "With 'landings', the catch is raised to numbers of fish: please leave catch_unit = NA.";
+    case "RaiseRowsMismatch":
+      return rMessage === "The number of rows of the catch matrix does not match the number of length classes.";
+    case "RaiseByYearWithoutDates":
+      return rMessage === "by = 'year' requires the dates of the samples (lfq$dates).";
+    case "RaiseWrongLength": {
+      const [, name, by, groups, len] = m.match(/^(\w+) has to have one value per (\w+) \((\d+)\), but has (\d+)$/) ?? [];
+      return rMessage === `'${name}' has to have one value per ${by} (${groups}), but has ${len}.`;
+    }
+    case "RaiseNamesNotYears": {
+      const [, name, years] = m.match(/^the names of (\w+) do not match the years of the data \((.*)\)$/) ?? [];
+      return rMessage === `The names of '${name}' do not match the years of the lfq data (${years}).`;
+    }
+    case "RaiseNotFinite": {
+      const [, name] = m.match(/^(\w+) has to be finite and >= 0$/) ?? [];
+      return rMessage === `'${name}' has to be finite and >= 0.`;
+    }
+    case "RaiseMissingLengthWeight":
+      return rMessage === "Please provide the sample weight (sampleWeight) or the parameters of the length-weight relationship (a and b).";
+    case "RaiseNoFish": {
+      const [, groups] = m.match(/ and cannot be raised: (.*)$/) ?? [];
+      return rMessage === `The following samples have no fish (or weight) but positive landings and cannot be raised: ${groups}.`;
+    }
     default:
       return false;
   }
@@ -359,6 +386,78 @@ export class CloseCount {
   toString() {
     return `${this.identical}/${this.values} identical (max |diff| ${this.maxAbs.toExponential(1)})`;
   }
+}
+
+/** The rows of a `name,value` file R wrote, as `[name, value]` (the value as text). */
+export function readNameValues(path) {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .slice(1)
+    .filter((line) => line !== "")
+    .map((line) => {
+      const comma = line.indexOf(",");
+      return [line.slice(0, comma), line.slice(comma + 1)];
+    });
+}
+
+/**
+ * A catch R wrote (`write_catch`): a header of `catch` (a vector), `catch1`, ... (a matrix) or
+ * `frame1`, ... (a data frame), then a row per class. `arg` is the catch as the API takes it (a
+ * `Float64Array`, a matrix `{ data, shape }` or `{ columns }`), `kind` which of them, `rows`
+ * the values, a row per class.
+ */
+export function readCatch(path) {
+  const [header, ...lines] = readFileSync(path, "utf8").trimEnd().split("\n");
+  const names = header.split(",");
+  const rows = lines.map((line) => line.split(",").map(rNumber));
+  if (names.length === 1 && names[0] === "catch") {
+    return { kind: "vector", rows, arg: Float64Array.from(rows.map((r) => r[0])) };
+  }
+  if (names[0].startsWith("frame")) {
+    return { kind: "frame", rows, arg: { columns: names.map((_, j) => rows.map((row) => row[j])) } };
+  }
+  return { kind: "matrix", rows, arg: { data: Float64Array.from(rows.flat()), shape: [rows.length, names.length] } };
+}
+
+/**
+ * landings.csv or sampleweight.csv: a column `value` (an array), or `name,value` for R's named
+ * vector, an object of numbers by name here.
+ */
+export function readPerGroup(path) {
+  const header = readFileSync(path, "utf8").split("\n")[0];
+  if (header === "value") return readColumn(path);
+  assert.equal(header, "name,value", path);
+  return Object.fromEntries(readNameValues(path).map(([name, value]) => [name, rNumber(value)]));
+}
+
+/** dates.csv, if R wrote one (the data has dates): `YYYY-MM-DD` strings. */
+export function readDates(dir) {
+  const file = join(dir, "dates.csv");
+  if (!existsSync(file)) return undefined;
+  return readFileSync(file, "utf8").split("\n").slice(1).filter((line) => line !== "");
+}
+
+/**
+ * Compares a raising table with R's raising.csv, as `compare_raising` in
+ * crates/parrotfish-core/tests/parity/lfqraise.rs: the first column's name, the groups and
+ * `estimated` `EXACT`, the landings, sample weights and factors `CLOSE`. Returns the problems.
+ */
+export function compareRaising(raising, path, counts) {
+  const [header, ...rows] = readFileSync(path, "utf8").trimEnd().split("\n");
+  assert.equal(header, `${raising.by},landings,sampleWeight,estimated,factor`);
+  const cells = rows.map((row) => row.split(","));
+  assert.deepEqual(raising.group, cells.map((row) => row[0]));
+  assert.deepEqual([...new Set(cells.map((row) => row[3]))], [raising.estimated ? "TRUE" : "FALSE"]);
+  const problems = [];
+  for (const [column, key] of [[1, "landings"], [2, "sampleWeight"], [4, "factor"]]) {
+    assert.ok(raising[key] instanceof Float64Array, key);
+    assert.equal(raising[key].length, cells.length, key);
+    cells.forEach((row, i) => {
+      const problem = counts.check(`raising ${key}[${i + 1}]`, raising[key][i], rNumber(row[column]));
+      if (problem) problems.push(problem);
+    });
+  }
+  return problems;
 }
 
 /**

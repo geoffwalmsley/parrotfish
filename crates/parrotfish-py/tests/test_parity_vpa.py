@@ -6,11 +6,15 @@ crates/parrotfish-core/tests/parity/vpa.rs does in Rust:
 
 - CLOSE: every output (``classes.num``, ``catch.cohort``, ``catch_numbers``, ``FM_calc``,
   ``Z``, ``survivors_L1``, ``survivors_L2``, ``annualMeanNr``, ``natLoss``,
-  ``meanBodyWeight``, ``meanBiomassTon``, ``yieldTon``), |python - r| <= 1e-12 |r| + 1e-12, or
-  both the same non-finite value. Every value is bit-identical on x86_64 Linux (as CI) and on
-  aarch64 macOS.
+  ``meanBodyWeight``, ``meanBiomassTon``, ``yieldTon``) and the raising table's landings,
+  sample weights and factors, |python - r| <= 1e-12 |r| + 1e-12, or both the same non-finite
+  value. Every value is bit-identical on x86_64 Linux (as CI) and on aarch64 macOS.
 - EXACT: which outputs R's result has; R's warnings and printed messages, word for word and in
-  order; whether R stops, and why.
+  order; the raising table's first column's name, its groups and ``estimated``; whether R
+  stops, and why.
+
+The 25 cases with ``landings`` (#134) pass R's ``landings``, ``sampleWeight`` and ``raiseBy``,
+named vectors as dicts, and the data's dates in its dict.
 """
 
 import csv
@@ -31,9 +35,7 @@ CLOSE_REL = 1e-12
 CLOSE_ABS = 1e-12
 
 with (REFERENCE / "cases" / "vpa.csv").open(newline="") as f:
-    ALL_CASES = list(csv.DictReader(f))
-# The bindings don't take landings yet (#134): those cases run in Rust only.
-CASES = [c for c in ALL_CASES if not c["landings"]]
+    CASES = list(csv.DictReader(f))
 
 # R's names of the outputs, and the binding's
 OUTPUTS = {
@@ -74,6 +76,18 @@ MESSAGES = [
     ("result would be too long a vector", "VPA needs a catch in at least one class"),
     ("invalid function value in 'optimize'", "the VPA needs more than one class"),
     ("missing value where TRUE/FALSE needed", "a missing value where VPA needs TRUE or FALSE"),
+    # landings (lfqRaise's stops, as test_parity_lfqraise.py pairs them)
+    ("'landings' is only available for the length-based", "^landings are only available for"),
+    ("With 'landings', the catch is raised to numbers", "^with landings, the catch is raised"),
+    ("Please provide the sample weight (sampleWeight)", "^raising needs the sample weight or"),
+    (
+        "'landings' has to have one value per sample (8), but has 2.",
+        r"^landings has to have one value per sample \(8\), but has 2$",
+    ),
+    (
+        "cannot be raised: 2016-04-02.",
+        "^these samples have no fish .* and cannot be raised: 2016-04-02$",
+    ),
 ]
 
 
@@ -107,6 +121,14 @@ def lines_of(path: Path) -> list[str]:
     return path.read_text().splitlines() if path.exists() else []
 
 
+def per_group(path: Path) -> list[float] | dict[str, float]:
+    """landings.csv or sampleweight.csv: a column ``value``, or ``name,value`` for R's named
+    vector, a dict here."""
+    if path.read_text().splitlines()[0] == "value":
+        return [r_number(v) for v in path.read_text().splitlines()[1:]]
+    return {name: r_number(value) for name, value in name_values(path)}
+
+
 def inputs(folder: Path) -> tuple[bool, dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Whether the data are ages, and R's data, parameters and options as the binding takes
     them."""
@@ -132,6 +154,9 @@ def inputs(folder: Path) -> tuple[bool, dict[str, Any], dict[str, Any], dict[str
     else:
         mid_lengths = [r_number(v) for v in (folder / "midlengths.csv").read_text().split()[1:]]
         data = {"mid_lengths": mid_lengths, "catch": catch}
+        dates = folder / "dates.csv"
+        if dates.exists():
+            data["dates"] = dates.read_text().split()[1:]
 
     par: dict[str, Any] = {}
     for name, value in name_values(folder / "param.csv"):
@@ -157,6 +182,16 @@ def inputs(folder: Path) -> tuple[bool, dict[str, Any], dict[str, Any], dict[str
             options[name] = value == "TRUE"
         else:
             options[name] = value
+    # landings, sampleWeight and raiseBy, when the case has landings
+    landings = folder / "landings.csv"
+    if landings.exists():
+        options["landings"] = per_group(landings)
+        weight = folder / "sampleweight.csv"
+        if weight.exists():
+            options["sample_weight"] = per_group(weight)
+        for name, value in name_values(folder / "raise.csv"):
+            assert name == "raiseBy"
+            options["raise_by"] = value
     return ages.exists(), data, par, options
 
 
@@ -169,9 +204,9 @@ def r_results(folder: Path) -> dict[str, list[float]]:
 
 
 def test_every_case_has_an_output_folder_and_back() -> None:
-    assert sorted(c["case"] for c in ALL_CASES) == sorted(p.name for p in OUTPUT.iterdir())
-    assert len(CASES) == 89
-    assert len(ALL_CASES) - len(CASES) == 25
+    assert sorted(c["case"] for c in CASES) == sorted(p.name for p in OUTPUT.iterdir())
+    assert len(CASES) == 114
+    assert len([c for c in CASES if c["landings"]]) == 25
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["case"] for c in CASES])
@@ -209,4 +244,23 @@ def test_vpa_matches_r(case: dict[str, str]) -> None:
             if not (finite and abs(x - rv) <= CLOSE_REL * abs(rv) + CLOSE_ABS):
                 problems.append(f"{r_name}[{i + 1}]: {x!r} vs R {rv!r}")
     assert set(r) <= set(OUTPUTS), f"unknown outputs in results.csv: {set(r) - set(OUTPUTS)}"
+    # the raising table, when R's result has one: its groups EXACT, its numbers CLOSE
+    raising = result["raising"]
+    if not (folder / "raising.csv").exists():
+        assert raising is None, "raising: R has none"
+    else:
+        assert raising is not None, "raising: Python has none"
+        with (folder / "raising.csv").open(newline="") as f:
+            rows = list(csv.reader(f))
+        assert rows[0] == [raising["by"], "landings", "sampleWeight", "estimated", "factor"]
+        assert raising["group"] == [row[0] for row in rows[1:]]
+        assert {row[3] for row in rows[1:]} == {"TRUE" if raising["estimated"] else "FALSE"}
+        for column, key in ((1, "landings"), (2, "sampleWeight"), (4, "factor")):
+            numbers = raising[key]  # type: ignore[literal-required]
+            assert numbers.dtype == np.float64
+            assert len(numbers) == len(rows) - 1, key
+            for i, (x, row) in enumerate(zip(numbers, rows[1:], strict=True)):
+                rv = r_number(row[column])
+                if not (x == rv or abs(x - rv) <= CLOSE_REL * abs(rv) + CLOSE_ABS):
+                    problems.append(f"raising {key}[{i + 1}]: {x!r} vs R {rv!r}")
     assert problems[:10] == []

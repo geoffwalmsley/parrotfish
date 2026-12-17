@@ -26,7 +26,10 @@
 //!   fraction of each length the gear retains.
 //! - `vpaAge(data, par, options)` and `vpaLength(data, par, options)` ([`vpa::vpa_age`],
 //!   [`vpa::vpa_length`]): `VPA`, virtual population analysis and cohort analysis of age and
-//!   of length data, with R's warnings and printed messages.
+//!   of length data, with R's warnings and printed messages; with `landings`, the samples
+//!   are raised to the landings first.
+//! - `lfqRaise(data, landings, options)` ([`vpa::raise::lfq_raise`]): `lfqRaise`, the sampled
+//!   numbers of fish raised to the total landings.
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -993,6 +996,83 @@ export interface VpaPar {
   phiL?: number;
 }
 
+/**
+ * One value per sample or year (R: `landings`, `sampleWeight`), in kg: a number (one value), a
+ * vector (R's unnamed vector), or an object of numbers by name (R's named vector, such as
+ * `{ "2016": 240000 }`). Raising by year, named values are matched to the years by name and
+ * unnamed ones taken in the order of the years; by sample the names are ignored, as in R, and
+ * the values taken in the order JavaScript lists the keys (whole numbers first, ascending):
+ * pass an array there. `null` and `undefined` values are missing (R's `NA`).
+ */
+export type PerGroup =
+  | number
+  | Float64Array
+  | readonly (number | null | undefined)[]
+  | Readonly<Record<string, number | null | undefined>>;
+
+/**
+ * Length-frequency data as `lfqRaise` and `vpaLength` take it (R's `lfq` list): mid-lengths, a
+ * catch and, optionally, the sampling dates.
+ */
+export interface LfqRaiseData extends CatchCurveData {
+  /**
+   * `dates`: the sampling date of each column of the catch, as `YYYY-MM-DD`. They name the
+   * samples and give the years; unless there is one per sample they are not used, as in R.
+   * Left out or `null` is R's `NULL`.
+   */
+  dates?: readonly string[] | null;
+}
+
+/** Options of `lfqRaise`: the arguments of TropFishR's `lfqRaise`, with its defaults. */
+export interface LfqRaiseOptions {
+  /**
+   * `sampleWeight`: the measured weight of the samples in kg, one value per sample or year.
+   * Default `null` (R's `NULL`): estimated from `a` and `b`, the sum of `catch * a * midLengths^b`.
+   */
+  sampleWeight?: PerGroup | null;
+  /**
+   * `by`: raise each sample (column of the catch) by itself, or all the samples of a year with
+   * one factor. Default `"sample"`.
+   */
+  by?: "sample" | "year";
+  /** `a`: the length-weight relationship `W = a L^b`, used only to estimate the sample weights. */
+  a?: number | null;
+  /** `b`: the length-weight relationship's exponent. */
+  b?: number | null;
+  /** `LW_unit`: the unit of the weight in the length-weight relationship. Default `"kg"`. */
+  LWUnit?: "kg" | "g";
+}
+
+/** The raising table (R: `lfq$raising`, a data frame): one value per sample or year. */
+export interface Raising {
+  /** What the rows are: the name of R's first column. */
+  by: "sample" | "year";
+  /**
+   * R's first column: the samples' dates (`YYYY-MM-DD`; their numbers `"1"`, `"2"`, ... when
+   * the data has no date for each sample), or the years, sorted.
+   */
+  group: string[];
+  /** `landings`, kg. */
+  landings: Float64Array;
+  /** `sampleWeight`: the weight of the sample(s), kg, measured or estimated. */
+  sampleWeight: Float64Array;
+  /** `estimated`: whether the sample weights were estimated (R's column repeats it in every row). */
+  estimated: boolean;
+  /** `factor`: `landings / sampleWeight`; 0 where the sample has no weight. */
+  factor: Float64Array;
+}
+
+/** What `lfqRaise` returns: the raised catch and the raising table. */
+export interface Raised {
+  /**
+   * `catch`, raised to numbers of fish: a `Float64Array` for a catch vector, else a `Matrix`
+   * (a row per length class, a column per sample); NaN where missing.
+   */
+  catch: Float64Array | Matrix;
+  /** `raising`: the landings, sample weights and raising factors. */
+  raising: Raising;
+}
+
 /** Options of `vpaAge` and `vpaLength`: the arguments of TropFishR's `VPA`, with its defaults. */
 export interface VpaOptions {
   /**
@@ -1021,6 +1101,19 @@ export interface VpaOptions {
   plusGroup?: boolean;
   /** `LW_unit`: the unit of the weight in the length-weight relationship. Default `"kg"`. */
   LWUnit?: "kg" | "g";
+  /**
+   * `landings` (length data only: `vpaAge` throws, as R stops): the total landings of the stock
+   * in kg, one value per sample or year. The catch is then the sampled numbers of fish, raised
+   * to the landings as `lfqRaise` does, with `par`'s `a` and `b` unless `sampleWeight` is given;
+   * `catchUnit` has to be `null`. A raised catch matrix with a date per column is summed per
+   * year: one year gives a catch vector (no `catchColumns`), several a column per year, sorted.
+   * Default `null` (R's `NULL`): no raising.
+   */
+  landings?: PerGroup | null;
+  /** `sampleWeight`: with `landings`, the measured weight of the samples in kg. Default `null`: estimated. */
+  sampleWeight?: PerGroup | null;
+  /** `raiseBy`: with `landings`, one raising factor per sample or per year. Default `"sample"`. */
+  raiseBy?: "sample" | "year";
 }
 
 /**
@@ -1052,6 +1145,8 @@ export interface Vpa {
   meanBiomassTon: Float64Array | null;
   /** `yieldTon`: the yield, tonnes (length data; else `null`). */
   yieldTon: Float64Array | null;
+  /** `raising`: with `landings`, the raising table; else `null`. */
+  raising: Raising | null;
   /** R's warnings, word for word and in R's order. */
   warnings: string[];
   /** What R prints (`writeLines`), word for word and in R's order; two have two lines. */
@@ -1513,7 +1608,17 @@ export type ParrotfishErrorKind =
   | "VpaMissingK"
   | "VpaNoCatch"
   | "VpaOneClass"
-  | "VpaMissingCondition";
+  | "VpaMissingCondition"
+  | "VpaLandingsForAges"
+  | "VpaLandingsWithCatchUnit"
+  | "UnknownRaiseBy"
+  | "RaiseRowsMismatch"
+  | "RaiseByYearWithoutDates"
+  | "RaiseWrongLength"
+  | "RaiseNamesNotYears"
+  | "RaiseNotFinite"
+  | "RaiseMissingLengthWeight"
+  | "RaiseNoFish";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`

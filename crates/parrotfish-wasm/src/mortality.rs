@@ -13,6 +13,7 @@ pub mod beverton_holt;
 pub mod boot;
 pub mod powell_wetherall;
 
+use chrono::NaiveDate;
 use js_sys::{Array, Function, Object};
 use ndarray::Array2;
 use parrotfish_core::mortality::{
@@ -226,6 +227,28 @@ pub(crate) fn catch_arg(value: &JsValue) -> Result<OwnedCatch, JsValue> {
 /// The length data: an `LfqData` (read through its `toArrays()`, so it stays the caller's), or
 /// `{ midLengths, catch }`.
 pub(crate) fn length_data(value: &JsValue) -> Result<(Vec<f64>, OwnedCatch), JsValue> {
+    let data = length_data_with(value, false)?;
+    Ok((data.mid_lengths, data.catch))
+}
+
+/// Length data with its sampling dates (R's `lfq` list: `midLengths`, `dates`, `catch`).
+pub(crate) struct DatedLengthData {
+    pub(crate) mid_lengths: Vec<f64>,
+    /// `None` for R's `NULL`; any length, as in R.
+    pub(crate) dates: Option<Vec<NaiveDate>>,
+    pub(crate) catch: OwnedCatch,
+}
+
+/// The length data of an R `lfq` list that may have `dates`, as `lfqRaise` and `vpaLength`
+/// take it: an `LfqData` (with its dates), or `{ midLengths, catch, dates }`, the dates
+/// (R: `param$dates`) strings `YYYY-MM-DD`, left out or `null` for R's `NULL`, and of any
+/// length, as in R.
+pub(crate) fn dated_length_data(value: &JsValue) -> Result<DatedLengthData, JsValue> {
+    length_data_with(value, true)
+}
+
+/// [`length_data`], and with `dated` the data's dates ([`dated_length_data`]).
+fn length_data_with(value: &JsValue, dated: bool) -> Result<DatedLengthData, JsValue> {
     const WHAT: &str = "data";
     convert::object(value, WHAT)?;
     let to_arrays = convert::get(value, "toArrays", WHAT)?;
@@ -238,17 +261,41 @@ pub(crate) fn length_data(value: &JsValue) -> Result<(Vec<f64>, OwnedCatch), JsV
             "data.midLengths",
             false,
         )?;
+        let dates = dated
+            .then(|| convert::date_vec(&convert::get(&arrays, "dates", WHAT)?, "data.dates"))
+            .transpose()?;
         let catch = convert::matrix_input(&convert::get(&arrays, "catch", WHAT)?, "data.catch")?;
-        return Ok((mid_lengths, OwnedCatch::Matrix(catch)));
+        return Ok(DatedLengthData {
+            mid_lengths,
+            dates,
+            catch: OwnedCatch::Matrix(catch),
+        });
     }
-    convert::options(value, &["midLengths", "catch"], WHAT)?;
+    let keys: &[&str] = if dated {
+        &["midLengths", "catch", "dates"]
+    } else {
+        &["midLengths", "catch"]
+    };
+    convert::options(value, keys, WHAT)?;
     let mid_lengths = convert::f64_vec(
         &convert::required(value, "midLengths", WHAT)?,
         "data.midLengths",
         true,
     )?;
+    let dates = if dated {
+        let dates = convert::get(value, "dates", WHAT)?;
+        (!(dates.is_undefined() || dates.is_null()))
+            .then(|| convert::date_vec(&dates, "data.dates"))
+            .transpose()?
+    } else {
+        None
+    };
     let catch = catch_arg(&convert::required(value, "catch", WHAT)?)?;
-    Ok((mid_lengths, catch))
+    Ok(DatedLengthData {
+        mid_lengths,
+        dates,
+        catch,
+    })
 }
 
 /// The ages: numbers, or text such as `"7+"`.
