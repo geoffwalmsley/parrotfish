@@ -1,0 +1,1 @@
+'tol' must be strictly positive and finite

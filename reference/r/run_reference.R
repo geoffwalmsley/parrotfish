@@ -257,6 +257,18 @@
 #   raised.csv     the raised catch, as catch.csv (catch for a vector, catch1, ... otherwise)
 #   raising.csv    lfq$raising: sample (or year), landings, sampleWeight, estimated, factor
 #
+# smoothspline (R's smooth.spline(x, y, spar = ) and predict() of it, stats, R 4.6.1):
+#   x.csv, y.csv   the x and y of the fit, as xy.coords() makes them: for y = NULL, the index
+#                  1, 2, ... and the x given
+#   args.csv       spar (name,value)
+#   fit.csv        per unique x: x, y (the fitted value), w, yin and lev
+#   scalars.csv    n, tol, df, lambda, ratio, spar, cv.crit, pen.crit, crit, the fit's nk, min
+#                  and range, and iparms' errorI (NA unless dpbfa failed) (name,value)
+#   knot.csv, coef.csv   the fit's knots and B-spline coefficients
+#   newx.csv       the points predicted at
+#   predict.csv    x, then predict(fit, x, deriv = 0), ..., deriv = 4, as d0, ..., d4
+#   predict_error.txt   R's message, instead of predict.csv, when predict() stops
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -2135,6 +2147,86 @@ run_lfqraise <- function(case) {
               paste(format(res$raising$factor, digits = 6), collapse = " ")))
 }
 
+# smoothspline: R's smooth.spline(x, y, spar = ) and predict.smooth.spline (stats, R 4.6.1:
+# src/library/stats/R/smspline.R, with sbart.c, sslvrg.f, sgram.f, stxwx.f, sinerp.f, bsplvd.f,
+# bvalue.f, and LINPACK's dpbfa and dpbsl), as predict_mod's Thompson and Bell model calls them
+# for its reference points (R/predict_mod.R, lines 758-768). x and spar are R expressions; y is
+# one evaluated with x; newx, the points predicted at, is one evaluated with the x of the fit,
+# and empty for predict_mod's own, seq(0, max(FM_change, na.rm = TRUE), length.out = 500).
+#
+# ss_tb(run): the Thompson and Bell output of a predict_mod run with FM_change alone (its
+# totY, meanB and SPR are what predict_mod smooths), computed once.
+SS_TB <- new.env()
+ss_tb <- function(run) {
+  if (is.null(SS_TB[[run]])) {
+    hake_mat <- hake
+    hake_mat$Lmat <- 40
+    hake_mat$wmat <- 8
+    utils::capture.output(SS_TB[[run]] <- switch(
+      run,
+      shrimps = predict_mod(param = shrimps, FM_change = seq(0.1, 20, 0.1), type = "ThompBell",
+                            age_unit = "month", plot = FALSE),
+      shrimps30 = predict_mod(param = shrimps, FM_change = seq(0.1, 3, 0.1), type = "ThompBell",
+                              age_unit = "month", plot = FALSE),
+      hake = predict_mod(param = hake, FM_change = seq(0.1, 3, 0.05), type = "ThompBell",
+                         plot = FALSE),
+      hake_mat = predict_mod(param = hake_mat, FM_change = seq(0.1, 3, 0.05),
+                             type = "ThompBell", plot = FALSE),
+      hake_ogive = predict_mod(param = hake, FM_change = seq(0, 2, 0.1), type = "ThompBell",
+                               s_list = list(selecType = "trawl_ogive", L50 = 50, L75 = 55),
+                               plot = FALSE),
+      stop("unknown Thompson and Bell run ", run)))
+  }
+  SS_TB[[run]]
+}
+
+run_smoothspline <- function(case) {
+  dir <- case_dir("smoothspline", case$case)
+  x <- eval_r(case$x)
+  y <- eval(str2lang(case$y), list(x = x), globalenv())
+  spar <- eval_r(case$spar)
+  stopifnot(is.numeric(x), is.null(y) || is.numeric(y), is.numeric(spar), length(spar) == 1)
+  # xy.coords(x, NULL): y is x and x its index, which is what the port is given
+  fit_x <- if (is.null(y)) seq_along(x) else x
+  fit_y <- if (is.null(y)) x else y
+  write_values(file.path(dir, "x.csv"), fit_x)
+  write_values(file.path(dir, "y.csv"), fit_y)
+  writeLines(c("name,value", paste0("spar,", num(spar))), file.path(dir, "args.csv"))
+
+  fit <- call_r(dir, case$case, function() smooth.spline(x = x, y = y, spar = spar))
+  if (is.null(fit)) return(invisible())
+  stopifnot(identical(fit$data$x, as.double(fit_x)), identical(fit$data$y, as.double(fit_y)))
+  writeLines(c("x,y,w,yin,lev",
+               paste(num(fit$x), num(fit$y), num(fit$w), num(fit$yin), num(fit$lev), sep = ",")),
+             file.path(dir, "fit.csv"))
+  scalars <- c(n = fit$n, tol = fit$tol, df = fit$df, lambda = fit$lambda, ratio = fit$ratio,
+               spar = fit$spar, cv.crit = fit$cv.crit, pen.crit = fit$pen.crit, crit = fit$crit,
+               nk = fit$fit$nk, min = fit$fit$min, range = fit$fit$range,
+               errorI = fit$iparms[["errorI"]])
+  writeLines(c("name,value", paste(names(scalars), num(scalars), sep = ",")),
+             file.path(dir, "scalars.csv"))
+  write_values(file.path(dir, "knot.csv"), fit$fit$knot)
+  write_values(file.path(dir, "coef.csv"), fit$fit$coef)
+
+  newx <- if (nzchar(case$newx)) eval(str2lang(case$newx), list(x = fit_x), globalenv()) else
+    seq(0, max(x, na.rm = TRUE), length.out = 500)
+  newx <- as.numeric(newx)
+  write_values(file.path(dir, "newx.csv"), newx)
+  pred <- tryCatch(lapply(0:4, function(d) predict(fit, x = newx, deriv = d)$y),
+                   error = function(e) e)
+  if (inherits(pred, "error")) {
+    writeLines(conditionMessage(pred), file.path(dir, "predict_error.txt"))
+    cat(sprintf("%-26s predict error: %s\n", case$case, conditionMessage(pred)))
+    return(invisible())
+  }
+  stopifnot(all(lengths(pred) == length(newx)))
+  writeLines(c("x,d0,d1,d2,d3,d4",
+               if (length(newx) > 0) do.call(paste, c(list(num(newx)), lapply(pred, num), sep = ","))),
+             file.path(dir, "predict.csv"))
+  cat(sprintf("%-26s %d points, %d unique, nk %d, lambda %.6g, df %.6g\n", case$case, fit$n,
+              length(fit$x), as.integer(fit$fit$nk), fit$lambda, fit$df))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2165,7 +2257,8 @@ RUNNERS <- list(
   powellwetherall = run_powellwetherall,
   vpa = run_vpa,
   predictmod_ypr = run_predictmod_ypr,
-  lfqraise = run_lfqraise
+  lfqraise = run_lfqraise,
+  smoothspline = run_smoothspline
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

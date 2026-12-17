@@ -1,0 +1,2 @@
+smoothing parameter value too large
+setting df = 1  __use with care!__
