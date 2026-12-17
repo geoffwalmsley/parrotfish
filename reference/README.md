@@ -693,9 +693,10 @@ length, and 0, a catch of zeros), `LW_unit = "g"`, `yearSel` (with landings and 
 sample of the year), `binSize`, landings by year with names, measured sample weights and a
 sample without landings, counts that are not whole numbers (R warns), one-sample data, a boot
 made by hand that reaches every skip reason and every place of the plus group (the first class,
-the last, none), one class with a catch in weight (a warning before `VPA` stops), every
-resample skipped (so nothing else stops R), and the stops: several years without `yearCombine`,
-a `yearSel` not in the data, a missing `Linf`, `binSize` with one sample, a plus group that
+the last, none), a `Linf` below the first class, one class with a catch in weight (a warning
+before `VPA` stops), every resample skipped (so nothing else stops R), and the stops: several
+years without `yearCombine`, a `yearSel` not in the data, a missing `Linf`, data whose fish are
+all in one length class, `binSize` with one sample, a plus group that
 `lfqModify` does not find again (mid-lengths of more than 15 digits), landings of another
 length, and no `a` and `b`. Not covered, because Rust cannot express them: `natMort = NULL`, a
 `boot` of another class or without a column, `param` without `midLengths`, and data already
