@@ -66,7 +66,10 @@ export const VIRIDIS = [
   "#fde725",
 ] as const;
 
-/** The best cell's ✕ on the surface: white, over a dark halo (the board's `.sf-best`), on any step. */
+/**
+ * The best cell's ✕ on the surface, and a chosen cell's ◇: white, over a dark halo (the board's
+ * `.sf-best`), on any step.
+ */
 export const BEST_CELL = { mark: "#ffffff", halo: "#000000" } as const;
 
 /** The theme's config: no mode bar (the toolbar is the app's), no zoom by scrolling. */

@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import type { Analysis } from "../../app/analysis";
-import { currentRun, seedOf, unitOf, useFitStore } from "../../app/fit";
+import { cellPar, chosenCellOf, currentRun, seedOf, unitOf, useFitStore } from "../../app/fit";
 import { dayOfYear, fileStem, fixed, grouped, parseNumber, plain } from "../../app/format";
 import { type LoadedData, summarise } from "../../app/store";
 import { useWorkspaceStore } from "../../app/workspace";
@@ -56,7 +56,7 @@ function DataSection({ data, onChangeData }: { data: LoadedData; onChangeData: (
       <button
         type="button"
         onClick={onChangeData}
-        className="mt-2 rounded-control text-sm text-accent underline-offset-2 hover:underline"
+        className="mt-2 min-h-6 rounded-control px-1 text-sm text-accent underline underline-offset-2 hover:text-accent-hover"
       >
         Change data
       </button>
@@ -125,6 +125,22 @@ function CurvesSection({
   const setEntered = useWorkspaceStore((s) => s.setEntered);
   const errors = analysis?.fieldErrors ?? {};
   const fit = analysis?.fit;
+  // A cell chosen on ELEFAN's surface (#129): its curves are the Fitted ones, in place of the
+  // best cell's, once the analysis is of its parameters.
+  const chooseCell = useFitStore((s) => s.chooseCell);
+  const chosen = chosenCellOf(
+    run,
+    useFitStore((s) => s.cell),
+  );
+  const cellName = run?.method === "ELEFAN" && run.options.linfFix !== null ? "K" : "cell";
+  const chosenPar = chosen && run?.method === "ELEFAN" ? cellPar(run, chosen) : null;
+  const cellDrawn =
+    chosenPar !== null &&
+    source === "fitted" &&
+    analysis?.curves === "fitted" &&
+    analysis.par?.Linf === chosenPar.Linf &&
+    analysis.par.K === chosenPar.K &&
+    analysis.par.tAnchor === chosenPar.tAnchor;
   const tAnchor = parseNumber(entered.tAnchor);
   const incomplete =
     source === "entered" &&
@@ -148,7 +164,7 @@ function CurvesSection({
           : source === "entered"
             ? "Entered"
             : source === "fitted"
-              ? `Fitted (${run?.method ?? "ELEFAN_GA"})`
+              ? `Fitted (${run?.method ?? "ELEFAN_GA"})${cellDrawn ? `, a ${cellName} you chose` : ""}`
               : "None"
       }
     >
@@ -183,9 +199,19 @@ function CurvesSection({
               </>
             ) : null}
             , <Name>MA</Name> {run.options.ma}
-            {run.method === "ELEFAN" ? ", the best cell" : ""}
-            {run.stoppedAt !== null ? `, stopped at ${unitOf(run)} ${run.stoppedAt}` : ""}. Its
-            estimates are in the right-hand column.
+            {run.method === "ELEFAN" && !chosenPar ? `, the best ${cellName}` : ""}
+            {run.stoppedAt !== null ? `, stopped at ${unitOf(run)} ${run.stoppedAt}` : ""}
+            {chosenPar ? (
+              <>
+                . They are those of a {cellName} you chose on its{" "}
+                {cellName === "K" ? "K-scan" : "score surface"}: <Name>Linf</Name>{" "}
+                {fixed(chosenPar.Linf, 2)}, <Name>K</Name> {fixed(chosenPar.K, 3)},{" "}
+                <Name>t_anchor</Name> {fixed(chosenPar.tAnchor, 3)}. The estimates in the right-hand
+                column stay the best {cellName}'s.
+              </>
+            ) : (
+              ". Its estimates are in the right-hand column."
+            )}
           </p>
           {analysis?.fitError ? (
             <p role="alert" className="mt-2 mb-0 flex items-start gap-1 text-xs text-danger">
@@ -193,7 +219,24 @@ function CurvesSection({
               <span className="font-mono">{analysis.fitError}</span>
             </p>
           ) : null}
-          <Readout r="Rn" label="score of the fit" value={fixed(run.fit.RnMax, 3)} />
+          {chosenPar ? (
+            <>
+              <Readout
+                r="Rn"
+                label={`score of the ${cellName} you chose`}
+                value={cellDrawn && analysis?.fit ? fixed(analysis.fit.fESP, 3) : "—"}
+              />
+              <button
+                type="button"
+                onClick={() => chooseCell(run.id, null)}
+                className="mt-2 min-h-6 rounded-control px-1 text-sm text-accent underline underline-offset-2 hover:text-accent-hover"
+              >
+                Back to the best {cellName}
+              </button>
+            </>
+          ) : (
+            <Readout r="Rn" label="score of the fit" value={fixed(run.fit.RnMax, 3)} />
+          )}
         </>
       ) : null}
       {source === "entered" ? (

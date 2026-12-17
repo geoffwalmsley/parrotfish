@@ -29,6 +29,8 @@ export interface PlotProps {
   onHover?: (point: HoverPoint) => void;
   /** The pointer left the points. */
   onUnhover?: () => void;
+  /** A point was clicked (a click, not a drag). */
+  onClick?: (point: HoverPoint) => void;
   /** The plot's element once Plotly has drawn it (for exports), and null when it goes. */
   onDrawn?: (element: PlotlyHTMLElement | null) => void;
 }
@@ -46,13 +48,14 @@ export function Plot({
   style,
   onHover,
   onUnhover,
+  onClick,
   onDrawn,
 }: PlotProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
   // The latest handlers, so that Plotly's listeners, bound once, call them.
-  const handlers = useRef({ onHover, onUnhover, onDrawn });
-  handlers.current = { onHover, onUnhover, onDrawn };
+  const handlers = useRef({ onHover, onUnhover, onClick, onDrawn });
+  handlers.current = { onHover, onUnhover, onClick, onDrawn };
   const bound = useRef(false);
 
   useEffect(() => {
@@ -77,6 +80,10 @@ export function Plot({
           if (point) handlers.current.onHover?.(point);
         });
         plot.on("plotly_unhover", () => handlers.current.onUnhover?.());
+        plot.on("plotly_click", (event) => {
+          const point = event.points?.[0];
+          if (point) handlers.current.onClick?.(point);
+        });
       }
       handlers.current.onDrawn?.(plot);
     });

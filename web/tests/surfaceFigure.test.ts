@@ -1,12 +1,13 @@
 // ELEFAN's score surface and K-scan as Plotly figures (#108; DESIGN.md, "Plots"), in Node.js:
 // the package's row-major `score_mat` read by row (a `K`) and column (a `Linf`), viridis in nine
 // steps from 0 to the best score, `K` on a log axis with its ticks, the cells' edges as the
-// axes' ranges, the best cell's mark, a gap where a stopped run scored nothing, and the hover
-// text by the number rules.
+// axes' ranges, the best cell's mark, a chosen cell's (#129), a gap where a stopped run scored
+// nothing, and the hover text by the number rules.
 
 import { describe, expect, test } from "vitest";
 import { BEST_CELL, hoverHead, VIRIDIS } from "../src/plot/plotTheme";
 import {
+  CELLS_TRACE,
   cellAt,
   cellEdges,
   logTicks,
@@ -129,6 +130,35 @@ describe("the score surface", () => {
     expect(mark.marker).toMatchObject({ symbol: "x-thin", line: { color: BEST_CELL.mark } });
   });
 
+  test("fixed axes, as the data's plot: a drag does not zoom, a double click does not autorange", () => {
+    const { layout } = surface() as { layout: Loose };
+    expect(layout.xaxis.fixedrange).toBe(true);
+    expect(layout.yaxis.fixedrange).toBe(true);
+  });
+
+  test("a chosen cell: a white diamond on a dark one, over the best cell's marks, taking no pointer", () => {
+    expect(surface().data).toHaveLength(3);
+    const { data } = surfaceFigure(FIT, { kscan: false, unit: "cm", chosen: [0, 1] }, token) as {
+      data: Loose[];
+    };
+    expect(data).toHaveLength(5);
+    // A click reads the cells' trace, the heatmap: every mark is skipped by the pointer.
+    expect(data[CELLS_TRACE]?.type).toBe("heatmap");
+    const [, , , halo, mark] = data as [Loose, Loose, Loose, Loose, Loose];
+    for (const trace of [halo, mark]) {
+      expect(trace.x).toEqual([11]);
+      expect(trace.y).toEqual([0.1]);
+      expect(trace.hoverinfo).toBe("skip");
+      expect(trace.marker.symbol).toBe("diamond-open");
+    }
+    expect(halo.marker.color).toBe(BEST_CELL.halo);
+    expect(mark.marker.color).toBe(BEST_CELL.mark);
+    expect(halo.marker.line.width).toBeGreaterThan(mark.marker.line.width);
+    // The best cell's marks stay where they were.
+    expect(data[2]?.x).toEqual([12]);
+    expect(data[2]?.y).toEqual([0.4]);
+  });
+
   test("the hover text: Linf to 2 decimals, K, Rn and t_anchor to 3", () => {
     const [heat] = surface().data as [Loose];
     expect(heat.text[1][2]).toBe(
@@ -197,6 +227,29 @@ describe("the K-scan", () => {
     expect(layout.xaxis.title.text).toBe("K (per year, log scale)");
     expect(layout.yaxis.title.text).toBe("Rn");
     expect(layout.yaxis.rangemode).toBe("tozero");
+  });
+
+  test("fixed axes, as the surface's", () => {
+    const { layout } = scan() as { layout: Loose };
+    expect(layout.xaxis.fixedrange).toBe(true);
+    expect(layout.yaxis.fixedrange).toBe(true);
+  });
+
+  test("a chosen K: a diamond in the text colour at its point of the line", () => {
+    expect(scan().data).toHaveLength(2);
+    const { data } = surfaceFigure(SCAN, { kscan: true, unit: "cm", chosen: [2, 0] }, token) as {
+      data: Loose[];
+    };
+    expect(data).toHaveLength(3);
+    expect(data[CELLS_TRACE]?.x).toEqual([0.1, 1.77, 2]);
+    const chosen = data[2] as Loose;
+    expect(chosen.x).toEqual([2]);
+    expect(chosen.y).toEqual([0.2]);
+    expect(chosen.hoverinfo).toBe("skip");
+    expect(chosen.marker).toMatchObject({
+      symbol: "diamond-open",
+      color: "value of --color-text",
+    });
   });
 
   test("many values of K: the line alone; a value not scored breaks it", () => {

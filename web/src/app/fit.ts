@@ -16,6 +16,8 @@ import type {
   SaProgress,
 } from "parrotfish-wasm";
 import { create } from "zustand";
+import { cellAt } from "../plot/surfaceFigure";
+import { type CurvePar, MIN_DRAWN_K } from "./analysis";
 import { grouped, parseNumber } from "./format";
 import type { LoadedData } from "./store";
 
@@ -800,6 +802,12 @@ export type FitPhase =
     }
   | { phase: "failed"; method: FitMethod; message: string; seed: number | null };
 
+/** A cell of an `ELEFAN` run's grid: the run, and the cell's `[row, column]`. */
+export interface ChosenCell {
+  run: number;
+  at: [number, number];
+}
+
 export interface FitState {
   settings: FitSettings;
   phase: FitPhase;
@@ -809,6 +817,12 @@ export interface FitState {
   current: number | null;
   /** The data the runs were made on: other data clears them. */
   runsFor: LfqArrays | null;
+  /**
+   * The cell of an `ELEFAN` run's grid chosen on its score surface, whose curves "Data and
+   * curves" draws (#129): its run and `[row, column]` (a `K`, a `Linf`). Null: the best cell,
+   * the fit's. A view only: the estimates stay the fit's.
+   */
+  cell: ChosenCell | null;
   setSettings: (settings: Partial<FitSettings>) => void;
   setGa: (ga: Partial<GaSettings>) => void;
   setSa: (sa: Partial<SaSettings>) => void;
@@ -824,6 +838,8 @@ export interface FitState {
   /** Discards a stopped run, and shows the one shown before it. */
   discard: (id: number) => void;
   select: (id: number) => void;
+  /** Chooses a cell of a run's grid to draw, or (null) goes back to its best cell. */
+  chooseCell: (run: number, at: [number, number] | null) => void;
   /** Forgets the runs (other data in use). */
   clearRuns: (lfq: LfqArrays | null) => void;
   reset: () => void;
@@ -835,6 +851,7 @@ export const useFitStore = create<FitState>()((set, get) => ({
   runs: [],
   current: null,
   runsFor: null,
+  cell: null,
   setSettings: (settings) => set((s) => ({ settings: { ...s.settings, ...settings } })),
   setGa: (ga) => set((s) => ({ settings: { ...s.settings, ga: { ...s.settings.ga, ...ga } } })),
   setSa: (sa) => set((s) => ({ settings: { ...s.settings, sa: { ...s.settings.sa, ...sa } } })),
@@ -849,7 +866,8 @@ export const useFitStore = create<FitState>()((set, get) => ({
   addRun: (run) => {
     const id = (get().runs.at(-1)?.id ?? 0) + 1;
     const full = { ...run, id } as FitRun;
-    set((s) => ({ runs: [...s.runs, full], current: id }));
+    // A discarded run's number is used again: a cell chosen in it is not this run's.
+    set((s) => ({ runs: [...s.runs, full], current: id, cell: null }));
     return full;
   },
   keep: (id) => set((s) => ({ runs: s.runs.map((r) => (r.id === id ? { ...r, kept: true } : r)) })),
@@ -857,10 +875,16 @@ export const useFitStore = create<FitState>()((set, get) => ({
     set((s) => {
       const runs = s.runs.filter((r) => r.id !== id);
       const kept = runs.filter((r) => r.stoppedAt === null || r.kept);
-      return { runs, current: s.current === id ? (kept.at(-1)?.id ?? null) : s.current };
+      return {
+        runs,
+        current: s.current === id ? (kept.at(-1)?.id ?? null) : s.current,
+        cell: s.cell?.run === id ? null : s.cell,
+      };
     }),
   select: (id) => set({ current: id }),
-  clearRuns: (lfq) => set({ runs: [], current: null, runsFor: lfq, phase: { phase: "idle" } }),
+  chooseCell: (run, at) => set({ cell: at ? { run, at } : null }),
+  clearRuns: (lfq) =>
+    set({ runs: [], current: null, runsFor: lfq, cell: null, phase: { phase: "idle" } }),
   reset: () =>
     set({
       settings: FIT_DEFAULTS,
@@ -868,12 +892,55 @@ export const useFitStore = create<FitState>()((set, get) => ({
       runs: [],
       current: null,
       runsFor: null,
+      cell: null,
     }),
 }));
 
 /** The run shown, if any. */
 export function currentRun(state: Pick<FitState, "runs" | "current">): FitRun | null {
   return state.runs.find((r) => r.id === state.current) ?? null;
+}
+
+/**
+ * Whether a cell's curves can be drawn: `ELEFAN` scored it (a stopped run leaves the rest `NaN`)
+ * and its `K` is one the app draws curves for (`MIN_DRAWN_K`, as for the curves entered).
+ */
+export function cellDrawable(fit: Pick<RsaFit, "scoreMat" | "ks">, i: number, j: number): boolean {
+  const [rows, cols] = fit.scoreMat.shape;
+  if (!(i >= 0 && i < rows && j >= 0 && j < cols)) return false;
+  return !Number.isNaN(cellAt(fit.scoreMat, i, j)) && (fit.ks[i] as number) >= MIN_DRAWN_K;
+}
+
+/**
+ * The cell chosen on a run's surface, `[row, column]`, or null for its best cell: null too when
+ * the cell is another run's, is the best cell itself, or cannot be drawn.
+ */
+export function chosenCellOf(run: FitRun | null, cell: ChosenCell | null): [number, number] | null {
+  if (run?.method !== "ELEFAN" || cell?.run !== run.id) return null;
+  const [i, j] = cell.at;
+  const [bi, bj] = run.fit.best;
+  if ((i === bi && j === bj) || !cellDrawable(run.fit, i, j)) return null;
+  return [i, j];
+}
+
+/**
+ * A cell's growth parameters, as `ELEFAN` scored them (`R/ELEFAN.R`: `sofun`, lines 240 to
+ * 246, called for each cell in lines 274 to 330, is `lfqFitCurves(lfq, par = list(Linf =
+ * Linfs[li], K = Ks[ki], t_anchor, C, ts), ...)`): the grid's `Linf` and `K`, the cell's
+ * `t_anchor` (`ESP_tanch_L`, the package's `tAnchorMat`) and the run's `C` and `ts`.
+ * `lfqFitCurves` at them gives the cell's `ESP` again, so its `fESP` rounds to the cell's
+ * `score_mat` (line 334). (The fit's own `K` is the best row's name, rounded to two
+ * decimals, as R's: the best cell's curves stay the fit's.)
+ */
+export function cellPar(run: RsaRun, at: readonly [number, number]): CurvePar {
+  const [i, j] = at;
+  return {
+    Linf: run.fit.linfs[j] as number,
+    K: run.fit.ks[i] as number,
+    tAnchor: cellAt(run.fit.tAnchorMat, i, j),
+    C: run.fit.C,
+    ts: run.fit.ts,
+  };
 }
 
 /** Why the fit ended, in words (DESIGN.md: "Say how a fit ended"). */
