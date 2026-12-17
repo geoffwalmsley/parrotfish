@@ -1,6 +1,6 @@
 // The app's components (DESIGN.md, Components), built once and used everywhere. #21 started the
 // folder with AppBar, Button and Badge; each screen ticket adds the ones its board needs (#22:
-// DropZone, DataCheck, DataTable, FileError; #23: the rail's and the plot's; #24: the fit's).
+// DropZone, DataCheck, DataTable, FileError; #23: the rail's and the plot's; #24: the fit's; #108: GridTable and SurfacePlot).
 
 export { AppBar, type AppBarProps, PRIVACY_LINE } from "./AppBar";
 export { Badge, type BadgeProps, type BadgeTone } from "./Badge";
@@ -14,6 +14,7 @@ export { Estimates, type EstimatesProps } from "./Estimates";
 export { ExportPanel, type ExportPanelProps } from "./ExportPanel";
 export { FileError, type FileErrorProps, FileWarning, type FileWarningProps } from "./FileError";
 export { FitProgress, type FitProgressProps, type FitProgressState } from "./FitProgress";
+export { type GridRow, GridTable, type GridTableProps } from "./GridTable";
 export * from "./icons";
 export { downloadPlot, LfqPlot, type LfqPlotProps } from "./LfqPlot";
 export { OddStepper, type OddStepperProps, stepOdd } from "./OddStepper";
@@ -22,3 +23,4 @@ export { Readout, type ReadoutProps } from "./Readout";
 export { RField, type RFieldProps } from "./RField";
 export { RunList, type RunListProps } from "./RunList";
 export { Segmented, type SegmentedOption, type SegmentedProps } from "./Segmented";
+export { SurfacePlot, type SurfacePlotProps } from "./SurfacePlot";

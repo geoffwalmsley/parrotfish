@@ -2,7 +2,8 @@
 // "Estimates and settings (CSV)" (the primary action), "Settings (JSON)" and "Plot (SVG)"; then
 // "Run it in R", the TropFishR call that gives the same estimates, with Copy, and the Python call
 // to copy (DESIGN.md, decision 5). For an `ELEFAN_SA` run R repeats only GenSA's seed and a run
-// its time limit did not end; the line under the call says so.
+// its time limit did not end; for `ELEFAN` (#108) R scores every cell, so not a stopped run; the
+// line under the call says so. `ELEFAN` adds "Score surface (CSV)" (board docs/design/surface.html).
 
 import { useState } from "react";
 import { copyText, saveText } from "../app/download";
@@ -14,9 +15,11 @@ import {
   rCall,
   repeatNote,
   settingsJson,
+  surfaceCsv,
   type Versions,
 } from "../app/exports";
 import { type FitRun, GENSA_SEED, GENSA_VERSION } from "../app/fit";
+import { grouped } from "../app/format";
 import { Button } from "./Button";
 import { CopyIcon, DownloadIcon } from "./icons";
 
@@ -66,6 +69,16 @@ export function ExportPanel({ run, versions, onSvg }: ExportPanelProps) {
             Plot (SVG)
           </Button>
         </div>
+        {run.method === "ELEFAN" ? (
+          <Button
+            size="sm"
+            block
+            icon={<DownloadIcon size={14} />}
+            onClick={() => saveText(surfaceCsv(run.fit), `${name}-score_mat.csv`, "text/csv")}
+          >
+            Score surface (CSV)
+          </Button>
+        ) : null}
       </div>
       <hr className="my-4 border-0 border-t border-border" />
       <div className="flex items-center justify-between">
@@ -89,7 +102,13 @@ export function ExportPanel({ run, versions, onSvg }: ExportPanelProps) {
         <pre className="m-0 font-mono text-xs leading-normal whitespace-pre">{r}</pre>
       </section>
       <p className="mt-2 mb-0 text-xs text-text-muted">
-        {note === "seed" ? (
+        {note === "cells" && run.method === "ELEFAN" ? (
+          <>
+            This run stopped after {grouped(run.stoppedAt ?? 0)} of {grouped(run.nCells)} cells: R
+            scores every cell, so it gives the whole grid's estimates. Python stops where the app
+            did.
+          </>
+        ) : note === "seed" && run.method !== "ELEFAN" ? (
           <>
             TropFishR's GenSA always uses seed <span className="font-mono">{GENSA_SEED}</span>, so R
             gives other estimates for seed <span className="font-mono">{run.options.seed}</span>.
@@ -100,6 +119,11 @@ export function ExportPanel({ run, versions, onSvg }: ExportPanelProps) {
             The time limit (<span className="font-mono">SA_time</span>) ended this run: another
             computer, or R, stops at another step. Set <span className="font-mono">maxit</span> to
             repeat a run.
+          </>
+        ) : run.method === "ELEFAN" ? (
+          <>
+            Same data and settings: the same estimates in TropFishR (commit{" "}
+            <span className="font-mono">{versions.tropfishr.slice(0, 7)}</span>).
           </>
         ) : (
           <>

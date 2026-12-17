@@ -21,6 +21,8 @@ import { DownloadIcon, ErrorIcon } from "./icons";
 import { Segmented } from "./Segmented";
 
 export interface LfqPlotProps {
+  /** Shown first in the toolbar (the workspace's Surface | Data and curves, for ELEFAN). */
+  toolbarStart?: ReactNode;
   midLengths: Float64Array;
   dates: readonly string[];
   yearDecimals: Float64Array;
@@ -377,6 +379,7 @@ export function LfqPlot(props: LfqPlotProps) {
     <div className="min-w-0">
       {check ? null : (
         <div className="mb-2.5 flex flex-wrap items-center gap-3">
+          {props.toolbarStart}
           <Segmented
             label="Show"
             value={show}
@@ -407,37 +410,39 @@ export function LfqPlot(props: LfqPlotProps) {
           >
             Shading
           </Checkbox>
-          <span className="flex-1" />
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<DownloadIcon size={14} />}
-            disabled={noScores}
-            onClick={() => download("png")}
-            title="Save the plot as PNG"
-          >
-            PNG
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<DownloadIcon size={14} />}
-            disabled={noScores}
-            onClick={() => download("svg")}
-            title="Save the plot as SVG"
-          >
-            SVG
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={table}
-            disabled={noScores}
-            onClick={() => onChange({ table: !table })}
-            className={table ? "bg-surface-sunken text-text" : ""}
-          >
-            Table
-          </Button>
+          {/* The exports and the table stay together when the toolbar wraps */}
+          <div className="ml-auto flex items-center gap-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<DownloadIcon size={14} />}
+              disabled={noScores}
+              onClick={() => download("png")}
+              title="Save the plot as PNG"
+            >
+              PNG
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<DownloadIcon size={14} />}
+              disabled={noScores}
+              onClick={() => download("svg")}
+              title="Save the plot as SVG"
+            >
+              SVG
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={table}
+              disabled={noScores}
+              onClick={() => onChange({ table: !table })}
+              className={table ? "bg-surface-sunken text-text" : ""}
+            >
+              Table
+            </Button>
+          </div>
         </div>
       )}
       <div

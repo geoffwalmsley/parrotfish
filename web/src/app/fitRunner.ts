@@ -1,14 +1,23 @@
 // Running a fit in the ELEFAN worker (DESIGN.md, Behaviour, decisions 9 and 10;
-// TECHNICAL.md, "Fitting in a Web Worker"): the progress of each generation (`ELEFAN_GA`) or
-// temperature step (`ELEFAN_SA`), redrawn at most once a frame; Stop (`stopSignal`), which keeps
-// the result so far, the run `maxiter = g` (or `maxit = k + 1`) would give; and cancel
-// (`signal`), which ends the worker and keeps nothing, used only when a new run or leaving the
-// page replaces the fit.
+// TECHNICAL.md, "Fitting in a Web Worker"): the progress of each generation (`ELEFAN_GA`),
+// temperature step (`ELEFAN_SA`) or cell (`ELEFAN`), redrawn at most once a frame; Stop
+// (`stopSignal`), which keeps the result so far (for `ELEFAN_GA` the run `maxiter = g` would
+// give, for `ELEFAN_SA` `maxit = k + 1`, for `ELEFAN` the cells scored); and cancel (`signal`),
+// which ends the worker and keeps nothing, used only when a new run or leaving the page replaces
+// the fit.
 
-import type { GaProgress, SaProgress } from "parrotfish-wasm";
+import type { GaProgress, RsaProgress, SaProgress } from "parrotfish-wasm";
 import { elefanWorker } from "../wasm/elefanWorker";
 import type { Parrotfish } from "../wasm/parrotfish";
-import { GENSA_MAXIT, type ReadSa, type ReadSettings, runData, useFitStore } from "./fit";
+import {
+  GENSA_MAXIT,
+  type ReadRsa,
+  type ReadSa,
+  type ReadSettings,
+  type RsaRunOptions,
+  runData,
+  useFitStore,
+} from "./fit";
 import type { LoadedData } from "./store";
 import { useWorkspaceStore } from "./workspace";
 
@@ -36,6 +45,10 @@ export function startFit(pf: Parrotfish, data: LoadedData, read: ReadSettings): 
   if (!read.options) return;
   if (read.method === "ELEFAN_SA") {
     startSa(data, read);
+    return;
+  }
+  if (read.method === "ELEFAN") {
+    startRsa(pf, data, read);
     return;
   }
   cancelFit();
@@ -197,7 +210,120 @@ function startSa(data: LoadedData, read: ReadSa): void {
     );
 }
 
-/** Stop (and Escape): the fit ends after the generation or step it is in; its result is kept. */
+/**
+ * `elefanRsa`'s options for a run: the grid's values from the package (`elefanGrid`, R's `seq()`
+ * and `exp(seq(log(...)))` bit for bit), `linfRange` left out for R's default.
+ */
+export function rsaWorkerOptions(pf: Parrotfish, options: RsaRunOptions) {
+  const { linfGrid, kGrid } = options;
+  return {
+    ma: options.ma,
+    addlSqrt: options.addlSqrt,
+    linfFix: options.linfFix,
+    ...(linfGrid ? { linfRange: pf.elefanGrid(linfGrid.from, linfGrid.to, linfGrid.steps) } : {}),
+    kRange: pf.elefanGrid(kGrid.from, kGrid.to, kGrid.steps, true),
+    C: options.C,
+    ts: options.ts,
+    method: options.method,
+    crossMax: options.crossMax,
+    crossDate: options.crossDate,
+    crossMidLength: options.crossMidLength,
+  };
+}
+
+/**
+ * `elefanRsa` in the worker, a cell at a time: its progress is the cells scored and the best
+ * score so far; Stop keeps the cells scored, and the best of them (`cancelled`).
+ */
+function startRsa(pf: Parrotfish, data: LoadedData, read: ReadRsa): void {
+  const options = read.options;
+  if (!options) return;
+  cancelFit();
+  const store = useFitStore.getState();
+  const startedAt = performance.now();
+  let workerOptions: ReturnType<typeof rsaWorkerOptions>;
+  try {
+    workerOptions = rsaWorkerOptions(pf, options);
+  } catch (error) {
+    store.setPhase({
+      phase: "failed",
+      method: "ELEFAN",
+      message: error instanceof Error ? error.message : String(error),
+      seed: null,
+    });
+    return;
+  }
+  // Known before the first cell: the steps typed (the progress says it again)
+  const nCells = read.cells ?? 0;
+  store.setPhase({
+    phase: "running",
+    method: "ELEFAN",
+    nCells,
+    startedAt,
+    last: null,
+    bestRn: null,
+  });
+
+  const me: Active = { stop: new AbortController(), cancel: new AbortController(), stopped: false };
+  active = me;
+  let last: RsaProgress | null = null;
+  let bestRn: number | null = null;
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    const phase = useFitStore.getState().phase;
+    if (active !== me || phase.phase !== "running" || phase.method !== "ELEFAN") return;
+    useFitStore.getState().setPhase({ ...phase, nCells: last?.nCells ?? nCells, last, bestRn });
+  };
+
+  elefanWorker()
+    .elefanRsa(data.lfq, workerOptions, {
+      onProgress: (cell) => {
+        // The best score so far, for reading: the scores are the package's
+        if (!Number.isNaN(cell.score) && (bestRn === null || cell.score > bestRn))
+          bestRn = cell.score;
+        last = cell;
+        if (!frame) frame = requestAnimationFrame(flush);
+      },
+      signal: me.cancel.signal,
+      stopSignal: me.stop.signal,
+    })
+    .then(
+      (fit) => {
+        if (active !== me) return;
+        active = null;
+        cancelAnimationFrame(frame);
+        const s = useFitStore.getState();
+        const cell = last as RsaProgress | null;
+        s.addRun({
+          method: "ELEFAN",
+          data: runData(data),
+          options,
+          fit,
+          nCells: cell?.nCells ?? nCells,
+          // Stopped before its first cell, the run scores that one (`ElefanRsaRun.finish`).
+          stoppedAt: me.stopped && fit.cancelled ? Math.max(cell?.cell ?? 0, 1) : null,
+          kept: false,
+          elapsedMs: performance.now() - startedAt,
+        });
+        s.setPhase({ phase: "idle" });
+        useWorkspaceStore.getState().set({ curveSource: "fitted" });
+      },
+      (error: unknown) => {
+        if (active !== me) return;
+        active = null;
+        cancelAnimationFrame(frame);
+        useFitStore.getState().setPhase({
+          phase: "failed",
+          method: "ELEFAN",
+          message: error instanceof Error ? error.message : String(error),
+          seed: null,
+        });
+      },
+    );
+}
+
+/** Stop (and Escape): the fit ends after the generation, step or cell it is in; its result is kept. */
 export function stopFit(): void {
   if (!active || active.stopped) return;
   active.stopped = true;

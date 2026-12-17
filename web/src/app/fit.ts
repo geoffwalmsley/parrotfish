@@ -1,17 +1,26 @@
-// The fit (DESIGN.md, Behaviour, "The fit runs in the Web Worker"; boards docs/design/fit.html
-// and results.html; #24, #107): the rail's section 4 as typed, for `ELEFAN_GA` and `ELEFAN_SA`,
-// its checks before a run, the run in the ELEFAN worker with its progress, and this session's
-// runs, in memory only. The numbers of a run (the estimates, `phiL`, `Rn`, the fitness per
-// generation or step, the bounds searched) are the package's `GaFit` and `SaFit`; this file
-// reads settings and keeps state.
+// The fit (DESIGN.md, Behaviour, "The fit runs in the Web Worker"; boards docs/design/fit.html,
+// results.html and surface.html; #24, #107, #108): the rail's section 4 as typed, for
+// `ELEFAN_GA`, `ELEFAN_SA` and `ELEFAN`, its checks before a run, the run in the ELEFAN worker
+// with its progress, and this session's runs, in memory only. The numbers of a run (the
+// estimates, `phiL`, `Rn`, the fitness per generation or step, the score surface, the grid) are
+// the package's `GaFit`, `SaFit` and `RsaFit`; this file reads settings and keeps state.
 
-import type { GaFit, GaProgress, GrowthPar, LfqArrays, SaFit, SaProgress } from "parrotfish-wasm";
+import type {
+  GaFit,
+  GaProgress,
+  GrowthPar,
+  LfqArrays,
+  RsaFit,
+  RsaProgress,
+  SaFit,
+  SaProgress,
+} from "parrotfish-wasm";
 import { create } from "zustand";
-import { parseNumber } from "./format";
+import { grouped, parseNumber } from "./format";
 import type { LoadedData } from "./store";
 
 /** The fits section 4 runs, by TropFishR's names. */
-export type FitMethod = "ELEFAN_GA" | "ELEFAN_SA";
+export type FitMethod = "ELEFAN_GA" | "ELEFAN_SA" | "ELEFAN";
 
 /** The growth parameters ELEFAN_GA and ELEFAN_SA search, by the package's keys. */
 export type GaParam = "Linf" | "K" | "tAnchor" | "C" | "ts";
@@ -92,6 +101,78 @@ export const SA_DEFAULTS: SaSettings = {
  */
 export const SA_INIT: Record<GaParam, number> = { Linf: 50, K: 0.5, tAnchor: 0.5, C: 0, ts: 0 };
 
+/** How `ELEFAN` finds `t_anchor` in each cell: its `method` argument. */
+export type TAnchorMethod = "optimise" | "cross";
+
+/**
+ * `ELEFAN`'s settings, as typed (`R/ELEFAN.R`, lines 201-206). The grid is typed as "from, to,
+ * steps": `Linf_range` is `seq(from, to, length.out = steps)` and `K_range` the same on a log
+ * scale, `exp(seq(log(from), log(to), length.out = steps))`, as TropFishR's default, examples
+ * and vignette write them; the package computes both (`elefanGrid`, #128).
+ */
+export interface RsaSettings {
+  /** The response surface over `Linf_range` and `K_range`, or a K-scan at `Linf_fix`. */
+  grid: "surface" | "kscan";
+  /** `Linf_range`; all three empty is R's default, the last mid-length plus or minus 5, by 1. */
+  linfFrom: string;
+  linfTo: string;
+  linfSteps: string;
+  /** `Linf_fix`, the K-scan's `Linf`. */
+  linfFix: string;
+  /** `K_range`, on a log scale; TropFishR's default is 0.1 to 10 in 100 steps. */
+  kFrom: string;
+  kTo: string;
+  kSteps: string;
+  /** `C` and `ts`, fixed; default 0. */
+  C: string;
+  ts: string;
+  method: TAnchorMethod;
+  /** `cross.max`: through the bin with the highest restructured score. */
+  crossMax: boolean;
+  /** `cross.date` (a sample's date, `YYYY-MM-DD`) and `cross.midLength`, as chosen. */
+  crossDate: string;
+  crossMidLength: string;
+}
+
+export type RsaField = Exclude<keyof RsaSettings, "grid" | "method" | "crossMax">;
+
+/** `ELEFAN`'s defaults (`R/ELEFAN.R`, lines 201-206). */
+export const RSA_DEFAULTS: RsaSettings = {
+  grid: "surface",
+  linfFrom: "",
+  linfTo: "",
+  linfSteps: "",
+  linfFix: "",
+  kFrom: "0.1",
+  kTo: "10",
+  kSteps: "100",
+  C: "0",
+  ts: "0",
+  method: "optimise",
+  crossMax: false,
+  crossDate: "",
+  crossMidLength: "",
+};
+
+/** A grid as typed: `seq(from, to, length.out = steps)`, on a log scale for `K_range`. */
+export interface GridSpec {
+  from: number;
+  to: number;
+  steps: number;
+}
+
+/** TropFishR's default `K_range`, `exp(seq(log(0.1), log(10), length.out = 100))`. */
+export const DEFAULT_K_GRID: GridSpec = { from: 0.1, to: 10, steps: 100 };
+
+/**
+ * R's default `Linf_range` (`R/ELEFAN.R`, line 223): `seq(classes[n_classes] - 5,
+ * classes[n_classes] + 5, 1)`, 11 values, shown in the fields' placeholders.
+ */
+export function defaultLinfGrid(midLengths: Float64Array): GridSpec {
+  const last = midLengths[midLengths.length - 1] ?? Number.NaN;
+  return { from: last - 5, to: last + 5, steps: 11 };
+}
+
 /** Section 4's settings, as typed (DESIGN.md: "Settings show what the user typed"). */
 export interface FitSettings {
   method: FitMethod;
@@ -107,6 +188,7 @@ export interface FitSettings {
   init: Partial<Record<GaParam, string>>;
   ga: GaSettings;
   sa: SaSettings;
+  rsa: RsaSettings;
   /** `ELEFAN_GA`'s seed. Empty: a new seed, drawn by the package when the run starts. */
   seed: string;
 }
@@ -129,6 +211,7 @@ export const FIT_DEFAULTS: FitSettings = {
   init: {},
   ga: GA_DEFAULTS,
   sa: SA_DEFAULTS,
+  rsa: RSA_DEFAULTS,
   seed: "",
 };
 
@@ -198,6 +281,28 @@ export interface SaRunOptions {
   seed: number;
 }
 
+/**
+ * The options an `ELEFAN` run posts, as typed: `elefanRsa`'s, with the grid as "from, to,
+ * steps" (the runner computes the values with `elefanGrid`, and the calls write the same).
+ */
+export interface RsaRunOptions {
+  ma: number;
+  addlSqrt: boolean;
+  /** `Linf_fix` for a K-scan, or null. */
+  linfFix: number | null;
+  /** `Linf_range`, or null for R's default (the last mid-length plus or minus 5, by 1). */
+  linfGrid: GridSpec | null;
+  /** `K_range`, on a log scale. */
+  kGrid: GridSpec;
+  C: number;
+  ts: number;
+  method: TAnchorMethod;
+  crossMax: boolean;
+  /** `cross.date` and `cross.midLength` with `"cross"` and no `cross.max`, else null. */
+  crossDate: string | null;
+  crossMidLength: number | null;
+}
+
 /** The problems with the settings, tied to their fields; each message in the app's words. */
 export interface FitErrors {
   /**
@@ -209,6 +314,7 @@ export interface FitErrors {
   >;
   ga: Partial<Record<GaField, string>>;
   sa: Partial<Record<SaField, string>>;
+  rsa: Partial<Record<RsaField, string>>;
   seed?: string;
 }
 
@@ -237,8 +343,19 @@ export interface ReadSa {
   outside: { param: GaParam; init: number; low: number; up: number }[];
 }
 
+export interface ReadRsa {
+  method: "ELEFAN";
+  /** The options, when every setting can be used. */
+  options: RsaRunOptions | null;
+  errors: FitErrors;
+  /** How many settings to fix. */
+  count: number;
+  /** The cells of the grid, when its steps can be read. */
+  cells: number | null;
+}
+
 /** Section 4 read for the method chosen. */
-export type ReadSettings = ReadFit | ReadSa;
+export type ReadSettings = ReadFit | ReadSa | ReadRsa;
 
 /** R's integers: `set.seed` takes -2^31 + 1 to 2^31 - 1 (-2^31 is R's NA). */
 const INT_MAX = 2147483647;
@@ -260,7 +377,7 @@ export function readFit(
   restructure: { ma: number | null; addlSqrt: boolean },
   midLengths: Float64Array,
 ): ReadFit {
-  const errors: FitErrors = { bounds: {}, ga: {}, sa: {} };
+  const errors: FitErrors = { bounds: {}, ga: {}, sa: {}, rsa: {} };
   const defaults = defaultBounds(midLengths);
   const lowPar: GrowthPar = {};
   const upPar: GrowthPar = {};
@@ -368,7 +485,7 @@ export function readSa(
   restructure: { ma: number | null; addlSqrt: boolean },
   midLengths: Float64Array,
 ): ReadSa {
-  const errors: FitErrors = { bounds: {}, ga: {}, sa: {} };
+  const errors: FitErrors = { bounds: {}, ga: {}, sa: {}, rsa: {} };
   const defaults = defaultBounds(midLengths);
   const initPar: GrowthPar = {};
   const lowPar: GrowthPar = {};
@@ -454,12 +571,112 @@ export function readSa(
   };
 }
 
-/** Section 4 read for the method chosen (`readFit` or `readSa`). */
+/**
+ * The most cells the app scores in one run, its own limit (R has none): TropFishR's default grid
+ * has 1,100 cells and its vignette's 900; a million take minutes, and their matrices are drawn.
+ */
+export const MAX_CELLS = 1_000_000;
+
+/**
+ * `ELEFAN`'s settings as `elefanRsa`'s options with the grid as typed, or what is wrong with
+ * them (`R/ELEFAN.R`): the grid's from, to and steps (a number each, the steps a whole number of
+ * 1 or more; `K_range`'s ends above 0, as its log scale needs, where R's `seq()` stops on
+ * `log()`'s NaN), `Linf_fix` for a K-scan, `C` and `ts`, and with `"cross"` the bin, or
+ * `cross.max` (R stops without one: "Must define both 'cross.date' and 'cross.midLength' when
+ * 'cross.max' equals FALSE"). One check is the app's own: at most `MAX_CELLS` cells.
+ */
+export function readRsa(
+  settings: FitSettings,
+  restructure: { ma: number | null; addlSqrt: boolean },
+  midLengths: Float64Array,
+): ReadRsa {
+  const r = settings.rsa;
+  const errors: FitErrors = { bounds: {}, ga: {}, sa: {}, rsa: {} };
+  /** A number typed, or `fallback` for an empty field; null (and the field's error) otherwise. */
+  const number = (field: RsaField, fallback: number | null, message: string): number | null => {
+    const text = r[field];
+    if (text.trim() === "" && fallback !== null) return fallback;
+    const value = parseNumber(text);
+    if (value === null) errors.rsa[field] = message;
+    return value;
+  };
+  const steps = (field: RsaField, fallback: number, name: string): number | null => {
+    if (r[field].trim() === "") return fallback;
+    const value = whole(r[field], 1);
+    if (value === null) errors.rsa[field] = `${name}'s steps: a whole number, 1 or more.`;
+    return value;
+  };
+
+  let linfFix: number | null = null;
+  let linfGrid: GridSpec | null = null;
+  let nLinf: number | null = 1;
+  if (r.grid === "kscan") {
+    linfFix = number("linfFix", null, "Type the Linf of the K-scan.");
+  } else if ([r.linfFrom, r.linfTo, r.linfSteps].some((t) => t.trim() !== "")) {
+    // A field left empty keeps the default's value: the grid is then the one typed.
+    const d = defaultLinfGrid(midLengths);
+    const from = number("linfFrom", d.from, "Linf_range's from is not a number.");
+    const to = number("linfTo", d.to, "Linf_range's to is not a number.");
+    nLinf = steps("linfSteps", d.steps, "Linf_range");
+    if (from !== null && to !== null && nLinf !== null) linfGrid = { from, to, steps: nLinf };
+  } else {
+    nLinf = defaultLinfGrid(midLengths).steps;
+  }
+  const logScale = (end: string) => `K_range's ${end}: a number above 0 (it is on a log scale).`;
+  const kFrom = number("kFrom", DEFAULT_K_GRID.from, logScale("from"));
+  const kTo = number("kTo", DEFAULT_K_GRID.to, logScale("to"));
+  if (kFrom !== null && kFrom <= 0) errors.rsa.kFrom = logScale("from");
+  if (kTo !== null && kTo <= 0) errors.rsa.kTo = logScale("to");
+  const nK = steps("kSteps", DEFAULT_K_GRID.steps, "K_range");
+  const cells = nLinf !== null && nK !== null ? nLinf * nK : null;
+  if (cells !== null && cells > MAX_CELLS) {
+    errors.rsa.kSteps = `At most ${grouped(MAX_CELLS)} cells, and these steps make ${grouped(cells)}: use fewer.`;
+  }
+  const C = number("C", 0, "A number; 0 for no seasonal growth.");
+  const ts = number("ts", 0, "A number; 0 for no seasonal growth.");
+
+  let crossDate: string | null = null;
+  let crossMidLength: number | null = null;
+  if (r.method === "cross" && !r.crossMax) {
+    if (r.crossDate === "") errors.rsa.crossDate = "Choose the sample, or tick cross.max.";
+    else crossDate = r.crossDate;
+    crossMidLength = parseNumber(r.crossMidLength);
+    if (crossMidLength === null)
+      errors.rsa.crossMidLength = "Choose the length class, or tick cross.max.";
+  }
+
+  const count = Object.keys(errors.rsa).length + (restructure.ma === null ? 1 : 0);
+  return {
+    method: "ELEFAN",
+    options:
+      count === 0 && restructure.ma !== null
+        ? {
+            ma: restructure.ma,
+            addlSqrt: restructure.addlSqrt,
+            linfFix,
+            linfGrid,
+            kGrid: { from: kFrom as number, to: kTo as number, steps: nK as number },
+            C: C as number,
+            ts: ts as number,
+            method: r.method,
+            crossMax: r.method === "cross" && r.crossMax,
+            crossDate,
+            crossMidLength,
+          }
+        : null,
+    errors,
+    count,
+    cells,
+  };
+}
+
+/** Section 4 read for the method chosen (`readFit`, `readSa` or `readRsa`). */
 export function readSettings(
   settings: FitSettings,
   restructure: { ma: number | null; addlSqrt: boolean },
   midLengths: Float64Array,
 ): ReadSettings {
+  if (settings.method === "ELEFAN") return readRsa(settings, restructure, midLengths);
   return settings.method === "ELEFAN_SA"
     ? readSa(settings, restructure, midLengths)
     : readFit(settings, restructure, midLengths);
@@ -494,8 +711,8 @@ interface RunBase {
   id: number;
   data: RunData;
   /**
-   * The generation (`ELEFAN_GA`) or temperature step (`ELEFAN_SA`) the user stopped the fit at
-   * (Stop), or null if it ended by itself.
+   * The generation (`ELEFAN_GA`), temperature step (`ELEFAN_SA`) or cell (`ELEFAN`, the cells
+   * scored) the user stopped the fit at (Stop), or null if it ended by itself.
    */
   stoppedAt: number | null;
   /** Whether a stopped fit was kept; until then it shows Keep and Discard. */
@@ -527,11 +744,20 @@ export interface SaRun extends RunBase {
   maxit: number;
 }
 
+/** An `ELEFAN` run: the options posted, and the package's result (the surface, the estimates). */
+export interface RsaRun extends RunBase {
+  method: "ELEFAN";
+  options: RsaRunOptions;
+  fit: RsaFit;
+  /** The cells of the grid (`RsaProgress.nCells`). */
+  nCells: number;
+}
+
 /** A run of this session. */
-export type FitRun = GaRun | SaRun;
+export type FitRun = GaRun | SaRun | RsaRun;
 
 /** A run as `addRun` takes it, before it has its number. */
-export type NewRun = Omit<GaRun, "id"> | Omit<SaRun, "id">;
+export type NewRun = Omit<GaRun, "id"> | Omit<SaRun, "id"> | Omit<RsaRun, "id">;
 
 /** What section 4 and the progress panel show. */
 export type FitPhase =
@@ -562,7 +788,17 @@ export type FitPhase =
       /** The best score after each step so far. */
       best: number[];
     }
-  | { phase: "failed"; method: FitMethod; message: string; seed: number };
+  | {
+      phase: "running";
+      method: "ELEFAN";
+      /** The cells of the grid, known before the first is scored. */
+      nCells: number;
+      startedAt: number;
+      /** The last cell scored, if any, and the best score so far. */
+      last: RsaProgress | null;
+      bestRn: number | null;
+    }
+  | { phase: "failed"; method: FitMethod; message: string; seed: number | null };
 
 export interface FitState {
   settings: FitSettings;
@@ -576,6 +812,7 @@ export interface FitState {
   setSettings: (settings: Partial<FitSettings>) => void;
   setGa: (ga: Partial<GaSettings>) => void;
   setSa: (sa: Partial<SaSettings>) => void;
+  setRsa: (rsa: Partial<RsaSettings>) => void;
   setBound: (side: "low" | "up" | "init", param: GaParam, text: string) => void;
   /** TropFishR's default bounds (and `init_par`) again. */
   resetBounds: () => void;
@@ -601,6 +838,8 @@ export const useFitStore = create<FitState>()((set, get) => ({
   setSettings: (settings) => set((s) => ({ settings: { ...s.settings, ...settings } })),
   setGa: (ga) => set((s) => ({ settings: { ...s.settings, ga: { ...s.settings.ga, ...ga } } })),
   setSa: (sa) => set((s) => ({ settings: { ...s.settings, sa: { ...s.settings.sa, ...sa } } })),
+  setRsa: (rsa) =>
+    set((s) => ({ settings: { ...s.settings, rsa: { ...s.settings.rsa, ...rsa } } })),
   setBound: (side, param, text) =>
     set((s) => ({
       settings: { ...s.settings, [side]: { ...s.settings[side], [param]: text } },
@@ -640,6 +879,12 @@ export function currentRun(state: Pick<FitState, "runs" | "current">): FitRun | 
 /** Why the fit ended, in words (DESIGN.md: "Say how a fit ended"). */
 export function howItEnded(run: FitRun): string {
   if (run.method === "ELEFAN_SA") return howSaEnded(run);
+  if (run.method === "ELEFAN") {
+    const what = run.options.linfFix !== null ? "values of K" : "cells";
+    return run.stoppedAt !== null
+      ? `Stopped after ${grouped(run.stoppedAt)} of ${grouped(run.nCells)} ${what}`
+      : `${grouped(run.nCells)} of ${grouped(run.nCells)} ${what} scored`;
+  }
   const { fit, options } = run;
   if (run.stoppedAt !== null) return `Stopped at generation ${run.stoppedAt} of ${options.maxiter}`;
   if (fit.stop === "run")
@@ -680,6 +925,24 @@ export function saMaxitOf(run: SaRun): number | null {
  */
 export function saRepeatsInR(run: SaRun): boolean {
   return run.options.seed === GENSA_SEED && run.fit.stop !== "saTime";
+}
+
+/** The seed a run was made with; `ELEFAN` draws no random numbers, so has none. */
+export function seedOf(run: FitRun): number | null {
+  return run.method === "ELEFAN" ? null : run.options.seed;
+}
+
+/**
+ * Whether a run's curves are seasonal: `ELEFAN_GA` and `ELEFAN_SA` say so (`seasonalised`);
+ * `ELEFAN` takes `C` and `ts` as given, so when either is not 0.
+ */
+export function seasonalOf(run: FitRun): boolean {
+  return run.method === "ELEFAN" ? run.fit.C !== 0 || run.fit.ts !== 0 : run.fit.seasonalised;
+}
+
+/** The unit of a run's progress: generation, temperature step, or cell. */
+export function unitOf(run: FitRun): string {
+  return run.method === "ELEFAN_SA" ? "step" : run.method === "ELEFAN" ? "cell" : "generation";
 }
 
 /** Elapsed time as m:ss. */

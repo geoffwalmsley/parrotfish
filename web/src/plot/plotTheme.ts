@@ -49,6 +49,26 @@ export function plotLayout(t: TokenReader = readToken): Partial<Layout> {
   };
 }
 
+/**
+ * The score surface's sequential scale: viridis in nine steps, the same in both themes
+ * (DESIGN.md, "Plots": "The score surface uses viridis in nine steps", the values written there
+ * and in build_boards.py's VIRIDIS), in place of TropFishR's `terrain.colors`.
+ */
+export const VIRIDIS = [
+  "#440154",
+  "#472d7b",
+  "#3b528b",
+  "#2c728e",
+  "#21918c",
+  "#28ae80",
+  "#5ec962",
+  "#addc30",
+  "#fde725",
+] as const;
+
+/** The best cell's ✕ on the surface: white, over a dark halo (the board's `.sf-best`), on any step. */
+export const BEST_CELL = { mark: "#ffffff", halo: "#000000" } as const;
+
 /** The theme's config: no mode bar (the toolbar is the app's), no zoom by scrolling. */
 export const PLOT_CONFIG: Partial<Config> = {
   displayModeBar: false,
@@ -75,4 +95,9 @@ export function themedLayout(
     xaxis: { ...theme.xaxis, ...own.xaxis } as Axis,
     yaxis: { ...theme.yaxis, ...own.yaxis } as Axis,
   };
+}
+
+/** The first line of a hover label, in mono (the boards' tooltip: the date, or a cell's `Linf` and `K`). */
+export function hoverHead(text: string): string {
+  return `<span style="font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-weight:600">${text}</span>`;
 }

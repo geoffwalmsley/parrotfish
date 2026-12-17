@@ -423,8 +423,10 @@ describe("the exports", () => {
   test("a file that is not the settings says so", () => {
     expect(readSettingsJson("{")).toEqual({ error: "This file is not JSON." });
     expect("error" in readSettingsJson('{"a": 1}')).toBe(true);
-    expect(readSettingsJson('{"format": "parrotfish settings", "method": "ELEFAN"}')).toEqual({
-      error: "These settings are for ELEFAN; the app runs ELEFAN_GA and ELEFAN_SA.",
+    expect(
+      readSettingsJson('{"format": "parrotfish settings", "method": "ELEFAN_GA_boot"}'),
+    ).toEqual({
+      error: "These settings are for ELEFAN_GA_boot; the app runs ELEFAN_GA, ELEFAN_SA and ELEFAN.",
     });
   });
 

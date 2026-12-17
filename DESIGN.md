@@ -6,7 +6,8 @@ TypeScript, Tailwind, Plotly.js, the WebAssembly package in a Web Worker) is in 
 "Web app"; this file does not repeat it.
 
 **Status: agreed (#20); the frame built (#21); Load built (#22); the workspace's plot built
-(#23); the fit and its results built (#24); `ELEFAN_SA` in the fit (#107).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
+(#23); the fit and its results built (#24); `ELEFAN_SA` in the fit (#107); `ELEFAN` and its
+score surface (#108).** #21 built what every screen shares: the colour tokens, the type scale and fonts, the
 light and dark themes with their toggle, the Plotly theme and its partial bundle, the `AppBar`,
 `Button` and `Badge` components, the workspace's frame and the accessibility tests. #22 built
 the load page. #23 built the workspace's *Restructured* state (`restructure.html`): the rail's
@@ -16,7 +17,10 @@ states (`fit.html`, `results.html`): the rail's section 4 Fit, the progress pane
 stopped and finished states, the estimates column with its exports, the R and Python calls and
 this session's runs, and "Fitted" in section 3. #107 added `ELEFAN_SA` to the same states: its
 settings in section 4, the progress panel per temperature step, and its estimates, exports and
-calls. The other screens are still
+calls. #108 added `ELEFAN` and the *Score surface* state (`surface.html`): the grid and the
+method of `t_anchor` in section 4, the progress panel per cell, the surface and the K-scan in the
+middle column with their table and exports, and its estimates, exports and calls. The other
+screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
@@ -127,8 +131,11 @@ Two pages, no wizard:
     chosen.
   - *Results*: the fitted curves on the plot (section 3 switches to "Fitted"), the estimates
     with the exports, the R and Python calls and this session's runs.
-  - *Score surface* (Target, `surface.html`): with the ELEFAN method, the middle column shows
-    the surface over `Linf` and `K`.
+  - *Score surface* (`surface.html`; #108): after an `ELEFAN` run the middle column shows the
+    score surface over `Linf` and `K` (with `Linf_fix`, the K-scan: `Rn` over `K`), titled
+    "Score surface" ("K-scan") with the method, the grid and `MA` beside it. The toolbar's
+    "Surface | Data and curves" switches to the plot of the data with the best cell's curves
+    and back, per run. Clicking a cell to draw its curves is a Target (#129).
 
 Why a workspace and not steps: experts iterate (another `MA`, another seed, other bounds) and
 must see the effect on the plot at once; a wizard makes them walk back. The rail's numbered
@@ -149,7 +156,7 @@ from the network. Change a board by changing the script and running
 | `restructure.html` | Workspace, restructured, curves entered; the plot's other states (Counts; Heatmap) | #23 (and the workspace frame for #21, #24) |
 | `fit.html` | Workspace, fit running; the Fit section's validation; a stopped fit | #24 |
 | `results.html` | Workspace, fit finished: estimates, exports, the R code, this session's runs | #24 |
-| `surface.html` | Workspace, ELEFAN's score surface (Target) | Target: #108 (`elefanRsa` is in the package, #61) |
+| `surface.html` | Workspace, ELEFAN's score surface | #108; clicking a cell to draw its curves is a Target (#129) |
 
 **What a board fixes, and what it does not.** A board fixes a screen's regions and their order,
 its content, density and wording, and the states it shows. Each board lists, at its top, what it
@@ -250,7 +257,11 @@ diverging scale (`--plot-div-*`, seven steps) is symmetric about zero, red for n
 for positive as in TropFishR's shading, and passes through the surface colour in each theme. The
 score surface uses viridis in nine steps (`#440154 #472d7b #3b528b #2c728e #21918c #28ae80
 #5ec962 #addc30 #fde725`), the same in both themes, instead of TropFishR's `terrain.colors`:
-viridis is perceptually even and reads in greyscale and with colour-blindness.
+viridis is perceptually even and reads in greyscale and with colour-blindness. The best cell's ✕
+is white in a black ring at 60% opacity, the same in both themes (the board's): it lies on
+viridis, not on a surface, and one of the two contrasts with every step. A cell a stopped run did
+not score is left blank (`--color-surface`). The K-scan's line is `--plot-best`, the best
+fitness line's colour, with its ✕ in `--color-text`.
 
 **Contrast**, computed by `build_boards.py` (which fails if a pair falls below its minimum);
 WCAG 2.1 AA asks 4.5:1 for text and 3:1 for UI components and graphics:
@@ -343,8 +354,8 @@ R's name.
 | (none; the brief's alternative) | Heatmap: one cell per sample and length class, the diverging scale, a colour bar | Style: Heatmap | #23 |
 | `lfqFitCurves(..., draw = TRUE)`: dashed black cohort curves | Solid `--plot-curve` curves over a halo, entered or fitted | On the plot | #23, #24 |
 | `GA::plot(fit)` (`plot.score = TRUE`): best, mean and median fitness per generation | Best (solid, points) and mean (dashed) per generation, live | Progress panel | #24 |
-| `ELEFAN`'s `image()` of the score over `Linf` × `K`, with `terrain.colors` | Viridis heatmap, `K` on a log axis, the best cell marked ✕, click a cell to draw its curves | Score surface | Target |
-| `ELEFAN`'s K-scan (with `Linf_fix`): `Rn` over `K` | A line, `K` on a log axis | Score surface | Target |
+| `ELEFAN`'s `image()` of the score over `Linf` × `K`, with `terrain.colors` | Viridis heatmap in nine steps from 0 to the best score, `K` on a log axis, the best cell marked ✕, a colour bar; a cell not scored (a stopped run) blank. Click a cell to draw its curves: Target (#129) | Score surface | #108 |
+| `ELEFAN`'s K-scan (with `Linf_fix`): `Rn` over `K` | A line (with points up to 120 values of `K`), `K` on a log axis, `Rn` from 0, the best `K` marked ✕. R draws `K` on a log axis only for its default `K_range`; the app's `K_range` is always spaced on a log scale, so always | Score surface | #108 |
 | `ELEFAN_SA`'s score per temperature step | As the GA's progress: the best `Rn` so far after each temperature step (solid, points), no mean; x over the steps run | Progress panel | #107 |
 | `plotBoot`, `LinfK_scatterhist`: bootstrap densities | `Linf` × `K` scatter with marginal densities, the maximum-density estimate and the 95% interval | Results | Target (`ELEFAN_GA_boot` and `bootSummary` ported, #30, #53; no binding yet) |
 | `plot.catchCurve` | Catch curve with the selected points and the regression line | Mortality | Target (`catchCurve` ported, #29, #50, #51; no binding yet) |
@@ -398,6 +409,15 @@ const config: Partial<Plotly.Config> = {
 - **Hover:** the bar or cell under the pointer is outlined in `--color-focus` (a layout shape);
   Plotly's hover label shows the date (in mono), length, count and score (`text`,
   `hovertemplate`), in the theme's `hoverlabel`.
+- **The score surface** (`surfaceFigure`, #108): a `heatmap` trace of `score_mat` (a row per
+  `K`, a column per `Linf`), `zmin: 0`, `zmax` the best score, the colour scale viridis held over
+  each ninth, a colour bar titled `Rn`; `x` and `y` are the cells' edges (half-way to the
+  neighbour, in log for `K`), which are also the axes' ranges, so a grid of one row or column is
+  drawn and the best cell's mark does not widen an axis. `K` is on Plotly's log axis, with ticks
+  at 1, 2 and 5 in each decade and at an end of the range well beyond them. The best cell is two
+  `scatter` markers (`circle-open`, `x-thin`). The hover label gives the cell's `Linf`, `K`,
+  `Rn` and `t_anchor` (the board's tooltip), or "not scored". The K-scan is a `scatter` line of
+  `Rn` over `K` on the same log axis, `rangemode: "tozero"`.
 - **Export:** PNG (2×) and SVG with `Plotly.downloadImage`, in the current theme, named
   `parrotfish-<data>-<show>-<style>.<ext>` (`parrotfish-synLFQ4-scores-bars.png`); the "Table"
   button shows the plotted matrix under the plot, with sticky headers, and offers its CSV
@@ -423,7 +443,8 @@ const config: Partial<Plotly.Config> = {
 Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Badge` are built
 (#21); `DropZone`, `DataCheck`, `DataTable` and `FileError` (#22); `Segmented`, `Checkbox`,
 `RField`, `OddStepper`, `RailSection`, `Readout` and `LfqPlot` (#23); `BoundsTable`,
-`FitProgress`, `Estimates`, `ExportPanel` and `RunList` (#24). A new component is built by the
+`FitProgress`, `Estimates`, `ExportPanel` and `RunList` (#24), `GridTable` and `SurfacePlot`
+(#108). A new component is built by the
 first ticket whose board needs it, and added here.
 
 | Component | Purpose | Variants and states |
@@ -435,13 +456,15 @@ first ticket whose board needs it, and added here.
 | `RField` | A setting: R's name in mono, a plain label, the input, its unit, a hint, an error | number, select, read-only while fitting, invalid |
 | `OddStepper` | `MA`: − and + by 2, odd only, at least 1; the middle is a field too (↑ and ↓ step), and the core's message for a value it cannot take is shown at it | invalid |
 | `BoundsTable` | `low_par` and `up_par` per parameter, TropFishR's defaults filled in, "Reset"; for `ELEFAN_SA` an `init_par` column first (#107) | invalid pair; a start outside its bounds (noted, not blocking) |
+| `GridTable` | `ELEFAN`'s grid (#108): a row per range (`Linf_range`, `K_range`), with from, to and steps; an empty `Linf_range` shows R's default as placeholders | a field invalid, its message under the table |
 | `RailSection` | A numbered step of the rail; folds to a one-line summary. Its heading is the fold's button (`aria-expanded`) | open, folded, done |
 | `Readout` | One computed value in the rail (`ASP`, `Rn` of the entered curves) | — |
 | `LfqPlot` | `plot.lfq` and the heatmap, with curves, hover and export | scores, counts; bars, heatmap; shading; curves none, entered, fitted. `variant="check"` (#91): the load page's counts, `load.html`'s check, with no toolbar, the check's one-line legend and no caption |
-| `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop. For `ELEFAN_SA` (#107): step *k* of `maxit`, the clock against `SA_time`, best `Rn`, temperature, evaluations, GenSA's seed, the best `Rn` per step | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
+| `SurfacePlot` | `ELEFAN`'s score surface, or its K-scan (#108): the toolbar (the page's "Surface \| Data and curves", PNG, SVG, Table), the plot, its legend and caption, and the table of every score (a row per `K`, a column per `Linf`, the best marked; above 20,000 scores the CSV instead) with its CSV | surface, K-scan; a stopped run (blank cells, "Blank: not scored"); the table shown |
+| `FitProgress` | Generation *g* of `maxiter`, a progress bar, best and mean `Rn`, the `run` counter ("No gain for *n* of `run`"), the seed, the fitness chart (best solid with points, mean dashed), Stop. For `ELEFAN_SA` (#107): step *k* of `maxit`, the clock against `SA_time`, best `Rn`, temperature, evaluations, GenSA's seed, the best `Rn` per step. For `ELEFAN` (#108): "Scoring: cell *k* of *n*", a bar, the best `Rn` so far, the cells scored and the cell being scored (`Linf`, `K`); no chart and no seed | running, finished, stopped (Keep and Discard until one is chosen), stopped and kept, failed |
 | `Estimates` | The estimates table, R's names first (`Linf`, `K`, `t_anchor` with its day, `C`, `ts`, `phiL`, `Rn`); the column's header line and Stopped badge are the page's | seasonal or not; the empty and running states are the page's |
-| `ExportPanel` | CSV (primary), JSON, SVG; "Run it in R" with Copy; the Python call's "copy" link, as on the board | a copied status, announced |
-| `RunList` | This session's runs: #, the method, seed, stopped at *g* (or step *k*), `Rn`, `Linf`, `K`; select to view | in memory only; cleared when other data is loaded |
+| `ExportPanel` | CSV (primary), JSON, SVG, and for `ELEFAN` "Score surface (CSV)", R's `score_mat` (#108); "Run it in R" with Copy; the Python call's "copy" link, as on the board | a copied status, announced |
+| `RunList` | This session's runs: #, the method, seed (`ELEFAN` has none), stopped at *g* (or step *k*, or after *k* cells), `Rn`, `Linf`, `K`; select to view | in memory only; cleared when other data is loaded |
 | `DropZone` | Drop or choose a CSV (with `useFileDrop`, which the page listens with) | idle, dragging over, reading |
 | `DataCheck` | Summary line and checks (passed, worth a look), the samples left out with "Put it back" | — |
 | `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
@@ -467,23 +490,39 @@ first ticket whose board needs it, and added here.
   ends the worker and keeps nothing; the app uses it only when a new run or leaving the page
   replaces the fit. `ELEFAN_SA` reports each temperature step (`SaProgress`) the same way; Stop
   after step *k* gives exactly the run with `maxit = k + 1` and no `SA_time`, and its calls and
-  JSON say so.
+  JSON say so. `ELEFAN` reports each cell of the grid (`RsaProgress`); the screen reader hears
+  every tenth of the grid. Stop keeps the cells scored and the best of them ("Stopped after *k*
+  of *n* cells"); the rest are blank on the surface and "not scored" in its table. R cannot stop
+  `ELEFAN`, so a stopped run's R call scores the whole grid and says so; its Python call stops at
+  the same cell (`progress`).
 - **The seed.** Empty means a new seed, drawn by the package when Run is pressed (`drawSeed`,
   from `crypto.getRandomValues`, as `elefanGa` draws one) and written into the seed field, so the
   progress panel shows it while the fit runs. "Run again" keeps the seed (same result); clearing
   it draws a new one. `ELEFAN_SA`'s seed is GenSA's: 100377 by default, the seed R's GenSA always
   uses, and nothing is drawn; another seed runs here and in Python, and the field and "Run it in
   R" say R cannot repeat it. A run that `SA_time` ended is marked as not repeatable on another
-  computer; a run that ended before it has `SA_time = NULL` in its calls.
+  computer; a run that ended before it has `SA_time = NULL` in its calls. `ELEFAN` draws no
+  random numbers: it has no seed field, none in its exports or file names, and "Run again" says
+  the same settings give the same scores.
 - **The fit's settings.** The bounds show TropFishR's defaults (`Linf` 0.5 and 1.5 times the
   largest mid-length, `K` 0.01 to 1, the rest 0 to 1); a bound left at its default is not sent,
   and the package computes it. `elitism` left empty is TropFishR's default, shown as "*n* (auto)"
-  (`max(1, round(popSize * 0.05))`, R's rounding). The method select runs `ELEFAN_GA` and
-  `ELEFAN_SA`, and lists `ELEFAN` as "not in the app yet" (#108). `ELEFAN_SA` adds `init_par`
+  (`max(1, round(popSize * 0.05))`, R's rounding). The method select runs `ELEFAN_GA`,
+  `ELEFAN_SA` and `ELEFAN`. `ELEFAN_SA` adds `init_par`
   (R's default, `Linf` 50 whatever the data; a start outside its bounds is noted, as GenSA
   scores it with a penalty) and its settings `SA_time` (60 s), `maxit`, `SA_temp` (`1e5`) and
   `nb.stop.improvement`, where empty is R's `NULL`. The bounds and starts are shared between the
-  methods. "Load settings (JSON)" reads a settings export back into
+  two. `ELEFAN` (#108) has no bounds, `seasonalised` or seed; its settings are the grid, typed
+  as from, to and steps ("Response surface": `Linf_range`, R's `seq(from, to, length.out =
+  steps)`, and `K_range`, spaced evenly on a log scale as TropFishR's default and examples,
+  `exp(seq(log(from), log(to), length.out = steps))`; the values are the package's,
+  `elefanGrid`) or "K-scan" (`Linf_fix` and `K_range`); `method`, how `t_anchor` is found in
+  each cell (`optimise`, or `cross` through a bin: `cross.date` and `cross.midLength` chosen from
+  the data's samples and length classes, or `cross.max`); and `C` and `ts`, fixed, under
+  "Seasonal growth". TropFishR's defaults are in the fields (`K_range` 0.1 to 10 in 100 steps;
+  an empty `Linf_range` is R's default, the largest mid-length −5 to +5 by 1, shown as
+  placeholders). The line under "Run ELEFAN" says how many cells the grid has; the app's own
+  limit is 1,000,000. "Load settings (JSON)" reads a settings export back into
   sections 2 and 4, and says when it was saved for other data. The fitted curves are drawn with
   the `MA` and `addl.sqrt` the fit ran with. The runs are this page's: other data clears them,
   and leaving the workspace cancels a running fit.
@@ -531,7 +570,9 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   its screen and states (the workspace's views with curves and the table:
   `web/tests/workspace.browser.test.tsx`, #23; the fit folded, with errors, its results and a
   stopped run: `web/tests/fit.browser.test.tsx`, #24; `ELEFAN_SA`'s settings, errors, results
-  and a stopped run: `web/tests/fitSa.browser.test.tsx`, #107).
+  and a stopped run: `web/tests/fitSa.browser.test.tsx`, #107; `ELEFAN`'s settings, errors, the surface, its
+  table, the data with the best cell's curves, a K-scan, a running and a stopped run:
+  `web/tests/fitRsa.browser.test.tsx`, #108).
 
 ## Rules
 
@@ -543,11 +584,12 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 - **Show TropFishR's defaults** in the fields, and say where a default comes from ("`Linf` 0.5 to
   1.5 × the largest mid-length").
 - **Keep the plot in view** while the user changes settings and while a fit runs.
-- **Report the seed** with every result and in every export.
+- **Report the seed** with every result and in every export (`ELEFAN` draws no random numbers
+  and has none).
 - **Quote the core's error message verbatim**, then help in the app's words.
 - **Say how a fit ended:** Finished (and why: `maxiter` or `run`; `ELEFAN_SA`: `maxit`, `SA_time`
-  or `nb.stop.improvement`), or Stopped at generation *g* (step *k*),
-  on the screen and in the exports.
+  or `nb.stop.improvement`; `ELEFAN`: the cells scored), or Stopped at generation *g* (step *k*;
+  after *k* of *n* cells), on the screen and in the exports.
 - **Write short, plain sentences.** One idea each; a verb on every button; assume the reader works
   in a second language.
 
@@ -569,13 +611,13 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
 
 ## Targets for later screens
 
-The screens beyond #22–#24, for the tickets that will bring them. Each needs its function in the
+The screens beyond #22–#24, #107 and #108, for the tickets that will bring them. Each needs its function in the
 WebAssembly package first. All of these are ported in `parrotfish-core`; the "Needs" column says
 what the browser still lacks.
 
 | Screen | Where it goes | Needs |
 | --- | --- | --- |
-| Score surface and K-scan (`surface.html`) | Fit, method "ELEFAN"; the middle column shows the surface | #108 (`elefanRsa` and `ElefanRsaRun` are in the package, #61) |
+| A cell's curves (`surface.html`) | Score surface: click a cell to draw its curves on the data | #129 (`lfqFitCurves` and each cell's `t_anchor`, `tAnchorMat`, are in the package) |
 | Individual measurements | Load: the long layout (`date,length,frequency`) is recognised, and asks for `bin_size` and `Lmin` before the check | `lfqCreate` (#26) bound in the package |
 | Modify the data | Rail, section 1: re-bin (`bin_size`), a plus group, dates and lengths to keep; the check summary updates | `lfqModify` (#27) bound in the package |
 | Natural mortality | Results: `M` from `M_empirical` with the fitted `Linf` and `K` and a temperature, method named | `M_empirical` (#28) bound in the package |

@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import type { Analysis } from "../../app/analysis";
-import { currentRun, useFitStore } from "../../app/fit";
+import { currentRun, seedOf, unitOf, useFitStore } from "../../app/fit";
 import { dayOfYear, fileStem, fixed, grouped, parseNumber, plain } from "../../app/format";
 import { type LoadedData, summarise } from "../../app/store";
 import { useWorkspaceStore } from "../../app/workspace";
@@ -176,12 +176,16 @@ function CurvesSection({
       {source === "fitted" && run && !locked ? (
         <>
           <p className="mt-2 mb-0 text-xs text-text-muted">
-            The curves of run #{run.id}: <Name>{run.method}</Name>, seed{" "}
-            <span className="font-mono">{run.options.seed}</span>, <Name>MA</Name> {run.options.ma}
-            {run.stoppedAt !== null
-              ? `, stopped at ${run.method === "ELEFAN_SA" ? "step" : "generation"} ${run.stoppedAt}`
-              : ""}
-            . Its estimates are in the right-hand column.
+            The curves of run #{run.id}: <Name>{run.method}</Name>
+            {seedOf(run) !== null ? (
+              <>
+                , seed <span className="font-mono">{seedOf(run)}</span>
+              </>
+            ) : null}
+            , <Name>MA</Name> {run.options.ma}
+            {run.method === "ELEFAN" ? ", the best cell" : ""}
+            {run.stoppedAt !== null ? `, stopped at ${unitOf(run)} ${run.stoppedAt}` : ""}. Its
+            estimates are in the right-hand column.
           </p>
           {analysis?.fitError ? (
             <p role="alert" className="mt-2 mb-0 flex items-start gap-1 text-xs text-danger">
