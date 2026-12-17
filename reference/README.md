@@ -74,6 +74,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `stocksim` | [`cases/stocksim.csv`](cases/stocksim.csv) | `stock_sim` | `parrotfish_core::prediction::stock_sim` |
 | `predictmod_tb_grid` | [`cases/predictmod_tb_grid.csv`](cases/predictmod_tb_grid.csv) | `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change` (with `stock_sim` and `select_ogive`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
 | `vpa_boot` | [`cases/vpa_boot.csv`](cases/vpa_boot.csv) | `VPA(param, boot = )` (`VPA_boot`, with `bootLfq`, `lfqRaise` and `lfqModify`'s plus group) | `parrotfish_core::vpa::vpa_boot` |
+| `predictmod_tb_fm` | [`cases/predictmod_tb_fm.csv`](cases/predictmod_tb_fm.csv) | `predict_mod(type = "ThompBell")` with `FM_change` only (with `stock_sim`, `select_ogive` and `smooth.spline`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -663,6 +664,34 @@ and three of them, one missing, none of 0, `FM_relative`, a `param` without `FM`
 `Linf`, the stock size, small stocks whose rounded slopes decide `F01`, mid-lengths read through
 `as.character`, VPA's output as `param`, age data (which always stops), and each way R stops.
 
+### predictmod_tb_fm
+
+Each case calls `predict_mod(param, type = "ThompBell", hide.progressbar = TRUE, ...)` without
+`Lc_change` or `tc_change` (changes of the fishing mortality only, reference points on
+`smooth.spline(spar = 0.4)`), the other arguments its cells give and R's defaults for the rest
+(`plot = FALSE`).
+
+| Column | Meaning |
+| --- | --- |
+| `param` | An R expression of `param`, as in `stocksim` |
+| `FM_change`, `E_change` | R expressions; an empty cell leaves R's default (`NA`) |
+| `s_list` | An R expression of the selection parameters, as in `selectogive`; an empty cell leaves R's default |
+| `curr_E`, `curr_Lc` | R expressions of `curr.E` and `curr.Lc`; an empty cell leaves R's default |
+| `FM_relative` | `TRUE` or `FALSE`; an empty cell leaves R's default (`FALSE`) |
+| `stock_size_1`, `age_unit`, `plus_group` | R expressions, passed on to `stock_sim`; an empty cell leaves R's default |
+| `LW_unit` | The unit of `a` (`"g"`, `"kg"`, or another string); an empty cell leaves R's default |
+
+Cases cover the two `@examples` (shrimps in months, hake), `test-predict_mod.R`'s calls (unfished
+biomass, rising yield, `F05`, `lb_stock` with `LW_unit = "g"`), age data with `plus_group`, `age_unit = "year"`,
+`stock_size_1` and character age labels, `Lmat` and `wmat` (valid, one missing, `NA_real_`,
+unreached so `SSB0 = 0`, and on age data), scalar `FM` with each selection curve and with `Lc` or
+`tc`, a `param` without `FM`, `FM_relative`, `E_change` (several, single, with `FM_change`), the
+default `FM_change`, `M` per class (`mean(nM, na.rm = TRUE)` in `E`) and `Z` without `M`,
+parameters in `par`, `currents` (with `curr.E` alone, with `curr.Lc`, with `s_list` overwriting
+`sel` and `curr.Lc` overwriting `s_list`, raw `midLengths`, age data stopping), `smooth.spline`
+limits (3 and 4 unique `FM_change`, `NA`, constant, ties, decreasing), zero yield (`N01` `integer(0)`),
+`df_Es` with and without `Lc`/`tc`, VPA's output as `param`, and every way R stops.
+
 The R expressions of `t`, `dates` and `M_empirical`'s inputs are evaluated with TropFishR
 attached (so `synLFQ4$dates` works), and R writes the values they gave, which the Rust test
 reads: the two sides start from the same numbers whatever R's `seq()` or parser does.
@@ -1013,6 +1042,17 @@ A case where `smooth.spline` stops has `x.csv`, `y.csv`, `args.csv` and `error.t
 | `Lc_change.csv`, `tc_change.csv` | The result's, when it is not `NULL` |
 | `mat_C.csv`, `mat_Y.csv`, `mat_V.csv`, `mat_B.csv`, `mat_SSB.csv`, `mat_SPR.csv` | `mat_FM_Lc_com.C` and the others: a row per `FM_change`, a column per `Lc` (header `lc1`, `lc2`, ...) |
 | `df_Es.csv` | `df_Es`: `Lc`, `tc`, `F01`, `Fmax`, `F05`, `E01`, `Emax`, `E05` |
+| `currents.csv` | The `currents` data frame, when R returns one |
+
+`output/predictmod_tb_fm/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `ages.csv` or `midlengths.csv`, `param.csv`, `par.csv` | `param`, as for `stocksim`. The Rust test reads them |
+| `args.csv` | The arguments the case gives (`name,value`), and `s_list_length`, the number of elements of `s_list`. The Rust test reads it |
+| `s_list.csv` | The elements of `s_list` (`name,value`), as for `selectogive` |
+| `totals.csv` | The per-`FM_change` columns: `totC`, `totY`, `totV`, `meanB`, (for length data, `meanSSB` and `SPR`,) `FM_change` and `E_change` |
+| `df_Es.csv` | `df_Es`: optional `Lc` and `tc`, then `F01`, `Fmax`, `F05`, `F04`, `E01`, `Emax`, `E05`, `E04`, `YPR_F*`, `BPR_F*`, `SPR_F*` (`try-error` where R keeps a character error object in `SPR_F*`) |
 | `currents.csv` | The `currents` data frame, when R returns one |
 
 A case where `stock_sim` or `predict_mod` stops has its inputs and `error.txt` only.

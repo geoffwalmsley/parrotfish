@@ -1,0 +1,1 @@
+Please provide either fishing mortality FM (in 'param') per length class or a Lc value!

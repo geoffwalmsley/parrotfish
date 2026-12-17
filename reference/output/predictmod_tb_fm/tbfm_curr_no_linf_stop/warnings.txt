@@ -1,0 +1,1 @@
+'x' is NULL so the result will be NULL

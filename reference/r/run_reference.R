@@ -273,6 +273,17 @@
 #   df_Es.csv      df_Es, R's columns
 #   currents.csv   the currents data frame, when R returns one
 #
+# predictmod_tb_fm (predict_mod with type = "ThompBell" and FM_change only):
+#   ages.csv or midlengths.csv, param.csv, par.csv   as for stocksim
+#   args.csv       the other arguments given (name,value; FM_change, E_change, curr.E, curr.Lc,
+#                  FM_relative, stock_size_1, age_unit, plus_group, LW_unit; vectors separated
+#                  by blanks), and s_list_length, the length of s_list when given
+#   s_list.csv     s_list, when given, as for selectogive
+#   totals.csv     the per-FM_change columns of res2: totC, totY, totV, meanB, (meanSSB, SPR
+#                  for length data,) FM_change, E_change
+#   df_Es.csv      df_Es, R's columns (try-error for a character error object in SPR_F*)
+#   currents.csv   the currents data frame, when R returns one
+#
 # lfqraise (lfqRaise):
 #   midlengths.csv the mid-lengths (length)
 #   dates.csv      the dates (date, YYYY-MM-DD), when lfq has them (of any length)
@@ -2573,6 +2584,71 @@ run_vpa_boot <- function(case) {
               format(res$median[["B"]], digits = 6)))
 }
 
+# predict_mod(type = "ThompBell") with FM_change only (no Lc_change or tc_change): param is an
+# R expression giving the param list; the other columns are R expressions for the arguments of
+# the same name (curr_E and curr_Lc for curr.E and curr.Lc), empty for R's default.
+run_predictmod_tb_fm <- function(case) {
+  dir <- case_dir("predictmod_tb_fm", case$case)
+  param <- eval_r(case$param)
+  write_stock_param(dir, param)
+  value <- function(v) if (is.character(v) || is.logical(v)) paste(v, collapse = " ") else
+    paste(num(v), collapse = " ")
+  args <- list(param = param, type = "ThompBell", hide.progressbar = TRUE)
+  columns <- c(FM_change = "FM_change", E_change = "E_change", curr_E = "curr.E",
+               curr_Lc = "curr.Lc", FM_relative = "FM_relative", stock_size_1 = "stock_size_1",
+               age_unit = "age_unit", plus_group = "plus_group", LW_unit = "LW_unit")
+  rows <- character(0)
+  for (column in names(columns)) {
+    if (!nzchar(case[[column]])) next
+    v <- eval_r(case[[column]])
+    args[[columns[[column]]]] <- v
+    rows <- c(rows, paste0(columns[[column]], ",", value(v)))
+  }
+  if (nzchar(case$s_list)) {
+    s_list <- eval_r(case$s_list)
+    stopifnot(is.list(s_list))
+    args$s_list <- s_list
+    rows <- c(rows, paste0("s_list_length,", length(s_list)))
+    writeLines(c("name,value", paste(names(s_list), vapply(s_list, value, ""), sep = ",")),
+               file.path(dir, "s_list.csv"))
+  }
+  writeLines(c("name,value", rows), file.path(dir, "args.csv"))
+
+  res <- call_r(dir, case$case, function() {
+    capture.output(r <- do.call(predict_mod, args))
+    r
+  })
+  if (is.null(res)) return(invisible())
+  # ret <- c(res, res2, list(df_Es = df_Es)): predict_mod's own are the last of each name
+  last <- function(name) rev(res[names(res) == name])[[1]]
+  age <- "age" %in% names(param)
+  cols <- if (age) c("totC", "totY", "totV", "meanB", "FM_change", "E_change")
+          else c("totC", "totY", "totV", "meanB", "meanSSB", "SPR", "FM_change", "E_change")
+  for (c_name in cols) stopifnot(c_name %in% names(res))
+  if (age) stopifnot(!("meanSSB" %in% names(res)), !("SPR" %in% names(res)))
+  totals <- as.data.frame(lapply(setNames(nm = cols), last), check.names = FALSE)
+  writeLines(write_frame(totals), file.path(dir, "totals.csv"))
+
+  df_es <- res$df_Es
+  stopifnot(is.data.frame(df_es), nrow(df_es) == 1)
+  cell <- function(col) {
+    v <- col[1]
+    if (is.character(v)) {
+      stopifnot(startsWith(v, "Error "))
+      "try-error"
+    } else {
+      num(as.numeric(v))
+    }
+  }
+  writeLines(c(paste(names(df_es), collapse = ","),
+               paste(vapply(df_es, cell, ""), collapse = ",")),
+             file.path(dir, "df_Es.csv"))
+  if (!is.null(res$currents)) writeLines(write_frame(res$currents), file.path(dir, "currents.csv"))
+  cat(sprintf("%-26s %d FM, Fmax %s, F01 %s, F05 %s, F04 %s\n", case$case, nrow(totals),
+              format(df_es$Fmax, digits = 6), format(df_es$F01, digits = 6),
+              format(df_es$F05, digits = 6), format(df_es$F04, digits = 6)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2607,7 +2683,8 @@ RUNNERS <- list(
   smoothspline = run_smoothspline,
   stocksim = run_stocksim,
   predictmod_tb_grid = run_predictmod_tb_grid,
-  vpa_boot = run_vpa_boot
+  vpa_boot = run_vpa_boot,
+  predictmod_tb_fm = run_predictmod_tb_fm
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
