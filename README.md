@@ -35,6 +35,7 @@ later. Regenerating the R reference outputs needs Docker; running the tests does
 
 ```sh
 cargo test --workspace                                   # unit and R parity tests
+PARROTFISH_FULL_PARITY=1 cargo test --workspace          # the same, with the slow parity cases
 cat .parity-summary.txt                                  # the parity summary of that run
 cd crates/parrotfish-py && uvx maturin build --release   # Python wheel
 cd crates/parrotfish-wasm && npm run build:web           # WebAssembly package, with its Web Worker, in pkg/
@@ -60,7 +61,7 @@ The WebAssembly API's tests, from `crates/parrotfish-wasm` (npm installs only Ty
 npm ci                # TypeScript, as package-lock.json pins it
 npm run build:node    # a debug build for Node.js into pkg-node/ (again after Rust changes)
 npm test              # Node tests, R parity of lfqCreate, lfqModify, VBGF, lfqRestructure, lfqFitCurves, ELEFAN, ELEFAN_GA, ELEFAN_SA, M_empirical and catchCurve included
-npm run test:full     # the same, with the slow ELEFAN_GA and ELEFAN_SA cases
+npm run test:full     # the same, with the slow ELEFAN_GA, ELEFAN_SA and bootSummary cases
 npm run typecheck     # tsc checks the TypeScript types
 ```
 

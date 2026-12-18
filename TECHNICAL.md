@@ -37,7 +37,7 @@ results or behaviour.
 | `lfqResample` | `parrotfish_core::lfq::lfq_resample`, `lfq_resample_seeds` | Ported (`sampSize`, `boot`'s seeds; not `lfq$raising`) | 15/15 reference cases (10840 values); every resampled count and generator state bit-identical to R |
 | `ELEFAN_GA_boot` | `parrotfish_core::elefan::elefan_ga_boot`, `elefan_ga_boot_resample`; the summary `ElefanGaBoot::summary` | Ported: the fits of the resamples (`bootRaw`, `seed`, `Rn_max`) and the summary (`maxDen`, `median`, `CI`, `multiCI`, `bootSummary` below), without `outfile` and the cluster | 10/10 reference cases (43216 values): each resample's data, estimates, generations and generator state, and the summary's `maxDen` and `multiCI`, `phiL`, `Rn_max`, `median` and `CI` bit-identical to R |
 | `ELEFAN_SA_boot` | `parrotfish_core::elefan::elefan_sa_boot`, `elefan_sa_boot_with`, `elefan_sa_boot_resample`, `ElefanSaBootRun` (a step at a time); the summary `ElefanSaBoot::summary` | Ported: the fits of the resamples and the summary, without `outfile` and the cluster | 9/9 reference cases (33363 values): with GenSA's seed, each resample's data, generator state, every score of the first resample's search, the estimates and the summary bit-identical to R (x86_64 Linux, aarch64 macOS; `PATH` is the tier off x86_64 Linux) |
-| `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 13/13 reference cases (8908 values): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median`, `CI` and `phiL` bit-identical; the bandwidth matrix and the densities within 2.2e-11 (`KDE`) |
+| `bootSummary` (internal), with `unwrapCircular` and `bootKde` | `parrotfish_core::elefan::boot_summary`, `unwrap_circular` | Ported, with ks's binned estimators for more than 1000 resamples without seasonality (#71) | 14/14 reference cases (12247 values; 13/13 and 8908 by default, `bootsummary_binned3_blocks` with `PARROTFISH_FULL_PARITY=1`): `maxDen`, `multiCI`, the unwrapped times and R's warnings identical; `median`, `CI` and `phiL` bit-identical; the bandwidth matrix and the densities within 2.2e-11 (`KDE`) |
 | ks 1.15.3's `Hpi(x, nstage = 1)` and `kde(x, H, eval.points = x)`; mvtnorm's `dmvnorm` | `parrotfish_core::ks` (crate-private) | Ported: the path `bootKde` takes (3 or 5 columns, no derivatives; exact, and binned for more than 1000 rows of 3 columns) | Through `bootSummary`'s cases (`KDE` tier) |
 | ks 1.15.3's univariate `kde(x)` (binned, on its grid of 401) with KernSmooth 2.23-26's `dpik`; R's `fft()` (stats) | `parrotfish_core::boot::kde_1d`; `kernsmooth` and `rstats::fft` (crate-private) | Ported: the path `bootUniSummary` takes (no derivatives, default grid, `binned = TRUE`); `fft()` of vectors and arrays whose dimensions are powers of two | Through `bootUniSummary`'s and `bootSummary`'s cases: bandwidth, grid and density bit-identical to R on x86_64 Linux; `fft()` of arrays by unit tests against R |
 | `bootUniSummary` (internal) | `parrotfish_core::boot::boot_uni_summary`, `BootUniSummary` | Ported: `maxDen` (the mode of `ks::kde()`), `median`, `CI` | 16/16 reference cases (9701 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
@@ -1972,10 +1972,15 @@ R behaviour reproduced on purpose in the binned path:
    = 1e5)` for the fourth derivatives (`1e6` for the density), and `array(keval[,s], dim = N)`
    of a block of fewer than `prod(N)` rows recycles its values; the blocks' convolutions are
    added. This happens when every `L` reaches 24 (`prod(N) = 47^3 > 1e5`), for example for
-   1100 estimates spread uniformly. It is ported, and matched R on such a case
-   (`bootSummary` of 1100 uniform estimates: `maxDen` and `multiCI` identical, `H` and the
-   density within 2.1e-13), but that case is not a committed reference case: it takes 80 s
-   in a debug build (#95).
+   1100 estimates spread uniformly. `bootsummary_binned3_blocks` (#95) is such a case: every
+   `L` of `Hpi`'s functional is at least 24, so its 15 fourth derivatives are evaluated in two
+   blocks (100000 and 3823 rows of the `47^3` grid), the second recycled. Rust matches R
+   (`maxDen` and `multiCI` identical, `median` and `CI` bit-identical, `H` and the density
+   within 2.1e-13, measured 2026-12-18 on aarch64 macOS). Its 90 `fft()`s of `128^3` points
+   (`P = 2^ceiling(log2(31 + 47))`) take about 70 s of a debug build, against 21 s for every
+   other parity case together (64 s on wasm32 in Node.js, also at its tiers), so it runs only
+   with `PARROTFISH_FULL_PARITY=1` (Rust and Node.js) and `pytest -m slow` (Python), not in CI
+   (see "Parity testing").
 4. **`Binning grid may be too coarse ...`**, the warning `kdde.binned.nd` gives for `min(L) <=
    1`, is not reproduced (the estimate is): it needs a bandwidth below a sixteenth of a grid
    step (`kde`) or an eighth (`Hpi`), and would reach the user only through R's warnings, not
@@ -2452,7 +2457,7 @@ a dict, named landings as a dict and a pandas Series, the raising table, R's sto
 does not read (`sample_weight` and `raise_by` without `landings`, `LW_unit` with
 `sample_weight`).
 
-`test_parity_boot.py` (#80) runs all 15 `lfqResample`, 10 `ELEFAN_GA_boot`, 13 `bootSummary`, 16
+`test_parity_boot.py` (#80) runs all 15 `lfqResample`, 10 `ELEFAN_GA_boot`, 14 `bootSummary` (`bootsummary_binned3_blocks` marked `slow`: 71 s), 16
 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons
 (`tests/parity/boot.rs`, `boot_summary.rs`, `boot_uni_summary.rs`, `catchcurve_boot.rs`): the
 resampled counts, each resample's seed, estimates, `agemax`, generations, `ncohort` and data
@@ -2507,7 +2512,8 @@ before #14, and 0.45 of 2.2 seconds after (measured 2026-12-09, aarch64 macOS, d
 is still marked `slow` and left out by
 default (`addopts` in `pyproject.toml`); `uv run pytest -m slow` runs it, `uv run pytest -m ""`
 everything. So are `sa_synlfq5_starts` and `sa_synlfq4_starts` (2.3 and 2.2 s; the other 13
-`ELEFAN_SA` cases take 1.6 s together). The `ELEFAN` and `ELEFAN_SA` tests (#61) add 3 seconds
+`ELEFAN_SA` cases take 1.6 s together), and `bootsummary_binned3_blocks` (71 s; see
+"Kernel density (ks)"). The `ELEFAN` and `ELEFAN_SA` tests (#61) add 3 seconds
 to the default run: 85 tests, 4.0 s of 8.4 s (measured 2026-12-09, aarch64 macOS, debug
 build). `elefan_ga_defaults_alba` covers TropFishR's defaults in the default run. The wheel was also tested
 on its floor: Python 3.10, numpy 1.24 and pandas 2.0 (measured 2026-12-09, aarch64 macOS).
@@ -2919,7 +2925,7 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `lfqraise.test.mjs` | All 38 `lfqRaise` cases (#134) at the tiers of `tests/parity/lfqraise.rs`: whether the raised catch is a vector or a matrix and the raising table's groups `EXACT`, every number `CLOSE`, R's stops as their kinds; the 30 cases whose data an `LfqData` holds through one too. 0.05 s |
 | `vpa-api.test.mjs` | The conversions, defaults (`undefined` and `null`), `par`, options, result keys, warnings, messages and error kinds of `vpaAge` and `vpaLength` (an `LfqData` stays the caller's); of `lfqRaise` (#134): its data, named landings, `sampleWeight` and `LWUnit`, the raising table, R's stops as their kinds, and what R does not read (`sampleWeight` and `raiseBy` without `landings`) |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
-| `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 13 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) runs only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
+| `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 14 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) and `bootsummary_binned3_blocks` (64 s, at its tiers; 2026-12-18) run only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
 | `boot-api.test.mjs` | The options, defaults, result keys and error kinds of `elefanGaBoot`, `ElefanGaBootRun` (stopped after every step of a small run: `elefanGaBoot` stopped by `progress` there), `bootSummary`, `bootUniSummary`, `lfqResample` and `catchCurveBoot`; the seed; `progress` (stops after, during and at the end of a resample; exceptions) |
 | `sa-boot-api.test.mjs` | The same for `elefanSaBoot` and `ElefanSaBootRun` (#101), and `saTime` per resample, one-shot and step-wise |
 | `worker.test.mjs` | `ElefanGaWorker` and `ElefanWorker` with `elefan-protocol.js` in a `worker_threads` worker: progress, the same result as on the main thread for the five fits, a drawn seed, errors, one fit at a time, cancelling, stopping early (`elefanGaBoot` and `elefanSaBoot` too: the in-thread run stopped by `progress` at the same step), an unknown method, a worker that fails to load |
@@ -5276,6 +5282,20 @@ The tests also check that the outputs come from the pinned commit, that every ca
 comparison, that case names are unique across families, and that every output folder has a
 case.
 
+The cases in `SLOW_CASES` (`parity.rs`) run only with `PARROTFISH_FULL_PARITY=1`; otherwise
+the summary lists each as `skip` and its family's line counts it as skipped (`13/13 reference
+cases match R, 0 failing, 1 skipped`). CI does not set it. The one slow case is
+`bootsummary_binned3_blocks` (#95; see "Kernel density (ks)"): about 70 s of a debug build,
+which would more than double CI's test step. Optimising `parrotfish-core` in the dev profile
+(`[profile.dev.package.parrotfish-core] opt-level = 2`) was measured instead and left out: it
+changes no value (the parity summary was the same line for line, the slow case included) and
+cuts the parity run from 21 s to 2.9 s, but the slow case still takes about 19 s optimised, and
+compiling the crate at `opt-level = 2` adds about 20 s to a cold build of the workspace's
+crates on 4 jobs (6 s to 26 s; aarch64 macOS, `CARGO_INCREMENTAL=0` as in CI, 2026-12-18),
+more on CI's runner, and to `maturin develop` and both wasm-pack builds too. With the case, the
+test step would have grown by well over the 10 s #95 allows; without it, the gate costs
+nothing.
+
 The measurements of the `lfqcreate` cases are simulated in R with fixed seeds
 (`reference/r/simulate_measurements.R`, run by `reference/simulate_measurements.sh`) or written
 by hand, and committed to `reference/input/` in the long layout; two cases read the example
@@ -6233,6 +6253,9 @@ is followed), and the decisions taken for the ports still to come.
   warnings`, `cargo test --workspace`, and for doc comments `RUSTDOCFLAGS="-D warnings" cargo doc
   --no-deps -p parrotfish-core -p parrotfish-wasm`; after a change to `parrotfish-wasm`, its
   Node tests and type check (below). CI runs the same checks (see below).
+  `PARROTFISH_FULL_PARITY=1 cargo test --workspace` adds the slow parity cases (`SLOW_CASES`
+  in `parity.rs`, see "Parity testing"); run it after a change to what they cover (ks's binned
+  `Hpi`).
 - `parrotfish-core`'s `parallel` feature (off by default; `parrotfish-py` enables it) runs
   `ELEFAN_GA` and `ELEFAN` on rayon's thread pool with the same results. `cargo test
   --workspace` builds it with the feature; `cargo test -p parrotfish-core` without. `cargo bench
@@ -6240,7 +6263,7 @@ is followed), and the decisions taken for the ports still to come.
   (see "Performance").
 - Python, from `crates/parrotfish-py`, through uv only (nothing installed globally):
   `uv run maturin develop` builds the module (debug profile) into `.venv`; then `uv run pytest`
-  (`-m slow` for the slow parity case, `-m ""` for all),
+  (`-m slow` for the slow parity cases, `-m ""` for all),
   `uv run ruff check`, `uv run ruff format --check` and `uv run python -m mypy.stubtest
   parrotfish` (the stubs against the module). `uv.lock` pins the dev tools. The project sets
   `tool.uv.package = false`, so `uv run` never starts a (release) build of its own; `uv sync`,
@@ -6294,10 +6317,10 @@ as steps of this job, not as new jobs.
 | uv | `astral-sh/setup-uv`, uv pinned (0.13.8); its cache saved only from `main` |
 | Python lint | `uv run --locked ruff check`, `uv run --locked ruff format --check` |
 | Python build | `uv run --locked maturin develop --locked` (debug profile, into `crates/parrotfish-py/.venv`) |
-| Python tests | `uv run --locked pytest`: conversions, errors, fits, and the reference cases of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA` but the three marked `slow`, and of the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `bootSummary`, `bootUniSummary`, `catchCurve(boot = )`) |
+| Python tests | `uv run --locked pytest`: conversions, errors, fits, and the reference cases of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA` and `ELEFAN_SA` but the three marked `slow`, and of the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `bootSummary` but `bootsummary_binned3_blocks`, marked `slow` too, `bootUniSummary`, `catchCurve(boot = )`) |
 | Python stubs | `uv run --locked python -m mypy.stubtest parrotfish` |
 | wasm-pack | `taiki-e/install-action` installs the prebuilt wasm-pack 0.15.1 |
-| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests: R parity of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, 20 of the 21 `ELEFAN_GA` cases, 13 of the 15 `ELEFAN_SA` cases and the bootstrap's but `bootsummary_binned3`, and the Web Worker in `worker_threads`) and `npm run typecheck`; Node.js is the runner's |
+| WebAssembly API | In `crates/parrotfish-wasm`: `npm ci`, `npm run build:node`, `npm test` (the Node tests: R parity of `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, 20 of the 21 `ELEFAN_GA` cases, 13 of the 15 `ELEFAN_SA` cases and the bootstrap's but `bootsummary_binned3` and `bootsummary_binned3_blocks`, and the Web Worker in `worker_threads`) and `npm run typecheck`; Node.js is the runner's |
 | Web app changed? | Whether `web/`, `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or this workflow differ from `HEAD^1` (main: the checkout is two commits deep); always by hand. The next three steps run only if so |
 | Node.js | `actions/setup-node`, Node.js 24 (Vitest 5 and Plotly.js 4 need 22.12 or later), with npm's cache keyed on `web/package-lock.json` |
 | Package for the web | In `crates/parrotfish-wasm`: `npm run build:web` (`wasm-pack build --release --target web`, and the worker), into `pkg/` |
