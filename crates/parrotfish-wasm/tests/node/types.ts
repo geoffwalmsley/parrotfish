@@ -29,6 +29,8 @@ import {
   lfqRestructure,
   mEmpirical,
   powellWetherall,
+  predictModThompBell,
+  predictModYpr,
   readMeasurementsCsv,
   selectOgive,
   zBevertonHolt,
@@ -53,6 +55,9 @@ import {
   type GaBoot,
   type GaBootProgress,
   type CurveFit,
+  type PredictModThompBell,
+  type PredictModYpr,
+  type StockParam,
   type EmpiricalMethod,
   type MEstimates,
   type RegressionLine,
@@ -694,3 +699,34 @@ export {
   vpaRaising,
   raiseKinds,
 };
+
+// predictModYpr and predictModThompBell
+const threadfin = { Winf: 286, K: 0.37, t0: -0.2, M: 1.1, tr: 0.4 };
+const ypr: PredictModYpr = predictModYpr(threadfin, { FMChange: [0, 0.5, 1], tcChange: [0.2, 0.4] });
+const yprFmax: Float64Array = ypr.df_Es.Fmax;
+const yprF05: Float64Array | null = ypr.df_Es.F05;
+const yprLy: Float64Array | null = ypr.list_Lc_runs[0].Ly;
+const yprRel: Float64Array = ypr.list_Lc_runs[0].Y_RRel;
+const yprCurrent: number | undefined = ypr.currents?.currYPRRel;
+predictModYpr(
+  { ...threadfin, Linf: 80, midLengths: new Float64Array([10, 20]) },
+  { sList: { selecType: "trawl_ogive", L50: 30, L75: 35 }, currE: 0.5, currLc: 30, lmin: 5, lincr: 1, LWUnit: "g" },
+);
+// a list of one element is the knife edge
+predictModYpr(threadfin, { tcChange: 0.4, sList: { selecType: "trawl_ogive" } });
+// @ts-expect-error: K and M are required
+predictModYpr({ Winf: 286, tr: 0.4 });
+// @ts-expect-error: options in camelCase
+predictModYpr(threadfin, { FM_change: [0, 1] });
+const stock: StockParam = { midLengths: [10, 20, 30], Linf: 80, K: 0.3, M: 0.4, a: 0.01, b: 3, FM: [0, 0.2, 0.5], par: { Lmat: 30 } };
+const tb: PredictModThompBell = predictModThompBell(stock, { FMChange: [0, 0.5, 1], LcChange: [20, 30], currE: 0.4 });
+const tbGridY: number | undefined = tb.branch === "grid" ? tb.mat_FM_Lc_comY.shape[0] : undefined;
+const tbFmF04: number | undefined = tb.branch === "FM_change" ? tb.df_Es.F04 : undefined;
+const tbSplineError: string | null | undefined = tb.branch === "FM_change" ? tb.sprSplineError : undefined;
+const tbCurrF: Float64Array | undefined = tb.currents?.currF;
+predictModThompBell({ age: ["0", "1", "2+"], meanWeight: [1, 2, 3], FM: 0.5, M: 1 }, { ageUnit: "month", plusGroup: 2, stockSize1: 100 });
+// @ts-expect-error: ageUnit is year or month
+predictModThompBell(stock, { ageUnit: "week" });
+const predictKinds: ParrotfishErrorKind[] = ["YprNoReferencePoint", "ThompBellGridWithAges", "StockSimPlusGroup", "SmoothSplineTooFewUniqueX"];
+
+export { yprFmax, yprF05, yprLy, yprRel, yprCurrent, tbGridY, tbFmF04, tbSplineError, tbCurrF, predictKinds };

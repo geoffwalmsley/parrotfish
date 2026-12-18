@@ -422,7 +422,7 @@ fn growth_arg(value: &Bound<'_, PyAny>) -> PyResult<CatchCurveGrowth> {
 }
 
 /// A point or column number counted from 1, as R's, as a 0-based index.
-fn r_number(name: &str, v: f64) -> PyResult<usize> {
+pub(crate) fn r_number(name: &str, v: f64) -> PyResult<usize> {
     if v >= 1.0 && v.fract() == 0.0 && v <= f64::from(u32::MAX) {
         // Whole and in range, so exact.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

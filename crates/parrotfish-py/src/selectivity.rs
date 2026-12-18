@@ -25,7 +25,7 @@ const S_LIST_KEYS: [&str; 8] = [
 /// `s_list`: a mapping of `selec_type` (R: `selecType`), by R's name of the curve, and the
 /// curve's parameters. A key left out or `None` is missing from R's list (`NULL`); NaN is
 /// R's `NA`. `tc`, which no curve reads, is ignored; any other key raises.
-fn s_list_arg(value: &Bound<'_, PyAny>) -> PyResult<SelectivityParams> {
+pub(crate) fn s_list_arg(value: &Bound<'_, PyAny>) -> PyResult<SelectivityParams> {
     let mapping = value.cast::<PyMapping>().map_err(|_| {
         PyTypeError::new_err(format!(
             "s_list must be a dict (a mapping), got {}",

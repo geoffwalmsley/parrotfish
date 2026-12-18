@@ -358,6 +358,74 @@ export function sameError(error, rMessage) {
       const [, groups] = m.match(/ and cannot be raised: (.*)$/) ?? [];
       return rMessage === `The following samples have no fish (or weight) but positive landings and cannot be raised: ${groups}.`;
     }
+    // predict_mod and stock_sim, as same_error pairs them: R computes with NULL, or stops
+    // building a data frame or indexing past its end
+    case "YprRelativeFishingMortality":
+      return rSays("ypr does not work with relative changes in FM");
+    case "MissingRecruitment":
+      return rSays("Either the age or the length at recruitment (tr or Lr)");
+    case "MissingFirstCapture":
+      return rSays("replacement has 0 rows") || rSays("argument is of length zero");
+    case "YprMissingParameter":
+      return (
+        rSays("replacement has length zero") ||
+        rSays("arguments imply differing number of rows") ||
+        rSays("'to' must be of length 1")
+      );
+    case "TooFewLengthClasses":
+      return rSays("replacement has length zero");
+    case "InvalidOgiveLengths":
+      return (
+        rSays("wrong sign in 'by' argument") ||
+        rSays("'by' argument is much too small") ||
+        rSays("must be a finite number") ||
+        rSays("invalid '(to - from)/by'")
+      );
+    case "YprNoReferencePoint":
+      return (
+        rSays("argument of length 0") ||
+        rSays("arguments imply differing number of rows") ||
+        rSays("replacement has 0 rows") ||
+        rSays("replacement has length zero")
+      );
+    case "StockSimTooFewClasses":
+    case "StockSimMissingFm":
+      return rSays("replacement has length zero");
+    case "StockSimMissingMortality":
+      return rSays("invalid argument to unary operator") || rSays("replacement has length zero");
+    case "StockSimPlusGroup":
+      return rSays("incorrect number of dimensions") || rSays("subscript out of bounds");
+    case "StockSimPlusGroupMissing":
+      return rSays("subscript out of bounds");
+    case "ThompBellMissingMortality":
+      return rSays("Either M or Z has to be provided (in 'param$par' or 'param')!");
+    case "ThompBellMissingFirstCapture":
+      return rSays("argument is of length zero");
+    case "ThompBellGridWithAges":
+      return rSays("undefined columns selected");
+    case "ThompBellTooFewFishingMortalities":
+    case "ThompBellNoFishingMortality":
+      return rSays("subscript out of bounds");
+    case "ThompBellSingleFirstCapture":
+      return rSays("subscript out of bounds") || rSays("NA/NaN argument");
+    case "ThompBellFirstCaptureRows":
+    case "ThompBellCurrentsWithAges":
+      return rSays("arguments imply differing number of rows");
+    case "ThompBellMissingSelection":
+      return rSays("Please provide either fishing mortality FM (in 'param') per length class or a Lc value!");
+    case "ThompBellExploitationRows": {
+      const [, eChange, fmChange] = m.match(/^(\d+) exploitation rates \(E_change\) for (\d+) /) ?? [];
+      return rSays(`replacement has ${eChange} rows, data has ${fmChange}`);
+    }
+    case "ThompBellMissingParameter":
+      return rSays("replacement has length zero") || rSays("arguments imply differing number of rows");
+    // smooth.spline and predict() of it: R's messages word for word
+    case "SmoothSplineNotFinite":
+      return rMessage === "missing or infinite values in inputs are not allowed";
+    case "SmoothSplineTolNotPositive":
+      return rMessage === "'tol' must be strictly positive and finite";
+    case "SmoothSplineTooFewUniqueX":
+      return rMessage === "need at least four unique 'x' values";
     default:
       return false;
   }

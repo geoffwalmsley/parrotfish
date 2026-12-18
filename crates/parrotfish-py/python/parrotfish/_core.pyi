@@ -35,6 +35,12 @@ from parrotfish.mortality import (
     ZBevertonHolt,
     ZBevertonHoltAge,
 )
+from parrotfish.prediction import (
+    PredictModThompBell,
+    PredictModYpr,
+    StockParam,
+    YprParam,
+)
 from parrotfish.selectivity import SelectivityList
 from parrotfish.vpa import Raised, Vpa, VpaPar
 
@@ -61,6 +67,8 @@ __all__ = [
     "lfq_resample",
     "m_empirical",
     "powell_wetherall",
+    "predict_mod_thomp_bell",
+    "predict_mod_ypr",
     "read_measurements_csv",
     "read_measurements_csv_text",
     "restructure",
@@ -322,6 +330,37 @@ def powell_wetherall(
 def select_ogive(
     s_list: SelectivityList | Mapping[str, Any], Lt: npt.ArrayLike, Lc: float | None = None
 ) -> npt.NDArray[np.float64]: ...
+def predict_mod_ypr(
+    param: YprParam | Mapping[str, Any],
+    *,
+    FM_change: float | npt.ArrayLike | None = None,
+    E_change: float | npt.ArrayLike | None = None,
+    FM_relative: bool = False,
+    Lc_change: float | npt.ArrayLike | None = None,
+    tc_change: float | npt.ArrayLike | None = None,
+    s_list: SelectivityList | Mapping[str, Any] | None = None,
+    curr_E: float | None = None,
+    curr_Lc: float | None = None,
+    Lmin: float | None = None,
+    Lincr: float | None = None,
+    LW_unit: Literal["kg", "g"] = "kg",
+) -> PredictModYpr: ...
+def predict_mod_thomp_bell(
+    param: StockParam | Mapping[str, Any],
+    *,
+    FM_change: float | npt.ArrayLike | None = None,
+    E_change: float | npt.ArrayLike | None = None,
+    FM_relative: bool = False,
+    Lc_change: float | npt.ArrayLike | None = None,
+    tc_change: float | npt.ArrayLike | None = None,
+    s_list: SelectivityList | Mapping[str, Any] | None = None,
+    stock_size_1: float | None = None,
+    age_unit: Literal["year", "month"] = "year",
+    curr_E: float | None = None,
+    curr_Lc: float | None = None,
+    plus_group: int | None = None,
+    LW_unit: Literal["kg", "g"] = "kg",
+) -> PredictModThompBell: ...
 def vpa_age(
     data: Mapping[str, Any],
     par: VpaPar | Mapping[str, Any],

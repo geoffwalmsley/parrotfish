@@ -22,9 +22,9 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`) and `lfqRaise`, and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`), `lfqRaise` and `predict_mod` (`ypr` and `ThompBell`, without `boot`), and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24); `ELEFAN_SA` in the same section, with its progress per temperature step, Stop and calls (#107); `ELEFAN` there too, with its grid, the score surface and the K-scan, their table and exports (#108) |
-| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`) and `lfqRaise` in Rust, Python and JavaScript; `VPA(boot = )` (`VPA_boot`), `predict_mod(type = "ypr")`, `stock_sim` and the Thompson and Bell model (`predict_mod(type = "ThompBell")`, with `Lc_change` or `tc_change` and with `FM_change` alone, on R's `smooth.spline()`) in Rust; the rest not started |
+| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`), `lfqRaise`, `predict_mod(type = "ypr")` and the Thompson and Bell model (`predict_mod(type = "ThompBell")`, with `Lc_change` or `tc_change` and with `FM_change` alone, on R's `smooth.spline()`) in Rust, Python and JavaScript; `VPA(boot = )` (`VPA_boot`) and `stock_sim` in Rust; the rest not started |
 
 ## Setup
 
@@ -205,6 +205,20 @@ print(raised["raising"]["sampleWeight"], raised["raising"]["factor"])   # [12200
 print(raised["catch"].shape)   # (58, 8): the numbers caught per length class and sample
 ```
 
+Yield per recruit and Thompson and Bell's model (`predict_mod`, in `parrotfish.prediction`):
+`predict_mod_ypr` for `type = "ypr"`, `predict_mod_thomp_bell` for `type = "ThompBell"`, whose
+result's `branch` says which of R's two lists it is (`"grid"` with `Lc_change` or `tc_change`,
+else `"FM_change"`):
+
+```python
+from parrotfish.prediction import predict_mod_ypr
+
+# threadfin, as predict_mod's example: age data, knife-edge selection at each tc
+threadfin = {"Winf": 286, "K": 0.37, "t0": -0.2, "M": 1.1, "tr": 0.4}
+ypr = predict_mod_ypr(threadfin, FM_change=np.arange(0, 61) * 0.1, tc_change=[0.2, 0.4, 0.6, 0.8, 1.0])
+print(ypr["df_Es"]["Fmax"], ypr["df_Es"]["F01"])   # [0.7 0.9 1.2 1.6 2.3] [0.6 0.7 0.9 1.2 1.6], as TropFishR
+```
+
 Fitting growth parameters with ELEFAN_GA, as TropFishR's `ELEFAN_GA` example does (synLFQ4):
 
 ```python
@@ -273,7 +287,7 @@ Python API's names in camelCase:
 ```js
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
-  catchCurve, lfqRaise, mEmpirical, powellWetherall, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
+  catchCurve, lfqRaise, mEmpirical, powellWetherall, predictModThompBell, predictModYpr, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
   zBevertonHolt, bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
