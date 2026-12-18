@@ -523,7 +523,19 @@ def test_fit_sa_boot(case: dict[str, str]) -> None:
 # ---- bootSummary ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", read_cases("bootsummary"), ids=lambda c: c["case"])
+# The cases left to `pytest -m slow`; every other case runs in CI. bootsummary_binned3_blocks:
+# kdde.binned.nd's blocks, 90 fft()s of 128^3 points (about 70 s of a debug build).
+SLOW = {"bootsummary_binned3_blocks"}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(c, marks=[pytest.mark.slow] if c["case"] in SLOW else [])
+        for c in read_cases("bootsummary")
+    ],
+    ids=lambda c: c["case"],
+)
 def test_boot_summary(case: dict[str, str]) -> None:
     folder = OUTPUT / "bootsummary" / case["case"]
     lines = (folder / "input.csv").read_text().splitlines()

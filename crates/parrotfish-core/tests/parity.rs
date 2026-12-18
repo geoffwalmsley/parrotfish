@@ -66,6 +66,9 @@
 //!   B, mid-lengths and fishing mortality at length, the medians and the confidence intervals
 //!   `CLOSE`; `maxDen` (univariate `ks::kde()`) `EXACT`, bit for bit.
 //!
+//! The cases in [`SLOW_CASES`] run only with `PARROTFISH_FULL_PARITY=1` (the summary lists them
+//! as skipped otherwise, and CI skips them).
+//!
 //! Writes the summary to `.parity-summary.txt` at the repository root (git-ignored).
 
 // EXACT comparisons are meant exactly; R writes peaks_mat as doubles.
@@ -186,6 +189,17 @@ struct Family {
     r_function: &'static str,
     /// Compares one case with R's outputs in its folder.
     check: fn(&Case, &Path) -> Result<Checked, String>,
+}
+
+/// The cases left out of the default run (and CI) for time; `PARROTFISH_FULL_PARITY=1` runs
+/// them. `bootsummary_binned3_blocks`: `kdde.binned.nd`'s blocks, 90 `fft()`s of 128^3 points,
+/// about 70 s of a debug build against 21 s for every other case together (2026-12-18, aarch64
+/// macOS).
+const SLOW_CASES: [&str; 1] = ["bootsummary_binned3_blocks"];
+
+/// Whether `PARROTFISH_FULL_PARITY=1` asks for the [`SLOW_CASES`] too.
+fn full_parity() -> bool {
+    std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
 const FAMILIES: [Family; 34] = [
@@ -1942,7 +1956,16 @@ fn check_family(family: &Family) -> (String, Vec<String>) {
     let mut lines = Vec::new();
     let mut failures = Vec::new();
     let (mut identical, mut values) = (0, 0);
+    let mut skipped = 0;
     for case in &cases {
+        if !full_parity() && SLOW_CASES.contains(&case.name.as_str()) {
+            skipped += 1;
+            lines.push(format!(
+                "  {:<26} skip  a slow case: PARROTFISH_FULL_PARITY=1 runs it",
+                case.name
+            ));
+            continue;
+        }
         let dir = reference_dir()
             .join("output")
             .join(family.name)
@@ -1967,11 +1990,16 @@ fn check_family(family: &Family) -> (String, Vec<String>) {
             }
         }
     }
+    let run = cases.len() - skipped;
+    let skipped = if skipped > 0 {
+        format!(", {skipped} skipped")
+    } else {
+        String::new()
+    };
     let mut summary = format!(
-        "{}: {}/{} reference cases match R, {} failing; {identical}/{values} values bit-identical\n",
+        "{}: {}/{run} reference cases match R, {} failing{skipped}; {identical}/{values} values bit-identical\n",
         family.r_function,
-        cases.len() - failures.len(),
-        cases.len(),
+        run - failures.len(),
         failures.len()
     );
     for line in &lines {
@@ -2081,6 +2109,12 @@ fn every_cases_file_has_a_family_and_case_names_are_unique() {
                 );
             }
         }
+    }
+    for name in SLOW_CASES {
+        assert!(
+            seen.contains_key(name),
+            "SLOW_CASES names {name}, not a case"
+        );
     }
 }
 

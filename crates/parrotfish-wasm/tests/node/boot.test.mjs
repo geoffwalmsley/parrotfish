@@ -53,9 +53,11 @@ const PATH_REL = 1e-6;
 const PATH_ABS = 1e-12;
 const SUMMARY_WARNING = "The bootstrap results cannot be summarised";
 
-// Skipped by default: ks's binned density of 1100 resamples (3 seconds in a debug build), which
-// the Rust and Python tests run.
-const SLOW = new Set(["bootsummary_binned3"]);
+// Skipped by default: ks's binned density of 1100 resamples (bootsummary_binned3: 3 seconds in a
+// debug build, which the Rust and Python tests run; bootsummary_binned3_blocks: kdde.binned.nd's
+// blocks, 90 fft()s of 128^3 points, which they run only with PARROTFISH_FULL_PARITY=1 and
+// pytest -m slow).
+const SLOW = new Set(["bootsummary_binned3", "bootsummary_binned3_blocks"]);
 
 /** The rows of a CSV file R wrote, below its header, split at commas. */
 const rows = (path) =>
