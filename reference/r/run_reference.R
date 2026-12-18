@@ -329,6 +329,26 @@
 #   summary.csv    what,name,value: maxDen, median and CI (lo, up) of N and B
 #   messages.txt   what VPA prints (writeLines) for the resamples, when it prints
 #
+# predictmod_boot (predict_mod with boot: predict_mod_boot, plot off):
+#   input.csv      the length-frequency data passed as param (wide format, NA kept)
+#   boot.csv       the columns of boot$bootRaw predict_mod_boot reads, a row per resample: x,
+#                  seed, Linf, K, M (the natMort column), FM, L50 and L75 (NA where bootRaw has
+#                  no such column)
+#   fmvec.csv      with bootSel = "VPA": boot$misc$FMvecVPA, the mid-lengths and the fishing
+#                  mortality at length of each resample (x,i,midLength,FM; no rows for NULL)
+#   param.csv      a, b, Lmat, wmat, Lr and tr as predict_mod_boot reads them (param$par's, else
+#                  param's; no row when NULL) (name,value)
+#   options.csv    natMort, type, FM_change (its values separated by blanks), bootSel, LW_unit,
+#                  stock_size_1 and binSize (empty for NA), age_unit, CI (name,value)
+#   resamples.csv  a row per resample: x, skip (the reason it was skipped, NA if not), FMcurr
+#                  (both read by a trace on exit of predict_mod_boot), then the columns
+#                  predict_mod_boot adds to bootRaw, in R's order
+#   summary.csv    what,name,value: maxDen, median and CI (lo, up) of each added column
+#   fm_change.csv  misc$FM_change (value), when not NULL
+#   curves.csv     misc$totY and misc$meanB (what,pos,i,value): a row what,length,<n>,NA with
+#                  the list's length, then the values of each element that is not NULL, by its
+#                  position in the list
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -2649,6 +2669,130 @@ run_predictmod_tb_fm <- function(case) {
               format(df_es$F05, digits = 6), format(df_es$F04, digits = 6)))
 }
 
+# predictmod_boot: predict_mod(param, boot = boot, ...), which calls predict_mod_boot. source is
+# the lfq data (as for vpa_boot), with a, b, Lmat, wmat, Lr and tr (R expressions; empty: none)
+# added to param; boot an R expression giving the lfqBoot object (vb_chain, pm_vpa and pm_hand
+# below help); natMort the name of its column; type, bootSel, LW_unit and age_unit as they are,
+# FM_change, stock_size_1, binSize and CI R expressions (empty: R's default).
+#
+# pm_vpa(rows): vb_chain(rows) after VPA with boot (alba with a = 0.0001, b = 3), for
+# misc$FMvecVPA. Computed once per `rows`.
+PM_VPA <- new.env()
+pm_vpa <- function(rows = 1:15) {
+  key <- paste(c(range(rows), length(rows)), collapse = "_")
+  if (is.null(PM_VPA[[key]])) {
+    lfq <- alba
+    lfq$a <- 0.0001
+    lfq$b <- 3
+    PM_VPA[[key]] <- suppressWarnings(suppressMessages(
+      VPA(lfq, boot = vb_chain(rows), natMort = "M_low", yearCombine = TRUE, plot = FALSE)))
+  }
+  PM_VPA[[key]]
+}
+# pm_hand(Linf, K, M, FM, L50, L75, fmvec): an lfqBoot object made by hand, with the seeds 1,
+# 2, ...; fmvec, a list of data frames (midLengths, FM) or NULLs, becomes misc$FMvecVPA
+pm_hand <- function(Linf, K = 2, M = 0.8, FM = 1.2, L50 = 5, L75 = 6, fmvec = NULL) {
+  br <- data.frame(Linf = Linf, K = K, M = M, FM = FM, L50 = L50, L75 = L75)
+  b <- structure(list(bootRaw = br, seed = seq_len(nrow(br))), class = "lfqBoot")
+  if (!is.null(fmvec)) b$misc <- list(FMvecVPA = fmvec)
+  b
+}
+run_predictmod_boot <- function(case) {
+  dir <- case_dir("predictmod_boot", case$case)
+  lfq <- load_lfq(case$source)
+  for (p in c("a", "b", "Lmat", "wmat", "Lr", "tr")) {
+    if (nzchar(case[[p]])) lfq[[p]] <- eval_r(case[[p]])
+  }
+  write_wide(file.path(dir, "input.csv"), lfq$midLengths, lfq$dates, lfq$catch)
+  boot <- eval_r(case$boot)
+  br <- boot$bootRaw
+  natMort <- case$natMort
+  n <- nrow(br)
+  col <- function(name) if (name %in% names(br)) as.numeric(br[[name]]) else rep(NA_real_, n)
+  writeLines(c("x,seed,Linf,K,M,FM,L50,L75", vapply(seq_len(n), function(x)
+    paste(c(x, num(c(boot$seed[x], br$Linf[x], br$K[x], col(natMort)[x], col("FM")[x],
+                     col("L50")[x], col("L75")[x]))), collapse = ","), "")),
+    file.path(dir, "boot.csv"))
+  if (!is.null(boot$misc$FMvecVPA)) {
+    fm <- unlist(lapply(seq_len(n), function(x) {
+      d <- boot$misc$FMvecVPA[[x]]
+      if (is.null(d)) character(0) else
+        paste(x, seq_len(nrow(d)), num(d$midLengths), num(d$FM), sep = ",")
+    }))
+    writeLines(c("x,i,midLength,FM", fm), file.path(dir, "fmvec.csv"))
+  }
+  # a, b, ... as predict_mod_boot reads them (getPar)
+  getPar <- function(name) if (!is.null(lfq$par[[name]])) lfq$par[[name]] else lfq[[name]]
+  pars <- c("a", "b", "Lmat", "wmat", "Lr", "tr")
+  writeLines(c("name,value", unlist(lapply(pars, function(p)
+    if (!is.null(getPar(p))) paste0(p, ",", num(getPar(p)))))),
+    file.path(dir, "param.csv"))
+
+  arg <- function(name, default = NULL, f = eval_r)
+    if (nzchar(case[[name]])) f(case[[name]]) else default
+  args <- list(type = case$type, FM_change = arg("FM_change", NA), natMort = natMort,
+               bootSel = arg("bootSel", "catchCurve", identity),
+               LW_unit = arg("LW_unit", "kg", identity),
+               stock_size_1 = arg("stock_size_1", NA),
+               age_unit = arg("age_unit", "year", identity),
+               binSize = arg("binSize", NA), CI = arg("CI", 95))
+  blank_na <- function(v) if (length(v) == 1 && is.na(v)) "" else paste(num(v), collapse = " ")
+  writeLines(c("name,value",
+               paste0("natMort,", natMort),
+               paste0("type,", args$type),
+               paste0("FM_change,", if (length(args$FM_change) == 1 && is.na(args$FM_change))
+                 "NA" else paste(num(args$FM_change), collapse = " ")),
+               paste0("bootSel,", args$bootSel),
+               paste0("LW_unit,", args$LW_unit),
+               paste0("stock_size_1,", blank_na(args$stock_size_1)),
+               paste0("age_unit,", args$age_unit),
+               paste0("binSize,", blank_na(args$binSize)),
+               paste0("CI,", num(args$CI))),
+             file.path(dir, "options.csv"))
+
+  # predict_mod_boot's skip and FMcurr on exit
+  if (exists(".parrotfish_pmb", envir = globalenv())) rm(".parrotfish_pmb", envir = globalenv())
+  ns <- asNamespace("TropFishR")
+  capture.output(suppressMessages(
+    trace("predict_mod_boot", where = ns, print = FALSE, exit = quote(
+      if (exists("skip", inherits = FALSE) && exists("FMcurr", inherits = FALSE))
+        assign(".parrotfish_pmb", list(skip = skip, FMcurr = FMcurr), envir = globalenv())))))
+  on.exit(suppressMessages(untrace("predict_mod_boot", where = ns)))
+  res <- call_r(dir, case$case, function()
+    do.call(TropFishR::predict_mod, c(list(param = lfq, boot = boot), args)))
+  if (is.null(res)) return(invisible())
+
+  stopifnot(inherits(res, "lfqBoot"), identical(res$seed, boot$seed),
+            identical(res$bootRaw[names(br)], br))
+  added <- setdiff(names(res$bootRaw), names(br))
+  tr <- get(".parrotfish_pmb", envir = globalenv())
+  writeLines(c(paste(c("x", "skip", "FMcurr", added), collapse = ","),
+               vapply(seq_len(n), function(x)
+                 paste(c(x, if (is.na(tr$skip[x])) "NA" else tr$skip[x], num(tr$FMcurr[x]),
+                         num(vapply(added, function(a) res$bootRaw[[a]][x], 0))),
+                       collapse = ","), "")),
+             file.path(dir, "resamples.csv"))
+  writeLines(c("what,name,value",
+               paste("median", added, num(res$median[added]), sep = ","),
+               paste("CI_lo", added, num(res$CI["lo", added]), sep = ","),
+               paste("CI_up", added, num(res$CI["up", added]), sep = ","),
+               paste("maxDen", added, num(res$maxDen[added]), sep = ",")),
+             file.path(dir, "summary.csv"))
+  stopifnot(identical(res$misc$predType, case$type))
+  if (!is.null(res$misc$FM_change))
+    writeLines(c("value", num(res$misc$FM_change)), file.path(dir, "fm_change.csv"))
+  curves <- unlist(lapply(c("totY", "meanB"), function(what) {
+    l <- res$misc[[what]]
+    c(paste(what, "length", length(l), "NA", sep = ","),
+      unlist(lapply(seq_along(l), function(pos) if (!is.null(l[[pos]]))
+        paste(what, pos, seq_along(l[[pos]]), num(l[[pos]]), sep = ","))))
+  }))
+  writeLines(c("what,pos,i,value", curves), file.path(dir, "curves.csv"))
+  cat(sprintf("%-26s %d resamples, %d skipped, median %s\n", case$case, n,
+              sum(!is.na(tr$skip)),
+              paste(added, format(res$median[added], digits = 6), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2684,7 +2828,8 @@ RUNNERS <- list(
   stocksim = run_stocksim,
   predictmod_tb_grid = run_predictmod_tb_grid,
   vpa_boot = run_vpa_boot,
-  predictmod_tb_fm = run_predictmod_tb_fm
+  predictmod_tb_fm = run_predictmod_tb_fm,
+  predictmod_boot = run_predictmod_boot
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
