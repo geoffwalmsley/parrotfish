@@ -1265,6 +1265,62 @@ pub enum Error {
         "the current state (curr.E) of the Thompson and Bell model needs length data (midLengths)"
     )]
     ThompBellCurrentsWithAges,
+
+    /// `predict_mod(boot = )` (`predict_mod_boot`) without `FM_change`, or with a single NA.
+    /// R: "Please provide FM_change (E_change is not available with boot, because the
+    /// corresponding fishing mortalities would differ between resamples).".
+    #[error(
+        "Please provide FM_change (E_change is not available with boot, because the corresponding fishing mortalities would differ between resamples)."
+    )]
+    PredictModBootNoFmChange,
+
+    /// `predict_mod(boot = , type = "ThompBell")` without `a` or `b`. R: "The Thompson and Bell
+    /// model requires information about the length-weight relationship. Please provide 'a'
+    /// and 'b' estimates in param.".
+    #[error(
+        "The Thompson and Bell model requires information about the length-weight relationship. Please provide 'a' and 'b' estimates in param."
+    )]
+    PredictModBootMissingLengthWeight,
+
+    /// `predict_mod(boot = , type = "ypr")` without `Lr` or `tr`. R: "The yield per recruit
+    /// model requires the length or age at recruitment ('Lr' or 'tr' in param).".
+    #[error(
+        "The yield per recruit model requires the length or age at recruitment ('Lr' or 'tr' in param)."
+    )]
+    PredictModBootMissingRecruitment,
+
+    /// `predict_mod(boot = , bootSel = "VPA", type = "ypr")`. R: "bootSel = 'VPA' is only
+    /// available for type = 'ThompBell'.".
+    #[error("bootSel = 'VPA' is only available for type = 'ThompBell'.")]
+    PredictModBootVpaWithYpr,
+
+    /// `predict_mod(boot = )`: a column of the resamples (`natMort`'s, `FM`, `L50`, `L75` or
+    /// `misc$FMvecVPA`) has another number of values than there are resamples. Rust only: in R
+    /// they are columns of the same `bootRaw`.
+    #[error("{column} has {got} values, but there are {resamples} resamples")]
+    PredictModBootColumnLength {
+        /// The column.
+        column: &'static str,
+        /// The number of resamples.
+        resamples: usize,
+        /// The number of values.
+        got: usize,
+    },
+
+    /// `predict_mod(boot = , bootSel = "catchCurve")`: a resample with finite `M`, `FM`, `L50`
+    /// and `L75` (`0 <= L50 <= L75`) but a missing `Linf` (resample `index`, 0-based): `L75 >=
+    /// growth$Linf` is NA in `if()`. R stops with "missing value where TRUE/FALSE needed".
+    #[error("resample {} has a missing Linf (NaN)", .index + 1)]
+    PredictModBootMissingLinf {
+        /// The resample, 0-based.
+        index: usize,
+    },
+
+    /// `stats::approx()` of the spawning potential ratio on fewer than two pairs without NA:
+    /// `predict_mod_boot` interpolates the SPR at the current fishing mortality when some of it
+    /// is finite. R stops with "need at least two non-NA values to interpolate".
+    #[error("need at least two non-NA values to interpolate")]
+    ApproxTooFewValues,
 }
 
 /// Which setting of the genetic algorithm is out of range ([`Error::InvalidGaSetting`]), in

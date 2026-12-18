@@ -11,9 +11,14 @@
 //!   mortality only, the totals per fishing mortality and the reference points on
 //!   [`smooth_spline`](crate::rstats::smooth_spline()) fits.
 //!
+//! - The prediction models with bootstrapped estimates, `predict_mod(boot = )`
+//!   (`R/predict_mod_boot.R`; [`predict_mod_boot`]): ypr or Thompson and Bell for every resample
+//!   of an `lfqBoot` object, with the selection of `catchCurve(boot = )` or `VPA(boot = )`.
+//!
 //! The R behaviours reproduced on purpose are listed in TECHNICAL.md, "predict_mod (ypr)",
 //! "stock_sim" and "predict_mod (ThompBell)".
 
+mod boot;
 mod predict_mod;
 mod stock_sim;
 mod thomp_bell;
@@ -21,6 +26,10 @@ mod ypr;
 
 /// `LW_unit`, shared with [`vpa`](crate::vpa): both go through TropFishR's `lwUnitA`.
 pub use crate::vpa::LwUnit;
+pub use boot::{
+    BootModel, BootPredict, BootPredictEstimate, BootPredictOptions, BootPredictParams,
+    BootPredictResample, BootPredictSkip, BootSelection, predict_mod_boot,
+};
 pub use predict_mod::{
     Ypr, YprCurrents, YprOptions, YprParams, YprRefPoints, YprRun, predict_mod_ypr,
 };

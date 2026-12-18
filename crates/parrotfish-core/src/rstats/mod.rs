@@ -14,6 +14,7 @@
 //! `smspline.R` and its Fortran (`sbart.c`, `sslvrg`, `sgram`, `stxwx`, `sinerp`, `bsplvd`,
 //! `bvalue`, LINPACK's `dpbfa` and `dpbsl`) in the same way, for a `spar` that is given.
 
+pub mod approx;
 mod blas;
 pub(crate) mod fft;
 pub(crate) mod gamma;
@@ -25,6 +26,7 @@ pub mod smooth_spline;
 pub mod t_dist;
 mod toms708;
 
+pub use approx::approx;
 pub use lm::{LineFit, lm_line};
 pub use smooth_spline::{SmoothSpline, SmoothSplineFit, nknots_smspl, smooth_spline};
 pub use t_dist::{pt, qt};
