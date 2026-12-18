@@ -10,7 +10,9 @@ use parrotfish_core::mortality::{
 use wasm_bindgen::prelude::*;
 
 use super::r_number;
-use crate::boot::{BootObjectArg, BootRaw, pair, read_ci, same_length, seeds, summaries_into};
+use crate::boot::{
+    BootObjectArg, BootRaw, pair, read_ci, same_length, seeds, summaries_into, year_sel_arg,
+};
 use crate::convert;
 use crate::error::{core_error, invalid_argument};
 use crate::lfq::LfqData;
@@ -141,21 +143,7 @@ pub fn catch_curve_boot(
             ])
         })
         .transpose()?;
-    let year_sel = match given("yearSel")? {
-        None => Vec::new(),
-        Some(v) if v.as_f64().is_some() => vec![convert::integer(&v, "yearSel")?],
-        Some(v) => {
-            let years = convert::f64_vec(&v, "yearSel", false)?;
-            years
-                .into_iter()
-                .map(|y| {
-                    convert::to_integer(y).ok_or_else(|| {
-                        invalid_argument(&format!("yearSel must be whole years, got {y}"))
-                    })
-                })
-                .collect::<Result<_, _>>()?
-        }
-    };
+    let year_sel = year_sel_arg(given("yearSel")?)?;
     let options = CatchCurveBootOptions {
         cumulative: flag("cumulative")?,
         calc_ogive: flag("calcOgive")?,

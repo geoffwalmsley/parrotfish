@@ -28,6 +28,8 @@
 //!   [`vpa::vpa_length`]): `VPA`, virtual population analysis and cohort analysis of age and
 //!   of length data, with R's warnings and printed messages; with `landings`, the samples
 //!   are raised to the landings first.
+//! - `vpaBoot(lfq, boot, options)` ([`vpa::boot::vpa_boot`]): `VPA` with `boot`, the
+//!   length-based VPA of each resample of a bootstrapped assessment.
 //! - `lfqRaise(data, landings, options)` ([`vpa::raise::lfq_raise`]): `lfqRaise`, the sampled
 //!   numbers of fish raised to the total landings.
 //! - `predictModYpr(param, options)` and `predictModThompBell(param, options)`
@@ -1157,6 +1159,77 @@ export interface Vpa {
   messages: string[];
 }
 
+/** Options of `vpaBoot`: the arguments of TropFishR's `VPA` with `boot`, with its defaults. */
+export interface VpaBootOptions {
+  /** `natMort`: the natural mortality of each resample, the name of a `bootRaw` column (R's) or a value per resample. Required, as R stops without it. */
+  natMort?: string | Float64Array | readonly (number | null | undefined)[] | null;
+  /** The fishing mortality of each resample, its terminal F. Default `null`: `bootRaw.FM`, as R reads it. */
+  FM?: Float64Array | readonly (number | null | undefined)[] | null;
+  /** `a` of the length-weight relationship `W = a L^b` (R: `param$par$a` or `param$a`), in kg (or g with `LWUnit: "g"`). Required, as R stops without it. */
+  a?: number | null;
+  /** `b` of the length-weight relationship. Required, as `a`. */
+  b?: number | null;
+  /** `catch_unit`, as `vpaLength`'s. Default `null` (R's `NA`): numbers of fish, without R's warning. */
+  catchUnit?: string | null;
+  /** `catch_corFac`: a raising factor for every sample, or one per sample of the selected years. Default `null` (R's `NA`): none. */
+  catchCorFac?: number | Float64Array | readonly (number | null | undefined)[] | null;
+  /** `LW_unit`: the unit of the weight in the length-weight relationship. Default `"kg"`. */
+  LWUnit?: "kg" | "g";
+  /** `landings`, as `vpaLength`'s: every resample is raised to the landings before its years are selected and summed; `catchUnit` has to be `null`. Default `null`. */
+  landings?: PerGroup | null;
+  /** `sampleWeight`: with `landings`, the measured weight of the samples in kg. Default `null`: estimated from each resample. */
+  sampleWeight?: PerGroup | null;
+  /** `raiseBy`: with `landings`, one raising factor per sample or per year. Default `"sample"`. */
+  raiseBy?: "sample" | "year";
+  /** `analysis_type`: the VPA, or Jones' length-based cohort analysis. Default `"VPA"`. */
+  analysisType?: "VPA" | "CA";
+  /** `algorithm`: R's `optimise()` (`"new"`, the default) or Sparre and Venema's trial and error. */
+  algorithm?: "new" | "old";
+  /** `yearSel`: the years of the samples to use. Default `null` (R's `NA`): every sample. */
+  yearSel?: number | Float64Array | readonly number[] | null;
+  /** `yearCombine`: sum the catches of several years. Default `false`: data of several years throws, as R stops. */
+  yearCombine?: boolean;
+  /** `binSize`: re-bin each resample. Default `null` (R's `NA`). */
+  binSize?: number | null;
+  /** `CI`: the confidence level of the intervals, in percent. Default 95. */
+  CI?: number;
+}
+
+/** Why `vpaBoot` skipped a resample, R's text. */
+export type VpaSkip = "M not available" | "FM not available or <= 0" | "VPA failed";
+
+/** The fishing mortality at length of one resample of `vpaBoot` (an element of R's `misc$FMvecVPA`). */
+export interface FmVecVpa {
+  /** The length classes of the resample's VPA, the last one its plus group. */
+  midLengths: Float64Array;
+  /** `FM_calc` of each class, per year. */
+  FM: Float64Array;
+}
+
+/** What `vpaBoot` returns: what TropFishR's `VPA(boot = )` adds to the boot object, and R's warnings. */
+export interface VpaBoot {
+  /** `bootRaw$N`: each resample's stock numbers, the sum of its `annualMeanNr`; `NaN` where skipped. */
+  N: Float64Array;
+  /** `bootRaw$B`: each resample's stock biomass in tonnes, the sum of its `meanBiomassTon`; `NaN` where skipped. */
+  B: Float64Array;
+  /** `maxDen` of `N` and `B`: the mode of the kernel density. */
+  maxDen: Record<"N" | "B", number>;
+  /** `median`. */
+  median: Record<"N" | "B", number>;
+  /** `CI`: `[lo, up]`. */
+  CI: Record<"N" | "B", [number, number]>;
+  /** `misc$FMvecVPA`: each resample's fishing mortality at length; `null` where skipped. */
+  FMvecVPA: (FmVecVpa | null)[];
+  /** Whether each resample's last class became a plus group at its `Linf`; `null` when skipped before its data was made. */
+  plusGroup: (boolean | null)[];
+  /** Why each resample was skipped (R warns how many), or `null`. */
+  skip: (VpaSkip | null)[];
+  /** Whether the catch has counts that are not whole numbers (R warns). */
+  nonIntegerCatch: boolean;
+  /** R's warnings, word for word and in R's order: `checkSampledLfq`'s, each resample's `VPA` warnings, the skipped resamples. */
+  warnings: string[];
+}
+
 /** Options of `elefanGaBoot`: the arguments of TropFishR's `ELEFAN_GA_boot`, with its defaults. */
 export interface ElefanGaBootOptions extends Omit<ElefanGaOptions, "progress"> {
   /** `popSize`: default 60. */
@@ -1914,6 +1987,9 @@ export type ParrotfishErrorKind =
   | "VpaMissingCondition"
   | "VpaLandingsForAges"
   | "VpaLandingsWithCatchUnit"
+  | "CatchCorFacLength"
+  | "BootFmLength"
+  | "VpaBootPlusGroup"
   | "UnknownRaiseBy"
   | "RaiseRowsMismatch"
   | "RaiseByYearWithoutDates"

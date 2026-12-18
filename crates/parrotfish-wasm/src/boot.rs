@@ -134,6 +134,23 @@ pub(crate) fn summaries_into(object: &Object, summaries: &[(&str, &BootUniSummar
     convert::set(object, "CI", &ci.into());
 }
 
+/// `yearSel`: a year or an array of years; left out or `null` (R's `NA`) is every sample, an
+/// empty vector.
+pub(crate) fn year_sel_arg(value: Option<JsValue>) -> Result<Vec<i32>, JsValue> {
+    match value {
+        None => Ok(Vec::new()),
+        Some(v) if v.as_f64().is_some() => Ok(vec![convert::integer(&v, "yearSel")?]),
+        Some(v) => convert::f64_vec(&v, "yearSel", false)?
+            .into_iter()
+            .map(|y| {
+                convert::to_integer(y).ok_or_else(|| {
+                    invalid_argument(&format!("yearSel must be whole years, got {y}"))
+                })
+            })
+            .collect(),
+    }
+}
+
 /// `CI`, the confidence level in percent, of an options object: R's default 95.
 pub(crate) fn read_ci(object: &Object, what: &str) -> Result<f64, JsValue> {
     let ci = convert::get(object, "CI", what)?;
