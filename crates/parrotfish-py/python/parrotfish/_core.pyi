@@ -42,7 +42,7 @@ from parrotfish.prediction import (
     YprParam,
 )
 from parrotfish.selectivity import SelectivityList
-from parrotfish.vpa import Raised, Vpa, VpaPar
+from parrotfish.vpa import Raised, Vpa, VpaBoot, VpaPar
 
 __all__ = [
     "LfqData",
@@ -75,6 +75,7 @@ __all__ = [
     "select_ogive",
     "vbgf",
     "vpa_age",
+    "vpa_boot",
     "vpa_length",
     "z_beverton_holt",
     "z_beverton_holt_age",
@@ -395,6 +396,27 @@ def vpa_length(
     sample_weight: float | npt.ArrayLike | Mapping[Any, float] | None = None,
     raise_by: Literal["sample", "year"] = "sample",
 ) -> Vpa: ...
+def vpa_boot(
+    lfq: LfqData,
+    boot: Mapping[str, Any],
+    *,
+    nat_mort: str | npt.ArrayLike | None = None,
+    fm: npt.ArrayLike | None = None,
+    a: float | None = None,
+    b: float | None = None,
+    catch_unit: str | None = None,
+    catch_cor_fac: float | npt.ArrayLike | None = None,
+    LW_unit: Literal["kg", "g"] = "kg",
+    landings: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    sample_weight: float | npt.ArrayLike | Mapping[Any, float] | None = None,
+    raise_by: Literal["sample", "year"] = "sample",
+    analysis_type: Literal["VPA", "CA"] = "VPA",
+    algorithm: Literal["new", "old"] = "new",
+    year_sel: int | Sequence[int] | None = None,
+    year_combine: bool = False,
+    bin_size: float | None = None,
+    ci: float = 95.0,
+) -> VpaBoot: ...
 def lfq_raise(
     data: LfqData | Mapping[str, Any],
     landings: float | npt.ArrayLike | Mapping[Any, float],

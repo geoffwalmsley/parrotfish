@@ -22,9 +22,9 @@ code and lists every difference from R.
 | --- | --- | --- |
 | 1 | Data model, wide CSV input, `lfqRestructure` | Done: matches R on all 18 reference cases |
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
-| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`), `lfqRaise` and `predict_mod` (`ypr` and `ThompBell`, without `boot`), and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
+| 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA`, `lfqRaise` and `predict_mod` (`ypr` and `ThompBell`, without `boot`), and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`, `VPA(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24); `ELEFAN_SA` in the same section, with its progress per temperature step, Stop and calls (#107); `ELEFAN` there too, with its grid, the score surface and the K-scan, their table and exports (#108) |
-| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (without `boot`), `lfqRaise`, `predict_mod(type = "ypr")` and the Thompson and Bell model (`predict_mod(type = "ThompBell")`, with `Lc_change` or `tc_change` and with `FM_change` alone, on R's `smooth.spline()`) in Rust, Python and JavaScript; `VPA(boot = )` (`VPA_boot`), `predict_mod(boot = )` (`predict_mod_boot`) and `stock_sim` in Rust; the rest not started |
+| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (with `boot` too), `lfqRaise`, `predict_mod(type = "ypr")` and the Thompson and Bell model (`predict_mod(type = "ThompBell")`, with `Lc_change` or `tc_change` and with `FM_change` alone, on R's `smooth.spline()`) in Rust, Python and JavaScript; `predict_mod(boot = )` (`predict_mod_boot`) and `stock_sim` in Rust; the rest not started |
 
 ## Setup
 
@@ -263,12 +263,13 @@ print(sa["Rn_max"])   # 0.46827110441128095, as TropFishR
 
 The bootstrap, as `ELEFAN_GA_boot`'s example (alba, 20 resamples): `fit_ga_boot` fits
 `ELEFAN_GA` to each resample (`lfq_resample`), `boot_summary` summarises the fits (R's
-`bootSummary` without the plot), and `catch_curve_boot` runs `catchCurve` on each resample with
-its fit:
+`bootSummary` without the plot), `catch_curve_boot` runs `catchCurve` on each resample with
+its fit, and `vpa_boot` the length-based VPA, with each resample's natural and fishing mortality:
 
 ```python
 from parrotfish.elefan import boot_summary, fit_ga_boot, fit_sa_boot
 from parrotfish.mortality import catch_curve_boot
+from parrotfish.vpa import vpa_boot
 
 boot = fit_ga_boot(alba, low_par={"Linf": 8, "K": 0.1, "t_anchor": 0},
                    up_par={"Linf": 15, "K": 5, "t_anchor": 1},
@@ -277,6 +278,10 @@ boot["boot_raw"]   # R's bootRaw: Linf, K, t_anchor, phiL and agemax, a value pe
 print(boot_summary(boot)["max_den"])   # {'Linf': 10.272612177936754, 'K': 2.356582170971924, ...}
 cc = catch_curve_boot(alba, boot, year_combine=True, calc_ogive=True)
 print(cc["max_den"])   # {'Z': 2.0216087450431814, 'L50': 3.2982681623996726, 'L75': 3.92973052317401}
+boot["boot_raw"]["M"] = np.full(20, 1.5)   # R's natMort column (M_empirical(boot = ) is not bound)
+boot["boot_raw"]["FM"] = catch_curve_boot(alba, boot, year_combine=True, nat_mort="M")["FM"]
+v = vpa_boot(alba, boot, nat_mort="M", a=0.0001, b=3, year_combine=True)
+print(v["median"])   # {'N': 1564.442422459433, 'B': 0.05941765892534277}; v["warnings"]: 1 skipped
 sa_boot = fit_sa_boot(alba, low_par={"Linf": 8, "K": 0.1, "t_anchor": 0},   # ELEFAN_SA_boot, the same way
                       up_par={"Linf": 15, "K": 5, "t_anchor": 1}, sa_time=1, ma=7, nresamp=20, seed=1)
 ```
@@ -288,7 +293,7 @@ Python API's names in camelCase:
 import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
   catchCurve, lfqRaise, mEmpirical, powellWetherall, predictModThompBell, predictModYpr, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
-  zBevertonHolt, bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample,
+  zBevertonHolt, bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample, vpaBoot,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
@@ -359,6 +364,9 @@ const boot = elefanGaBoot(alba, { lowPar: { Linf: 8, K: 0.1, tAnchor: 0 }, upPar
   popSize: 30, maxiter: 20, run: 10, ma: 7, nresamp: 20, seed: 1 });
 console.log(bootSummary(boot).maxDen.Linf);   // 10.272612177936754
 const ccBoot = catchCurveBoot(alba, boot, { yearCombine: true, calcOgive: true });   // ccBoot.maxDen.Z, ...
+const M = new Float64Array(20).fill(1.5);   // natMort a bootRaw column's name, or the values
+const vBoot = vpaBoot(alba, boot, { natMort: M, FM: catchCurveBoot(alba, boot, { yearCombine: true, natMort: M }).FM,
+  a: 0.0001, b: 3, yearCombine: true });   // vBoot.median.N, vBoot.FMvecVPA, vBoot.warnings
 const resample = lfqResample(alba, { seed: 1 });   // an LfqData; { boot } gives each resample of a run
 // ELEFAN_SA_boot the same way (fits.elefanSaBoot in the worker; ElefanSaBootRun a step at a time):
 const saBoot = elefanSaBoot(alba, { lowPar: { Linf: 8, K: 0.1, tAnchor: 0 }, upPar: { Linf: 15, K: 5, tAnchor: 1 },

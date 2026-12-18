@@ -38,6 +38,7 @@ import {
   vbgf,
   version,
   vpaAge,
+  vpaBoot,
   vpaLength,
   type BootFit,
   type BootSummary,
@@ -47,6 +48,10 @@ import {
   type CatchCurveBootOptions,
   type CatchCurveOptions,
   type CatchCurveSkip,
+  type FmVecVpa,
+  type VpaBoot,
+  type VpaBootOptions,
+  type VpaSkip,
   type ElefanGaBootOptions,
   type ElefanSaBootOptions,
   type SaBoot,
@@ -368,6 +373,25 @@ const ccBootOptions: CatchCurveBootOptions = {
 const ccBoot: CatchCurveBoot = catchCurveBoot(lfq, boot, ccBootOptions);
 const skipped: (CatchCurveSkip | null)[] = ccBoot.skip;
 const ccL50: Float64Array | null = ccBoot.L50;
+// VPA with boot: natMort a bootRaw column or values, FM from catchCurveBoot
+const vpaBootOptions: VpaBootOptions = {
+  natMort: [0.5, 0.6, null],
+  FM: ccBoot.FM ?? [],
+  a: 0.01,
+  b: 3,
+  catchCorFac: [1, 2],
+  landings: { "2016": 240000 },
+  raiseBy: "year",
+  analysisType: "CA",
+  yearSel: 2016,
+  yearCombine: true,
+  CI: 90,
+};
+const vBoot: VpaBoot = vpaBoot(lfq, { ...boot, bootRaw: { ...boot.bootRaw, M: [0.5] } }, { ...vpaBootOptions, natMort: "M" });
+const vSkip: (VpaSkip | null)[] = vBoot.skip;
+const vFm: FmVecVpa | null = vBoot.FMvecVPA[0];
+const vMedianN: number = vBoot.median.N;
+const vPlusGroup: boolean | null = vBoot.plusGroup[0];
 const bootInWorker: ElefanGaBootWorkerOptions = { nresamp: 20, seed: 2 };
 const inWorkerBoot: Promise<GaBoot> = anyFit.elefanGaBoot(lfq, bootInWorker, {
   onProgress: (p) => console.log(p.kind, p.resample, p.nresamp),

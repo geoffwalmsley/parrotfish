@@ -312,7 +312,13 @@ export function sameError(error, rMessage) {
       return rMessage === `'${name}' has to be a finite number.`;
     }
     case "VpaMissingLengthWeight":
-      return rSays("VPA requires information about the length-weight relationship. Please provide 'a' and 'b' estimates in res.");
+      // VPA's says "in res.", VPA_boot's "in param."
+      return /^VPA requires information about the length-weight relationship\. Please provide 'a' and 'b' estimates in (res|param)\.$/.test(rMessage);
+    // VPA_boot
+    case "CatchCorFacLength":
+      return rMessage === "catch_corFac has to be a single value or one value per sample.";
+    case "VpaBootPlusGroup":
+      return rMessage === "missing value where TRUE/FALSE needed";
     case "VpaMissingM":
       return rSays("Please provide a natural mortality estimate 'M' in res.");
     case "VpaCatchInWeightForAges":

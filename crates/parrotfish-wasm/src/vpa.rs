@@ -1,11 +1,12 @@
 //! Virtual population analysis ([`parrotfish_core::vpa`]): `vpaAge` and `vpaLength`,
-//! TropFishR's `VPA` for age composition and length-frequency data; and `lfqRaise`, which
-//! raises the samples to the landings ([`raise`]).
+//! TropFishR's `VPA` for age composition and length-frequency data; `vpaBoot`, `VPA` with
+//! `boot` ([`boot`]); and `lfqRaise`, which raises the samples to the landings ([`raise`]).
 //!
 //! The data are taken as `catchCurveAge` and `catchCurve` take them (the helpers of
 //! [`crate::mortality`]), `vpaLength`'s with its dates; the result is converted in one
 //! function (`vpa_object`).
 
+pub mod boot;
 pub mod raise;
 
 use chrono::NaiveDate;
@@ -92,6 +93,28 @@ pub(crate) fn lw_unit_arg(value: Option<&str>) -> Result<LwUnit, JsValue> {
     }
 }
 
+/// `analysisType`: R's `"VPA"` (the default, when left out) or `"CA"`.
+pub(crate) fn analysis_type_arg(value: Option<&str>) -> Result<AnalysisType, JsValue> {
+    match value {
+        None | Some("VPA") => Ok(AnalysisType::Vpa),
+        Some("CA") => Ok(AnalysisType::Ca),
+        Some(other) => Err(invalid_argument(&format!(
+            "options.analysisType must be \"VPA\" or \"CA\", got \"{other}\""
+        ))),
+    }
+}
+
+/// `algorithm`: R's `"new"` (the default, when left out) or `"old"`.
+pub(crate) fn algorithm_arg(value: Option<&str>) -> Result<Algorithm, JsValue> {
+    match value {
+        None | Some("new") => Ok(Algorithm::New),
+        Some("old") => Ok(Algorithm::Old),
+        Some(other) => Err(invalid_argument(&format!(
+            "options.algorithm must be \"new\" or \"old\", got \"{other}\""
+        ))),
+    }
+}
+
 /// The options of `vpaAge` and `vpaLength`, in camelCase.
 const OPTIONS: [&str; 12] = [
     "catchColumns",
@@ -124,24 +147,8 @@ fn options_arg(value: &JsValue, dates: Option<Vec<NaiveDate>>) -> Result<VpaOpti
             .map(|v| convert::string(&v, &format!("options.{key}")))
             .transpose()
     };
-    let analysis_type = match text("analysisType")?.as_deref() {
-        None | Some("VPA") => AnalysisType::Vpa,
-        Some("CA") => AnalysisType::Ca,
-        Some(other) => {
-            return Err(invalid_argument(&format!(
-                "options.analysisType must be \"VPA\" or \"CA\", got \"{other}\""
-            )));
-        }
-    };
-    let algorithm = match text("algorithm")?.as_deref() {
-        None | Some("new") => Algorithm::New,
-        Some("old") => Algorithm::Old,
-        Some(other) => {
-            return Err(invalid_argument(&format!(
-                "options.algorithm must be \"new\" or \"old\", got \"{other}\""
-            )));
-        }
-    };
+    let analysis_type = analysis_type_arg(text("analysisType")?.as_deref())?;
+    let algorithm = algorithm_arg(text("algorithm")?.as_deref())?;
     let lw_unit = lw_unit_arg(text("LWUnit")?.as_deref())?;
     let plus_group = match get("plusGroup")? {
         v if v.is_undefined() => true,
@@ -220,8 +227,8 @@ fn vpa_object(vpa: &Vpa) -> JsValue {
 }
 
 /// Virtual population analysis or Pope's cohort analysis of age composition data: TropFishR's
-/// `VPA(param, ...)` with `param$age`, ported in `parrotfish_core::vpa::vpa_age` (not `boot`,
-/// #110, or the plot).
+/// `VPA(param, ...)` with `param$age`, ported in `parrotfish_core::vpa::vpa_age` (not the plot;
+/// `boot` is `vpaBoot`, for length data).
 ///
 /// `data` is `{ age, catch }` as `catchCurveAge` takes it: the ages numbers or strings (`"7+"`:
 /// R reads the text up to a `+`), the catch a vector (a pseudo cohort), a `Matrix` (a row per
@@ -262,7 +269,7 @@ pub fn vpa_age(
 
 /// Length-based virtual population analysis or Jones' length-based cohort analysis:
 /// TropFishR's `VPA(param, ...)` with `param$midLengths`, ported in
-/// `parrotfish_core::vpa::vpa_length` (not `boot`, #110, or the plot).
+/// `parrotfish_core::vpa::vpa_length` (not the plot; `boot` is `vpaBoot`).
 ///
 /// `data` as `catchCurve`'s (an `LfqData`, not consumed, or `{ midLengths, catch }`), and its
 /// `dates` (`LfqRaiseData`), which only `landings` uses; a catch matrix needs `catchColumns`.

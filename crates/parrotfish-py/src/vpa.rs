@@ -1,6 +1,6 @@
 //! `parrotfish.vpa`: virtual population analysis and cohort analysis, TropFishR's `VPA`
-//! (`parrotfish_core::vpa`): `vpa_age` and `vpa_length`; and `lfqRaise`, which raises the
-//! samples to the landings ([`raise`]).
+//! (`parrotfish_core::vpa`): `vpa_age` and `vpa_length`; `vpa_boot`, `VPA` with `boot`
+//! ([`boot`]); and `lfqRaise`, which raises the samples to the landings ([`raise`]).
 //!
 //! The data are taken as `catch_curve` and `catch_curve_age` take them (the helpers of
 //! [`crate::mortality`]), `vpa_length`'s with its dates; the result is converted in one
@@ -22,6 +22,7 @@ use crate::mortality::{
 };
 use crate::{core_error, invalid};
 
+pub(crate) mod boot;
 pub(crate) mod raise;
 
 use raise::{per_group_arg, raise_by_arg, raising_dict};
@@ -93,6 +94,28 @@ pub(crate) fn lw_unit_arg(value: &str) -> PyResult<LwUnit> {
     }
 }
 
+/// `analysis_type`: R's `"VPA"` or `"CA"`.
+pub(crate) fn analysis_type_arg(value: &str) -> PyResult<AnalysisType> {
+    match value {
+        "VPA" => Ok(AnalysisType::Vpa),
+        "CA" => Ok(AnalysisType::Ca),
+        other => Err(invalid(format!(
+            "analysis_type must be \"VPA\" or \"CA\", got {other:?}"
+        ))),
+    }
+}
+
+/// `algorithm`: R's `"new"` or `"old"`.
+pub(crate) fn algorithm_arg(value: &str) -> PyResult<Algorithm> {
+    match value {
+        "new" => Ok(Algorithm::New),
+        "old" => Ok(Algorithm::Old),
+        other => Err(invalid(format!(
+            "algorithm must be \"new\" or \"old\", got {other:?}"
+        ))),
+    }
+}
+
 /// `landings`, `sampleWeight` and `raiseBy`, with the data's dates. Without `landings` (`None`,
 /// R's `NULL`) the other two are not read, as in R.
 fn landings_arg(
@@ -130,24 +153,8 @@ fn options_arg(
     LW_unit: &str,
     landings: Option<VpaLandings>,
 ) -> PyResult<VpaOptions> {
-    let analysis_type = match analysis_type {
-        "VPA" => AnalysisType::Vpa,
-        "CA" => AnalysisType::Ca,
-        other => {
-            return Err(invalid(format!(
-                "analysis_type must be \"VPA\" or \"CA\", got {other:?}"
-            )));
-        }
-    };
-    let algorithm = match algorithm {
-        "new" => Algorithm::New,
-        "old" => Algorithm::Old,
-        other => {
-            return Err(invalid(format!(
-                "algorithm must be \"new\" or \"old\", got {other:?}"
-            )));
-        }
-    };
+    let analysis_type = analysis_type_arg(analysis_type)?;
+    let algorithm = algorithm_arg(algorithm)?;
     let lw_unit = lw_unit_arg(LW_unit)?;
     Ok(VpaOptions {
         catch_columns: catch_columns_arg(catch_columns)?,
@@ -210,8 +217,8 @@ fn vpa_dict<'py>(py: Python<'py>, vpa: &Vpa) -> PyResult<Bound<'py, PyDict>> {
 /// each age (``survivors_L1``) and the fishing mortality of each age (``FM_calc``) are
 /// reconstructed from the oldest age down, starting from the terminal fishing mortality or
 /// exploitation rate. The cohort analysis (``"CA"``) is Pope's, the catch taken in the middle
-/// of the year; the VPA solves the catch equation for F in each age. Not ported: ``boot``
-/// (#110).
+/// of the year; the VPA solves the catch equation for F in each age. ``boot`` is
+/// :func:`vpa_boot`, for length data.
 ///
 /// Parameters
 /// ----------
@@ -343,7 +350,7 @@ pub(crate) fn vpa_age<'py>(
 /// class takes to grow through it from the VBGF, starting from the terminal fishing mortality
 /// or exploitation rate; and the mean body weight, biomass and yield of each class. With
 /// ``landings``, the catch is the sampled numbers of fish, which are first raised to the
-/// landings (:func:`lfq_raise`). Not ported: ``boot`` (#110).
+/// landings (:func:`lfq_raise`). ``boot`` is :func:`vpa_boot`.
 ///
 /// Parameters
 /// ----------

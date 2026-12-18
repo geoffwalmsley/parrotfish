@@ -72,6 +72,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(selectivity::select_ogive, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::vpa_age, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::vpa_length, m)?)?;
+    m.add_function(wrap_pyfunction!(vpa::boot::vpa_boot, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::raise::lfq_raise, m)?)?;
     m.add_function(wrap_pyfunction!(prediction::predict_mod_ypr, m)?)?;
     m.add_function(wrap_pyfunction!(prediction::predict_mod_thomp_bell, m)?)?;
