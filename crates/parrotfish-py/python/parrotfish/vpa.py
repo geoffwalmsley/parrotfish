@@ -2,12 +2,14 @@
 
 Ports TropFishR's ``VPA``: the age-based VPA and Pope's cohort analysis of age composition data
 (:func:`vpa_age`), and the length-based VPA and Jones' length-based cohort analysis of
-length-frequency data (:func:`vpa_length`); and ``lfqRaise`` (:func:`lfq_raise`), which raises
-the sampled numbers of fish to the total landings, as ``vpa_length`` does itself given
-``landings``. Not ported: ``boot`` (#110).
+length-frequency data (:func:`vpa_length`); ``VPA`` with ``boot`` (:func:`vpa_boot`), the
+length-based VPA of each resample of a bootstrapped assessment; and ``lfqRaise``
+(:func:`lfq_raise`), which raises the sampled numbers of fish to the total landings, as
+``vpa_length`` does itself given ``landings``.
 
 The arguments keep TropFishR's names, in snake case where R's are in camel case
-(``catch_cor_fac``, ``terminal_F``, ``sample_weight``, ``raise_by``); the results keep R's
+(``catch_cor_fac``, ``terminal_F``, ``sample_weight``, ``raise_by``, ``nat_mort``,
+``year_sel``); the results keep R's
 names (``FM_calc``, ``survivors_L1``, ``annualMeanNr``, ``sampleWeight``, ...), with ``_`` for
 R's ``.`` (``classes_num``, ``catch_cohort``). Column numbers (``catch_columns``) count from 1,
 as in R. R's warnings and printed messages are returned as ``warnings`` and ``messages``, not
@@ -19,9 +21,20 @@ from typing import Literal, TypedDict
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import lfq_raise, vpa_age, vpa_length
+from parrotfish._core import lfq_raise, vpa_age, vpa_boot, vpa_length
 
-__all__ = ["Raised", "Raising", "Vpa", "VpaPar", "lfq_raise", "vpa_age", "vpa_length"]
+__all__ = [
+    "FmVecVpa",
+    "Raised",
+    "Raising",
+    "Vpa",
+    "VpaBoot",
+    "VpaPar",
+    "lfq_raise",
+    "vpa_age",
+    "vpa_boot",
+    "vpa_length",
+]
 
 
 class VpaPar(TypedDict, total=False):
@@ -124,3 +137,45 @@ class Vpa(TypedDict):
     messages: list[str]
     """What R prints (``writeLines``), word for word and in R's order; two of R's messages
     have two lines."""
+
+
+class FmVecVpa(TypedDict):
+    """The fishing mortality at length of one resample of :func:`vpa_boot` (an element of R's
+    ``misc$FMvecVPA``, a data frame)."""
+
+    midLengths: npt.NDArray[np.float64]
+    """The length classes of the resample's VPA, the last one its plus group."""
+    FM: npt.NDArray[np.float64]
+    """``FM_calc`` of each class, per year."""
+
+
+class VpaBoot(TypedDict):
+    """What :func:`vpa_boot` returns: what TropFishR's ``VPA(boot = )`` adds to the boot
+    object, and R's warnings."""
+
+    N: npt.NDArray[np.float64]
+    """Each resample's stock numbers (``bootRaw$N``), the sum of its ``annualMeanNr``; NaN
+    where skipped."""
+    B: npt.NDArray[np.float64]
+    """Each resample's stock biomass in tonnes (``bootRaw$B``), the sum of its
+    ``meanBiomassTon``; NaN where skipped."""
+    max_den: dict[str, float]
+    """R's ``maxDen`` of ``N`` and ``B``: the mode of the kernel density."""
+    median: dict[str, float]
+    """R's ``median`` of each."""
+    ci: dict[str, tuple[float, float]]
+    """R's ``CI`` of each, ``(lo, up)``."""
+    FMvecVPA: list[FmVecVpa | None]
+    """Each resample's fishing mortality at length (R's ``misc$FMvecVPA``); ``None`` where
+    skipped."""
+    plus_group: list[bool | None]
+    """Whether each resample's last class became a plus group at its ``Linf``; ``None`` when
+    it was skipped before its data was made."""
+    skip: list[Literal["M not available", "FM not available or <= 0", "VPA failed"] | None]
+    """Why each resample was skipped (R's warning counts them), or ``None``."""
+    non_integer_catch: bool
+    """Whether the catch has counts that are not whole numbers (R warns)."""
+    warnings: list[str]
+    """R's warnings, word for word and in R's order: ``checkSampledLfq``'s for counts that are
+    not whole numbers, each resample's ``VPA`` warnings, and how many resamples were
+    skipped."""

@@ -129,6 +129,23 @@ pub(crate) fn same_length(n: usize, columns: &[(&str, usize)]) -> PyResult<()> {
     }
 }
 
+/// `yearSel`: a year or a sequence of years; `None` (R's `NA`) is every sample, an empty
+/// vector.
+pub(crate) fn year_sel_arg(year_sel: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<i32>> {
+    match year_sel.filter(|y| !y.is_none()) {
+        None => Ok(Vec::new()),
+        Some(y) => match y.extract::<i32>() {
+            Ok(year) => Ok(vec![year]),
+            Err(_) => y.extract::<Vec<i32>>().map_err(|_| {
+                invalid(format!(
+                    "year_sel must be a year or a sequence of years (integers), got {}",
+                    repr(y)
+                ))
+            }),
+        },
+    }
+}
+
 /// `bootAddPars`' summaries of several estimates, as R keeps them (`maxDen`, `median`, `CI`):
 /// a dict of each, keyed by the estimates' names, `ci` holding `(lo, up)` pairs.
 pub(crate) fn summaries_into<'py>(

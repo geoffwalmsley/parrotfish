@@ -9,7 +9,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString};
 
 use super::r_number;
-use crate::boot::{BootRaw, mapping, same_length, seeds, summaries_into};
+use crate::boot::{BootRaw, mapping, same_length, seeds, summaries_into, year_sel_arg};
 use crate::convert::{float_values, repr};
 use crate::lfq::LfqData;
 use crate::{core_error, invalid};
@@ -170,18 +170,7 @@ pub(crate) fn catch_curve_boot<'py>(
             ))),
         })
         .transpose()?;
-    let year_sel = match year_sel.filter(|y| !y.is_none()) {
-        None => Vec::new(),
-        Some(y) => match y.extract::<i32>() {
-            Ok(year) => vec![year],
-            Err(_) => y.extract::<Vec<i32>>().map_err(|_| {
-                invalid(format!(
-                    "year_sel must be a year or a sequence of years (integers), got {}",
-                    repr(y)
-                ))
-            })?,
-        },
-    };
+    let year_sel = year_sel_arg(year_sel)?;
     let options = CatchCurveBootOptions {
         cumulative,
         calc_ogive,
