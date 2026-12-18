@@ -67,6 +67,8 @@ __all__ = [
     "lfq_resample",
     "m_empirical",
     "powell_wetherall",
+    "predict_mod_thomp_bell",
+    "predict_mod_ypr",
     "read_measurements_csv",
     "read_measurements_csv_text",
     "restructure",

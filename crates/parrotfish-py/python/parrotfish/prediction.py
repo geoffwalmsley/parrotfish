@@ -36,8 +36,6 @@ __all__ = [
     "predict_mod_ypr",
 ]
 
-Values = npt.NDArray[np.float64]
-
 
 class YprParam(TypedDict, total=False):
     """``param`` of :func:`predict_mod_ypr`, by TropFishR's names. ``K`` and ``M`` are
@@ -126,30 +124,30 @@ class YprRun(TypedDict):
     """A run of :func:`predict_mod_ypr`, for one length or age at first capture: a column
     per name, one value per fishing mortality; ``None`` for a column R's data frame lacks."""
 
-    FM: Values
-    E: Values
-    Ty: Values | None
-    Ly: Values | None
-    Wy: Values | None
-    Y_R_rel: Values
-    B_R_rel: Values
-    Y_R: Values | None
-    B_R: Values | None
-    B_R_percent: Values | None
+    FM: npt.NDArray[np.float64]
+    E: npt.NDArray[np.float64]
+    Ty: npt.NDArray[np.float64] | None
+    Ly: npt.NDArray[np.float64] | None
+    Wy: npt.NDArray[np.float64] | None
+    Y_R_rel: npt.NDArray[np.float64]
+    B_R_rel: npt.NDArray[np.float64]
+    Y_R: npt.NDArray[np.float64] | None
+    B_R: npt.NDArray[np.float64] | None
+    B_R_percent: npt.NDArray[np.float64] | None
 
 
 class YprRefPoints(TypedDict):
     """R's ``df_Es`` of :func:`predict_mod_ypr`: a column per name, a row per run."""
 
-    Lc: Values
-    tc: Values
-    F01: Values
-    Fmax: Values
-    F05: Values | None
+    Lc: npt.NDArray[np.float64]
+    tc: npt.NDArray[np.float64]
+    F01: npt.NDArray[np.float64]
+    Fmax: npt.NDArray[np.float64]
+    F05: npt.NDArray[np.float64] | None
     """``None`` where R has no biomass (no ``Winf``)."""
-    E01: Values
-    Emax: Values
-    E05: Values | None
+    E01: npt.NDArray[np.float64]
+    Emax: npt.NDArray[np.float64]
+    E05: npt.NDArray[np.float64] | None
 
 
 class YprCurrents(TypedDict):
@@ -168,11 +166,11 @@ class YprCurrents(TypedDict):
 class PredictModYpr(TypedDict):
     """What :func:`predict_mod_ypr` returns: what R's ``predict_mod`` adds to ``param``."""
 
-    FM_change: Values
+    FM_change: npt.NDArray[np.float64]
     """The fishing mortalities used (from ``E_change``, or the default)."""
-    Lc: Values
+    Lc: npt.NDArray[np.float64]
     """The lengths at first capture of the runs."""
-    tc: Values
+    tc: npt.NDArray[np.float64]
     """The ages at first capture of the runs."""
     list_Lc_runs: list[YprRun]
     """A run per length or age at first capture."""
@@ -189,7 +187,7 @@ class ThompBellCurrents(TypedDict):
     curr_Lc: float
     curr_tc: float
     curr_E: float
-    curr_F: Values
+    curr_F: npt.NDArray[np.float64]
     """``M curr_E / (1 - curr_E)``, one per value of ``M``."""
     curr_C: float
     curr_Y: float
@@ -202,14 +200,14 @@ class ThompBellCurrents(TypedDict):
 class ThompBellRefPoints(TypedDict):
     """R's ``df_Es`` of the grid: a column per name, a row per length at first capture."""
 
-    Lc: Values
-    tc: Values
-    F01: Values
-    Fmax: Values
-    F05: Values
-    E01: Values
-    Emax: Values
-    E05: Values
+    Lc: npt.NDArray[np.float64]
+    tc: npt.NDArray[np.float64]
+    F01: npt.NDArray[np.float64]
+    Fmax: npt.NDArray[np.float64]
+    F05: npt.NDArray[np.float64]
+    E01: npt.NDArray[np.float64]
+    Emax: npt.NDArray[np.float64]
+    E05: npt.NDArray[np.float64]
 
 
 class PredictModThompBellGrid(TypedDict):
@@ -217,14 +215,14 @@ class PredictModThompBellGrid(TypedDict):
     matrices have a row per fishing mortality and a column per length at first capture."""
 
     branch: Literal["grid"]
-    FM_change: Values
-    E_change: Values
-    Lc_change: Values | None
-    tc_change: Values | None
-    Lc: Values
+    FM_change: npt.NDArray[np.float64]
+    E_change: npt.NDArray[np.float64]
+    Lc_change: npt.NDArray[np.float64] | None
+    tc_change: npt.NDArray[np.float64] | None
+    Lc: npt.NDArray[np.float64]
     """The lengths at first capture of the matrices' columns (their names in R)."""
-    Lt: Values
-    sel: Values
+    Lt: npt.NDArray[np.float64]
+    sel: npt.NDArray[np.float64]
     mat_FM_Lc_com_C: npt.NDArray[np.float64]
     mat_FM_Lc_com_Y: npt.NDArray[np.float64]
     mat_FM_Lc_com_V: npt.NDArray[np.float64]
@@ -235,35 +233,32 @@ class PredictModThompBellGrid(TypedDict):
     currents: ThompBellCurrents | None
 
 
-ThompBellFmRefPoints = TypedDict(
-    "ThompBellFmRefPoints",
-    {
-        "Lc": float | None,
-        "tc": float | None,
-        "F01": float,
-        "Fmax": float,
-        "F05": float,
-        "F04": float,
-        "E01": float,
-        "Emax": float,
-        "E05": float,
-        "E04": float,
-        "YPR_F01": float,
-        "YPR_Fmax": float,
-        "YPR_F05": float,
-        "YPR_F04": float,
-        "BPR_F01": float,
-        "BPR_Fmax": float,
-        "BPR_F05": float,
-        "BPR_F04": float,
-        "SPR_F01": float,
-        "SPR_Fmax": float,
-        "SPR_F05": float,
-        "SPR_F04": float,
-    },
-)
-"""R's ``df_Es`` with ``FM_change`` only: a single row. ``Lc`` and ``tc`` are ``None`` where R's
-data frame lacks them; NaN is R's ``NA``."""
+class ThompBellFmRefPoints(TypedDict):
+    """R's ``df_Es`` with ``FM_change`` only: a single row. ``Lc`` and ``tc`` are ``None`` where R's
+    data frame lacks them; NaN is R's ``NA``."""
+
+    Lc: float | None
+    tc: float | None
+    F01: float
+    Fmax: float
+    F05: float
+    F04: float
+    E01: float
+    Emax: float
+    E05: float
+    E04: float
+    YPR_F01: float
+    YPR_Fmax: float
+    YPR_F05: float
+    YPR_F04: float
+    BPR_F01: float
+    BPR_Fmax: float
+    BPR_F05: float
+    BPR_F04: float
+    SPR_F01: float
+    SPR_Fmax: float
+    SPR_F05: float
+    SPR_F04: float
 
 
 class PredictModThompBellFm(TypedDict):
@@ -271,15 +266,15 @@ class PredictModThompBellFm(TypedDict):
     totals of each fishing mortality, the reference points and the current state."""
 
     branch: Literal["FM_change"]
-    FM_change: Values
-    E_change: Values
-    totC: Values
-    totY: Values
-    totV: Values
-    meanB: Values
-    meanSSB: Values | None
+    FM_change: npt.NDArray[np.float64]
+    E_change: npt.NDArray[np.float64]
+    totC: npt.NDArray[np.float64]
+    totY: npt.NDArray[np.float64]
+    totV: npt.NDArray[np.float64]
+    meanB: npt.NDArray[np.float64]
+    meanSSB: npt.NDArray[np.float64] | None
     """For length data; ``None`` for age data."""
-    SPR: Values | None
+    SPR: npt.NDArray[np.float64] | None
     """For length data; ``None`` for age data."""
     df_Es: ThompBellFmRefPoints
     spr_spline_error: str | None
