@@ -5,6 +5,7 @@
 //! `param` is an object by R's names; `sList` is taken as `selectOgive` takes it
 //! (`selectivity::s_list_arg`), an object of one entry being R's list of length 1,
 //! the knife edge; the results are converted in `ypr_object`, `grid_object` and `fm_object`.
+//! `predictModBoot`, `predict_mod` with `boot`, is in [`boot`].
 
 use js_sys::{Array, Object};
 use parrotfish_core::prediction::{
@@ -19,6 +20,8 @@ use crate::error::{core_error, invalid_argument};
 use crate::mortality::{OwnedAges, ages_arg};
 use crate::selectivity::s_list_arg;
 use crate::vpa::lw_unit_arg;
+
+pub mod boot;
 
 #[wasm_bindgen]
 extern "C" {
@@ -577,7 +580,7 @@ fn fm_object(fm: &ThompBellFm) -> JsValue {
 }
 
 /// Beverton and Holt's yield per recruit: TropFishR's `predict_mod(param, type = "ypr", ...)`,
-/// ported in `parrotfish_core::prediction::predict_mod_ypr` (not `boot`, or the plot).
+/// ported in `parrotfish_core::prediction::predict_mod_ypr` (not the plot; with `boot`, `predictModBoot`).
 ///
 /// `param` is `{ K, M, Linf, Winf, t0, a, b, tr, Lr, tc, Lc, midLengths }` (`YprParam`, R's
 /// names; `K` and `M` required; `C`, `ts`, `tAnchor` and `phiL` ignored). `options` is `{
@@ -599,7 +602,7 @@ pub fn predict_mod_ypr(
 }
 
 /// Thompson and Bell's model: TropFishR's `predict_mod(param, type = "ThompBell", ...)`, ported
-/// in `parrotfish_core::prediction::predict_mod_thomp_bell` (not `boot`, or the plot).
+/// in `parrotfish_core::prediction::predict_mod_thomp_bell` (not the plot; with `boot`, `predictModBoot`).
 ///
 /// `param` is the stock (`StockParam`, R's names): `age` (numbers or strings such as `"7+"`)
 /// or `midLengths`, `meanWeight`, `meanValue`, `FM`, `Z`, `M`, `Linf`, `K`, `t0`, `tc`, `Lc`,

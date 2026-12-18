@@ -29,6 +29,7 @@ import {
   lfqRestructure,
   mEmpirical,
   powellWetherall,
+  predictModBoot,
   predictModThompBell,
   predictModYpr,
   readMeasurementsCsv,
@@ -60,6 +61,9 @@ import {
   type GaBoot,
   type GaBootProgress,
   type CurveFit,
+  type PredictModBoot,
+  type PredictModBootOptions,
+  type PredictModBootSkip,
   type PredictModThompBell,
   type PredictModYpr,
   type StockParam,
@@ -752,5 +756,28 @@ predictModThompBell({ age: ["0", "1", "2+"], meanWeight: [1, 2, 3], FM: 0.5, M: 
 // @ts-expect-error: ageUnit is year or month
 predictModThompBell(stock, { ageUnit: "week" });
 const predictKinds: ParrotfishErrorKind[] = ["YprNoReferencePoint", "ThompBellGridWithAges", "StockSimPlusGroup", "SmoothSplineTooFewUniqueX"];
+// predict_mod with boot: the selection of catchCurveBoot, or FMvecVPA of vpaBoot
+const pmBootOptions: PredictModBootOptions = {
+  type: "ThompBell",
+  FMChange: [0, 0.5, 1],
+  natMort: "M",
+  a: 0.0001,
+  b: 3,
+  Lmat: 7,
+  wmat: 2,
+  stockSize1: 1000,
+  binSize: 2,
+  CI: 90,
+};
+const pmBoot: PredictModBoot = predictModBoot(lfq, boot, pmBootOptions);
+const pmBootSkip: PredictModBootSkip | null = pmBoot.skip[0];
+const pmBootSpr: Float64Array | undefined = pmBoot.SPR;
+const pmBootF01Median: number | undefined = pmBoot.median.F01;
+const pmBootTotY: Float64Array | null = pmBoot.totY[0];
+predictModBoot(lfq, { ...boot, FMvecVPA: vBoot.FMvecVPA }, { ...pmBootOptions, bootSel: "VPA", natMort: [0.5] });
+// @ts-expect-error: type is required
+predictModBoot(lfq, boot, { FMChange: [0, 1], natMort: "M" });
+const pmBootKinds: ParrotfishErrorKind[] = ["PredictModBootNoFmChange", "PredictModBootMissingLinf", "ApproxTooFewValues"];
 
 export { yprFmax, yprF05, yprLy, yprRel, yprCurrent, tbGridY, tbFmF04, tbSplineError, tbCurrF, predictKinds };
+export { pmBootSkip, pmBootSpr, pmBootF01Median, pmBootTotY, pmBootKinds };
