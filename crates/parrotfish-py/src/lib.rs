@@ -76,6 +76,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(vpa::raise::lfq_raise, m)?)?;
     m.add_function(wrap_pyfunction!(prediction::predict_mod_ypr, m)?)?;
     m.add_function(wrap_pyfunction!(prediction::predict_mod_thomp_bell, m)?)?;
+    m.add_function(wrap_pyfunction!(prediction::boot::predict_mod_boot, m)?)?;
     m.add_function(wrap_pyfunction!(boot::boot_uni_summary, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::restructure, m)?)?;
     m.add_function(wrap_pyfunction!(elefan::fit_curves, m)?)?;

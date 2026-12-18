@@ -35,6 +35,8 @@
 //! - `predictModYpr(param, options)` and `predictModThompBell(param, options)`
 //!   ([`prediction::predict_mod_ypr`], [`prediction::predict_mod_thomp_bell`]): `predict_mod`,
 //!   Beverton and Holt's yield per recruit and Thompson and Bell's model.
+//! - `predictModBoot(lfq, boot, options)` ([`prediction::boot::predict_mod_boot`]):
+//!   `predict_mod` with `boot`, either model on each resample of a bootstrapped assessment.
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -1230,6 +1232,94 @@ export interface VpaBoot {
   warnings: string[];
 }
 
+/** Options of `predictModBoot`: the arguments of TropFishR's `predict_mod` with `boot`, and the elements of `param` it reads, with R's defaults. */
+export interface PredictModBootOptions {
+  /** `type`: the prediction model. Required. */
+  type: "ypr" | "ThompBell";
+  /** `FM_change`: the fishing mortalities. Required, as R stops without it. */
+  FMChange?: NumberOrValues | null;
+  /** `natMort`: the natural mortality of each resample, the name of a `bootRaw` column (R's) or a value per resample. Required, as R stops without it. */
+  natMort?: string | Float64Array | readonly (number | null | undefined)[] | null;
+  /** `bootSel`: the selection of each resample, the ogive of `bootRaw`'s `L50` and `L75` with its `FM` (`"catchCurve"`, the default), or `boot.FMvecVPA` (`"VPA"`, Thompson and Bell only). R's prefixes too. */
+  bootSel?: "catchCurve" | "VPA";
+  /** `a` of the length-weight relationship `W = a L^b` (R: `param$par$a` or `param$a`), in kg (or g with `LWUnit: "g"`). Thompson and Bell needs it. */
+  a?: number | null;
+  /** `b` of the length-weight relationship. */
+  b?: number | null;
+  /** `Lmat`: with `wmat`, Thompson and Bell's spawning stock biomass, the SPR and `F04`. */
+  Lmat?: number | null;
+  /** `wmat`: the width of the maturity ogive. */
+  wmat?: number | null;
+  /** `Lr`: the length at recruitment; ypr needs it or `tr`. */
+  Lr?: number | null;
+  /** `tr`: the age at recruitment. */
+  tr?: number | null;
+  /** `stock_size_1`: the number in the first class, for Thompson and Bell. Default (`null`, `NaN`): 1000. */
+  stockSize1?: number | null;
+  /** `age_unit`. Default `"year"`. */
+  ageUnit?: "year" | "month";
+  /** `plus_group`, counted from 1 as R's row index. */
+  plusGroup?: number | null;
+  /** `LW_unit`. Default `"kg"`. */
+  LWUnit?: "kg" | "g";
+  /** `binSize`: the mid-lengths of `lfqModify(lfq, { binSize })` instead of `lfq`'s (not with `"VPA"`). Default `null` (R's `NA`). */
+  binSize?: number | null;
+  /** `CI`: the confidence level of the intervals, in percent. Default 95. */
+  CI?: number;
+}
+
+/** Why `predictModBoot` skipped a resample, R's text. */
+export type PredictModBootSkip =
+  | "FM not available or <= 0"
+  | "M not available"
+  | "prediction model failed"
+  | "selectivity not available or invalid"
+  | "VPA estimates not available";
+
+/** The names of the columns `predictModBoot` adds to `bootRaw`. */
+export type PredictModBootColumn = "SPR" | "F01" | "Fmax" | "F05" | "F04" | "FF01" | "FFmax" | "FF05" | "FF04";
+
+/** What `predictModBoot` returns: what TropFishR's `predict_mod(boot = )` adds to the boot object (the `bootRaw` columns, their `maxDen`, `median` and `CI`, and `misc`), and R's warnings. */
+export interface PredictModBoot {
+  /** `bootRaw$SPR`: each resample's spawning potential ratio at its current fishing mortality; Thompson and Bell with `Lmat` and `wmat` only. */
+  SPR?: Float64Array;
+  /** `bootRaw$F01`; `NaN` where skipped. */
+  F01: Float64Array;
+  Fmax: Float64Array;
+  /** `NaN` for ypr without `a` and `b`. */
+  F05: Float64Array;
+  /** As `SPR`. */
+  F04?: Float64Array;
+  /** `FMcurr / F01`. */
+  FF01: Float64Array;
+  FFmax: Float64Array;
+  FF05: Float64Array;
+  /** As `SPR`. */
+  FF04?: Float64Array;
+  /** The names of the added columns, in R's order. */
+  columns: PredictModBootColumn[];
+  /** `maxDen` of each added column: the mode of the kernel density. */
+  maxDen: Partial<Record<PredictModBootColumn, number>>;
+  /** `median`. */
+  median: Partial<Record<PredictModBootColumn, number>>;
+  /** `CI`: `[lo, up]`. */
+  CI: Partial<Record<PredictModBootColumn, [number, number]>>;
+  /** Each resample's current fishing mortality (its `FM`, or the largest finite fishing mortality at length of its VPA); `NaN` when skipped before it was set. */
+  FMcurr: Float64Array;
+  /** Why each resample was skipped (R warns how many), or `null`. */
+  skip: (PredictModBootSkip | null)[];
+  /** `misc$FM_change`: the fishing mortalities of the last resample not skipped; `null` (R's `NULL`) when every one was. */
+  FM_change: Float64Array | null;
+  /** `misc$totY`: each resample's yield at each fishing mortality; `null` where skipped. */
+  totY: (Float64Array | null)[];
+  /** `misc$meanB`: each resample's biomass at each fishing mortality; `null` where skipped. */
+  meanB: (Float64Array | null)[];
+  /** `misc$predType`. */
+  predType: "ypr" | "ThompBell";
+  /** R's warnings, word for word and in R's order: `approx()`'s collapsed ties, the skipped resamples. */
+  warnings: string[];
+}
+
 /** Options of `elefanGaBoot`: the arguments of TropFishR's `ELEFAN_GA_boot`, with its defaults. */
 export interface ElefanGaBootOptions extends Omit<ElefanGaOptions, "progress"> {
   /** `popSize`: default 60. */
@@ -1452,6 +1542,11 @@ export interface BootObject {
   seed?: Float64Array | readonly number[];
   /** Each resample's score (`bootSummary`). */
   RnMax?: Float64Array | readonly (number | null | undefined)[];
+  /** R's `misc$FMvecVPA`, each resample's fishing mortality at length as `vpaBoot` returns it, `null` where it has none (`predictModBoot` with `bootSel: "VPA"`). */
+  FMvecVPA?: readonly ({
+    midLengths: Float64Array | readonly (number | null | undefined)[];
+    FM: Float64Array | readonly (number | null | undefined)[];
+  } | null)[] | null;
 }
 
 /** Options of `bootSummary`: its arguments, with `ELEFAN_GA_boot`'s defaults. */
@@ -1891,9 +1986,16 @@ export type PredictModThompBell = PredictModThompBellGrid | PredictModThompBellF
  * `"InvalidArgument"` for a JavaScript argument of the wrong type or out of range.
  */
 export type ParrotfishErrorKind =
+  | "ApproxTooFewValues"
   | "InvalidArgument"
   | "Csv"
   | "EmptyData"
+  | "PredictModBootColumnLength"
+  | "PredictModBootMissingLengthWeight"
+  | "PredictModBootMissingLinf"
+  | "PredictModBootMissingRecruitment"
+  | "PredictModBootNoFmChange"
+  | "PredictModBootVpaWithYpr"
   | "ShapeMismatch"
   | "InvalidMidLength"
   | "InvalidCount"
