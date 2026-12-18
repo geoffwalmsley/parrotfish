@@ -16,9 +16,11 @@ from typing import Literal, TypedDict
 import numpy as np
 import numpy.typing as npt
 
-from parrotfish._core import predict_mod_thomp_bell, predict_mod_ypr
+from parrotfish._core import predict_mod_boot, predict_mod_thomp_bell, predict_mod_ypr
 
 __all__ = [
+    "PredictModBoot",
+    "PredictModBootMaturity",
     "PredictModThompBell",
     "PredictModThompBellFm",
     "PredictModThompBellGrid",
@@ -32,6 +34,7 @@ __all__ = [
     "YprParam",
     "YprRefPoints",
     "YprRun",
+    "predict_mod_boot",
     "predict_mod_thomp_bell",
     "predict_mod_ypr",
 ]
@@ -285,3 +288,71 @@ class PredictModThompBellFm(TypedDict):
 
 PredictModThompBell = PredictModThompBellGrid | PredictModThompBellFm
 """What :func:`predict_mod_thomp_bell` returns: ``branch`` says which of R's two lists."""
+
+
+class PredictModBootMaturity(TypedDict, total=False):
+    """The columns :func:`predict_mod_boot` adds only for Thompson and Bell with ``Lmat`` and
+    ``wmat`` (R drops them otherwise), a value per resample, NaN where skipped."""
+
+    SPR: npt.NDArray[np.float64]
+    """The spawning potential ratio at the current fishing mortality (``approx()``); NaN
+    outside ``FM_change``."""
+    F04: npt.NDArray[np.float64]
+    """The fishing mortality at an SPR of 0.4."""
+    FF04: npt.NDArray[np.float64]
+    """``FMcurr / F04``."""
+
+
+class PredictModBoot(PredictModBootMaturity):
+    """What :func:`predict_mod_boot` returns: what TropFishR's ``predict_mod(boot = )`` adds to
+    the boot object (the ``bootRaw`` columns, their ``maxDen``, ``median`` and ``CI``, and
+    ``misc``), and R's warnings."""
+
+    F01: npt.NDArray[np.float64]
+    """Each resample's ``F01`` (``bootRaw$F01``); NaN where skipped."""
+    Fmax: npt.NDArray[np.float64]
+    """Each resample's ``Fmax``."""
+    F05: npt.NDArray[np.float64]
+    """Each resample's ``F05``; NaN for ypr without ``a`` and ``b``."""
+    FF01: npt.NDArray[np.float64]
+    """``FMcurr / F01``."""
+    FFmax: npt.NDArray[np.float64]
+    """``FMcurr / Fmax``."""
+    FF05: npt.NDArray[np.float64]
+    """``FMcurr / F05``."""
+    columns: list[str]
+    """The names of the columns added to ``bootRaw``, in R's order."""
+    max_den: dict[str, float]
+    """R's ``maxDen`` of each column: the mode of the kernel density."""
+    median: dict[str, float]
+    """R's ``median`` of each."""
+    ci: dict[str, tuple[float, float]]
+    """R's ``CI`` of each, ``(lo, up)``."""
+    FMcurr: npt.NDArray[np.float64]
+    """Each resample's current fishing mortality (its ``FM``, or the largest finite fishing
+    mortality at length of its VPA); NaN when skipped before it was set."""
+    skip: list[
+        Literal[
+            "FM not available or <= 0",
+            "M not available",
+            "prediction model failed",
+            "selectivity not available or invalid",
+            "VPA estimates not available",
+        ]
+        | None
+    ]
+    """Why each resample was skipped (R's warning counts them), or ``None``."""
+    FM_change: npt.NDArray[np.float64] | None
+    """R's ``misc$FM_change``: the fishing mortalities of the last resample not skipped;
+    ``None`` (R's ``NULL``) when every one was."""
+    totY: list[npt.NDArray[np.float64] | None]
+    """R's ``misc$totY``: each resample's yield at each fishing mortality (Thompson and Bell's
+    ``totY``, ypr's ``Y_R``, or ``Y_R.rel`` without ``a`` and ``b``); ``None`` where skipped."""
+    meanB: list[npt.NDArray[np.float64] | None]
+    """R's ``misc$meanB``: each resample's biomass (``meanB``, ``B_R`` or ``B_R.rel``)."""
+    predType: Literal["ypr", "ThompBell"]
+    """R's ``misc$predType``."""
+    warnings: list[str]
+    """R's warnings, word for word and in R's order: ``approx()``'s ``"collapsing to unique 'x'
+    values"`` for each resample whose fishing mortalities it collapsed, then how many
+    resamples were skipped."""

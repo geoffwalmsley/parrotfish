@@ -36,6 +36,7 @@ from parrotfish.mortality import (
     ZBevertonHoltAge,
 )
 from parrotfish.prediction import (
+    PredictModBoot,
     PredictModThompBell,
     PredictModYpr,
     StockParam,
@@ -67,6 +68,7 @@ __all__ = [
     "lfq_resample",
     "m_empirical",
     "powell_wetherall",
+    "predict_mod_boot",
     "predict_mod_thomp_bell",
     "predict_mod_ypr",
     "read_measurements_csv",
@@ -362,6 +364,27 @@ def predict_mod_thomp_bell(
     plus_group: int | None = None,
     LW_unit: Literal["kg", "g"] = "kg",
 ) -> PredictModThompBell: ...
+def predict_mod_boot(
+    lfq: LfqData,
+    boot: Mapping[str, Any],
+    *,
+    type: Literal["ypr", "ThompBell"],
+    FM_change: float | npt.ArrayLike | None = None,
+    nat_mort: str | npt.ArrayLike | None = None,
+    boot_sel: Literal["catchCurve", "VPA"] = "catchCurve",
+    a: float | None = None,
+    b: float | None = None,
+    Lmat: float | None = None,
+    wmat: float | None = None,
+    Lr: float | None = None,
+    tr: float | None = None,
+    stock_size_1: float | None = None,
+    age_unit: Literal["year", "month"] = "year",
+    plus_group: int | None = None,
+    LW_unit: Literal["kg", "g"] = "kg",
+    bin_size: float | None = None,
+    ci: float = 95.0,
+) -> PredictModBoot: ...
 def vpa_age(
     data: Mapping[str, Any],
     par: VpaPar | Mapping[str, Any],

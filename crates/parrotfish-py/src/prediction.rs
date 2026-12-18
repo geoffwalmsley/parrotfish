@@ -6,6 +6,7 @@
 //! snake case); `s_list` is taken as `select_ogive` takes it
 //! ([`crate::selectivity::s_list_arg`]), a mapping of one entry being R's list of length 1,
 //! the knife edge; the results are converted in [`ypr_dict`] and [`thomp_bell_dict`].
+//! `predict_mod_boot`, `predict_mod` with `boot`, is in [`boot`].
 
 use numpy::{PyArray1, PyArray2};
 use parrotfish_core::prediction::{
@@ -22,6 +23,8 @@ use crate::mortality::{OwnedAges, ages_arg, r_number};
 use crate::selectivity::s_list_arg;
 use crate::vpa::lw_unit_arg;
 use crate::{core_error, invalid};
+
+pub(crate) mod boot;
 
 /// The keys of `param` that `predict_mod(type = "ypr")` reads.
 const YPR_PARAMS: [&str; 12] = [
@@ -438,7 +441,7 @@ fn thomp_bell_dict<'py>(py: Python<'py>, result: &ThompBell) -> PyResult<Bound<'
 
 /// Beverton and Holt's yield per recruit: TropFishR's ``predict_mod(param, type = "ypr",
 /// FM_change, E_change, FM_relative, Lc_change, tc_change, s_list, curr.E, curr.Lc, Lmin,
-/// Lincr, LW_unit)``, without the plot. Not ported: ``boot``.
+/// Lincr, LW_unit)``, without the plot. With ``boot``: :func:`predict_mod_boot`.
 ///
 /// For each length or age at first capture (``param``'s ``Lc`` or ``tc``, then ``Lc_change``
 /// or ``tc_change``, converted into each other with the VBGF when ``Linf`` is given), the
@@ -545,7 +548,7 @@ pub(crate) fn predict_mod_ypr<'py>(
 
 /// Thompson and Bell's model: TropFishR's ``predict_mod(param, type = "ThompBell", FM_change,
 /// E_change, FM_relative, Lc_change, tc_change, s_list, stock_size_1, age_unit, curr.E,
-/// curr.Lc, plus_group, LW_unit)``, without the plot. Not ported: ``boot``.
+/// curr.Lc, plus_group, LW_unit)``, without the plot. With ``boot``: :func:`predict_mod_boot`.
 ///
 /// The catch, yield, value, biomass and spawning stock biomass of the stock (``stock_sim``)
 /// under each fishing mortality. With ``Lc_change`` or ``tc_change``, a grid of fishing
