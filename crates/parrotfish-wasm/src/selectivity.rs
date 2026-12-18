@@ -30,7 +30,7 @@ const S_LIST_KEYS: [&str; 8] = [
 /// `sList`: `{ selecType, Lc, L50, L75, meshSizes, select_p1, select_p2, tc }`, by R's names.
 /// A key left out or `null` is missing from R's list (`NULL`); `NaN` is R's `NA`. `tc`, which
 /// no curve reads, is ignored; any other key is an error.
-fn s_list_arg(value: &JsValue) -> Result<SelectivityParams, JsValue> {
+pub(crate) fn s_list_arg(value: &JsValue) -> Result<SelectivityParams, JsValue> {
     const WHAT: &str = "sList";
     convert::object(value, WHAT)?;
     convert::options(value, &S_LIST_KEYS, WHAT)?;

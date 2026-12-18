@@ -30,6 +30,9 @@
 //!   are raised to the landings first.
 //! - `lfqRaise(data, landings, options)` ([`vpa::raise::lfq_raise`]): `lfqRaise`, the sampled
 //!   numbers of fish raised to the total landings.
+//! - `predictModYpr(param, options)` and `predictModThompBell(param, options)`
+//!   ([`prediction::predict_mod_ypr`], [`prediction::predict_mod_thomp_bell`]): `predict_mod`,
+//!   Beverton and Holt's yield per recruit and Thompson and Bell's model.
 //! - `lfqRestructure(lfq, { ma, addlSqrt })` ([`elefan::restructure::lfq_restructure`]):
 //!   TropFishR's `lfqRestructure`.
 //! - `lfqFitCurves(lfq, par, options)` ([`elefan::fit_curves::lfq_fit_curves`]): the score of a
@@ -83,6 +86,7 @@ pub mod error;
 pub mod growth;
 pub mod lfq;
 pub mod mortality;
+pub mod prediction;
 pub mod selectivity;
 pub mod vpa;
 
@@ -1510,6 +1514,305 @@ export interface CatchCurveBoot {
   nonIntegerCatch: boolean;
 }
 
+/** A number, or one per class (`NaN`, `null` or `undefined` where missing). */
+export type NumberOrValues = number | Float64Array | readonly (number | null | undefined)[];
+
+/**
+ * `param` of `predictModYpr` (R: `param`), by TropFishR's names. `K` and `M` are required;
+ * left out or `null` is R's `NULL`, `NaN` is R's `NA`. `C`, `ts`, `tAnchor` and `phiL` are
+ * ignored, so the `par` of an ELEFAN fit can be passed with `M` added.
+ */
+export interface YprParam {
+  /** `K`: the growth coefficient, per year. */
+  K: number;
+  /** `M`: natural mortality, per year. */
+  M: number;
+  /** `Linf`: the asymptotic length. */
+  Linf?: number | null;
+  /** `Winf`: the asymptotic weight (`a * Linf^b` when `Linf`, `a` and `b` are given). */
+  Winf?: number | null;
+  /** `t0`: the age at length 0. */
+  t0?: number | null;
+  /** `a`: the length-weight relationship `W = a L^b`, in kg (or g with `LWUnit: "g"`). */
+  a?: number | null;
+  /** `b`: the length-weight relationship's exponent. */
+  b?: number | null;
+  /** `tr`: the age at recruitment. */
+  tr?: number | null;
+  /** `Lr`: the length at recruitment. */
+  Lr?: number | null;
+  /** `tc`: an age at first capture, before those of `tcChange`. */
+  tc?: number | null;
+  /** `Lc`: a length at first capture, before those of `LcChange`. */
+  Lc?: number | null;
+  /** `midLengths`: the length classes of the selection ogive. */
+  midLengths?: NumberOrValues | null;
+  C?: number | null;
+  ts?: number | null;
+  tAnchor?: number | null;
+  phiL?: number | null;
+}
+
+/** The options both `predictModYpr` and `predictModThompBell` take: R's, with its defaults. */
+export interface PredictModOptions {
+  /** `FM_change`: the fishing mortalities. Default (with `EChange` too): `seq(0, 10, 0.1)`. */
+  FMChange?: NumberOrValues | null;
+  /**
+   * `E_change`: exploitation rates, used without `FMChange`: those above 0.9 are dropped and the
+   * others turned into `FM = E M / (1 - E)`. A single rate is not used, as in R.
+   */
+  EChange?: NumberOrValues | null;
+  /** `FM_relative`: factors of `param`'s `FM` (`predictModYpr` throws, as R stops). Default `false`. */
+  FMRelative?: boolean;
+  /** `Lc_change`: lengths at first capture. */
+  LcChange?: NumberOrValues | null;
+  /** `tc_change`: ages at first capture. */
+  tcChange?: NumberOrValues | null;
+  /**
+   * `s_list`: the selection ogive, as `selectOgive` takes it. Left out, `null` (R's `NA`) or an
+   * object of one entry (R's list of length 1, such as `{ selecType: "trawl_ogive" }`) is
+   * knife-edge selection, as in R.
+   */
+  sList?: SelectivityList | Partial<SelectivityList> | null;
+  /** `curr.E`: the current exploitation rate. */
+  currE?: number | null;
+  /** `curr.Lc`: the current length at first capture. */
+  currLc?: number | null;
+  /** `LW_unit`: the unit of the weight in the length-weight relationship. Default `"kg"`. */
+  LWUnit?: "kg" | "g";
+}
+
+/** Options of `predictModYpr`. */
+export interface PredictModYprOptions extends PredictModOptions {
+  /** `Lmin`: without `midLengths`, the ogive's length classes start here. Default 1. */
+  lmin?: number | null;
+  /** `Lincr`: and go up by this to `Linf * 0.98`. Default 2. */
+  lincr?: number | null;
+}
+
+/** A run of `predictModYpr`: a column per name, one value per fishing mortality; `null` for a column R's data frame lacks. */
+export interface YprRun {
+  FM: Float64Array;
+  E: Float64Array;
+  Ty: Float64Array | null;
+  Ly: Float64Array | null;
+  Wy: Float64Array | null;
+  /** `Y_R.rel`. */
+  Y_RRel: Float64Array;
+  /** `B_R.rel`. */
+  B_RRel: Float64Array;
+  Y_R: Float64Array | null;
+  B_R: Float64Array | null;
+  /** `B_R.percent`. */
+  B_RPercent: Float64Array | null;
+}
+
+/** `df_Es` of `predictModYpr`: a column per name, a row per run. */
+export interface YprRefPoints {
+  Lc: Float64Array;
+  tc: Float64Array;
+  F01: Float64Array;
+  Fmax: Float64Array;
+  /** `null` where R has no biomass (no `Winf`). */
+  F05: Float64Array | null;
+  E01: Float64Array;
+  Emax: Float64Array;
+  E05: Float64Array | null;
+}
+
+/** `currents` of `predictModYpr` (R: `curr.Lc`, ..., `curr.BPR.rel`). */
+export interface YprCurrents {
+  currLc: number;
+  currTc: number;
+  currE: number;
+  currF: number;
+  currYPR: number;
+  currYPRRel: number;
+  currBPR: number;
+  currBPRRel: number;
+}
+
+/** What `predictModYpr` returns: what R's `predict_mod` adds to `param`. */
+export interface PredictModYpr {
+  /** The fishing mortalities used (from `EChange`, or the default). */
+  FM_change: Float64Array;
+  /** The lengths at first capture of the runs. */
+  Lc: Float64Array;
+  /** The ages at first capture of the runs. */
+  tc: Float64Array;
+  /** A run per length or age at first capture. */
+  list_Lc_runs: YprRun[];
+  /** The reference points of each run. */
+  df_Es: YprRefPoints;
+  /** The current state, with `currE` and `currLc`. */
+  currents: YprCurrents | null;
+}
+
+/** `param$par` of `predictModThompBell`: read before `param`'s elements. */
+export interface StockPar {
+  FM?: NumberOrValues | null;
+  Z?: NumberOrValues | null;
+  M?: NumberOrValues | null;
+  Linf?: number | null;
+  K?: number | null;
+  t0?: number | null;
+  tc?: number | null;
+  Lc?: number | null;
+  Lmat?: number | null;
+  wmat?: number | null;
+  a?: number | null;
+  b?: number | null;
+}
+
+/**
+ * `param` of `predictModThompBell`: the stock, by TropFishR's names. One of `age` and
+ * `midLengths` is required; left out or `null` is R's `NULL`, `NaN` is R's `NA`.
+ */
+export interface StockParam {
+  /** `age`: the age classes, numbers or strings such as `"7+"` (the text up to a `+`). */
+  age?: Float64Array | readonly (number | null | undefined)[] | readonly string[] | null;
+  /** `midLengths`: the mid-lengths of the length classes. */
+  midLengths?: NumberOrValues | null;
+  /** `meanWeight`: the mean weight of each age class. */
+  meanWeight?: NumberOrValues | null;
+  /** `meanValue`: the value per weight of each class. */
+  meanValue?: NumberOrValues | null;
+  /** `FM`: the fishing mortality of each class. */
+  FM?: NumberOrValues | null;
+  /** `Z`: the total mortality of each class, read when `M` is missing. */
+  Z?: NumberOrValues | null;
+  /** `M`: natural mortality, one value or one per class. */
+  M?: NumberOrValues | null;
+  Linf?: number | null;
+  K?: number | null;
+  t0?: number | null;
+  /** `tc`: an age at first capture, before those of `tcChange`. */
+  tc?: number | null;
+  /** `Lc`: a length at first capture, before those of `LcChange`. */
+  Lc?: number | null;
+  /** `Lmat`: the length at 50% maturity. */
+  Lmat?: number | null;
+  /** `wmat`: the width of the maturity ogive (`L75 - L25`). */
+  wmat?: number | null;
+  a?: number | null;
+  b?: number | null;
+  /** `par`: R's `param$par`. */
+  par?: StockPar | null;
+  C?: number | null;
+  ts?: number | null;
+  tAnchor?: number | null;
+  phiL?: number | null;
+}
+
+/** Options of `predictModThompBell`. */
+export interface PredictModThompBellOptions extends PredictModOptions {
+  /** `stock_size_1`: the number in the first class. Default (`null`, `NaN`): 1000. */
+  stockSize1?: number | null;
+  /** `age_unit`: the unit of the ages, for age data. Default `"year"`. */
+  ageUnit?: "year" | "month";
+  /** `plus_group`: for age data, the age class to turn into a plus group, counted from 1 as R's row index. */
+  plusGroup?: number | null;
+}
+
+/** `currents` of `predictModThompBell`: R's data frame has a row per value of `currF`, the other columns repeated. */
+export interface ThompBellCurrents {
+  currLc: number;
+  currTc: number;
+  currE: number;
+  /** `curr.F`: `M currE / (1 - currE)`, one per value of `M`. */
+  currF: Float64Array;
+  currC: number;
+  currY: number;
+  currV: number;
+  currB: number;
+  currSSB: number;
+  currSPR: number;
+}
+
+/** `df_Es` of the grid: a column per name, a row per length at first capture. */
+export interface ThompBellRefPoints {
+  Lc: Float64Array;
+  tc: Float64Array;
+  F01: Float64Array;
+  Fmax: Float64Array;
+  F05: Float64Array;
+  E01: Float64Array;
+  Emax: Float64Array;
+  E05: Float64Array;
+}
+
+/**
+ * What `predictModThompBell` returns with `LcChange` or `tcChange`. The matrices have a row per
+ * fishing mortality and a column per length at first capture (R: `mat_FM_Lc_com.C`, ...).
+ */
+export interface PredictModThompBellGrid {
+  branch: "grid";
+  FM_change: Float64Array;
+  E_change: Float64Array;
+  Lc_change: Float64Array | null;
+  tc_change: Float64Array | null;
+  /** The lengths at first capture of the matrices' columns (their names in R). */
+  Lc: Float64Array;
+  Lt: Float64Array;
+  sel: Float64Array;
+  mat_FM_Lc_comC: Matrix;
+  mat_FM_Lc_comY: Matrix;
+  mat_FM_Lc_comV: Matrix;
+  mat_FM_Lc_comB: Matrix;
+  mat_FM_Lc_comSSB: Matrix;
+  mat_FM_Lc_comSPR: Matrix;
+  df_Es: ThompBellRefPoints;
+  currents: ThompBellCurrents | null;
+}
+
+/** `df_Es` with `FMChange` only: a single row. `Lc` and `tc` are `null` where R's data frame lacks them; `NaN` is R's `NA`. */
+export interface ThompBellFmRefPoints {
+  Lc: number | null;
+  tc: number | null;
+  F01: number;
+  Fmax: number;
+  F05: number;
+  F04: number;
+  E01: number;
+  Emax: number;
+  E05: number;
+  E04: number;
+  YPR_F01: number;
+  YPR_Fmax: number;
+  YPR_F05: number;
+  YPR_F04: number;
+  BPR_F01: number;
+  BPR_Fmax: number;
+  BPR_F05: number;
+  BPR_F04: number;
+  SPR_F01: number;
+  SPR_Fmax: number;
+  SPR_F05: number;
+  SPR_F04: number;
+}
+
+/** What `predictModThompBell` returns without `LcChange` or `tcChange`: the totals of each fishing mortality. */
+export interface PredictModThompBellFm {
+  branch: "FM_change";
+  FM_change: Float64Array;
+  E_change: Float64Array;
+  totC: Float64Array;
+  totY: Float64Array;
+  totV: Float64Array;
+  meanB: Float64Array;
+  /** For length data; `null` for age data. */
+  meanSSB: Float64Array | null;
+  /** For length data; `null` for age data. */
+  SPR: Float64Array | null;
+  df_Es: ThompBellFmRefPoints;
+  /** The message of the error R's `try()` keeps from the spline of the SPR (R's `SPR_F*` then `NaN` here), or `null`. */
+  sprSplineError: string | null;
+  currents: ThompBellCurrents | null;
+}
+
+/** What `predictModThompBell` returns: `branch` says which of R's two lists. */
+export type PredictModThompBell = PredictModThompBellGrid | PredictModThompBellFm;
+
 /**
  * What went wrong, by the name of the Rust error (`parrotfish_core::Error`), or
  * `"InvalidArgument"` for a JavaScript argument of the wrong type or out of range.
@@ -1618,7 +1921,41 @@ export type ParrotfishErrorKind =
   | "RaiseNamesNotYears"
   | "RaiseNotFinite"
   | "RaiseMissingLengthWeight"
-  | "RaiseNoFish";
+  | "RaiseNoFish"
+  | "InvalidOgiveLengths"
+  | "MissingFirstCapture"
+  | "MissingRecruitment"
+  | "SmoothSplineArgumentNotFinite"
+  | "SmoothSplineEndOutsideRange"
+  | "SmoothSplineLengthsDiffer"
+  | "SmoothSplineLeveragesMissing"
+  | "SmoothSplineNotFinite"
+  | "SmoothSplinePredictMissing"
+  | "SmoothSplineSparTooSmall"
+  | "SmoothSplineTolNotPositive"
+  | "SmoothSplineTooFewUniqueX"
+  | "StockSimLengthMismatch"
+  | "StockSimMissingFm"
+  | "StockSimMissingMortality"
+  | "StockSimPlusGroup"
+  | "StockSimPlusGroupMissing"
+  | "StockSimTooFewClasses"
+  | "ThompBellCurrentsWithAges"
+  | "ThompBellExploitationRows"
+  | "ThompBellFirstCaptureRows"
+  | "ThompBellGridWithAges"
+  | "ThompBellMissingFirstCapture"
+  | "ThompBellMissingMortality"
+  | "ThompBellMissingParameter"
+  | "ThompBellMissingSelection"
+  | "ThompBellNoFishingMortality"
+  | "ThompBellSingleFirstCapture"
+  | "ThompBellTooFewFishingMortalities"
+  | "TooFewLengthClasses"
+  | "UnknownAgeUnit"
+  | "YprMissingParameter"
+  | "YprNoReferencePoint"
+  | "YprRelativeFishingMortality";
 
 /**
  * The `Error` every function of parrotfish throws: `name` is `"ParrotfishError"`, `message`
