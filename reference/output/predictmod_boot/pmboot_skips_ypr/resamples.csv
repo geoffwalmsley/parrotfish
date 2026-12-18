@@ -1,0 +1,13 @@
+x,skip,FMcurr,F01,Fmax,F05,FF01,FFmax,FF05
+1,M not available,NA,NA,NA,NA,NA,NA,NA
+2,M not available,NA,NA,NA,NA,NA,NA,NA
+3,FM not available or <= 0,NA,NA,NA,NA,NA,NA,NA
+4,FM not available or <= 0,NA,NA,NA,NA,NA,NA,NA
+5,FM not available or <= 0,NA,NA,NA,NA,NA,NA,NA
+6,FM not available or <= 0,NA,NA,NA,NA,NA,NA,NA
+7,selectivity not available or invalid,NA,NA,NA,NA,NA,NA,NA
+8,selectivity not available or invalid,NA,NA,NA,NA,NA,NA,NA
+9,selectivity not available or invalid,NA,NA,NA,NA,NA,NA,NA
+10,selectivity not available or invalid,NA,NA,NA,NA,NA,NA,NA
+11,NA,1.2,0,1.55,0.35000000000000003,Inf,0.77419354838709675,3.4285714285714279
+12,NA,1.2,0,1.1000000000000001,0.35000000000000003,Inf,1.0909090909090908,3.4285714285714279

@@ -65,6 +65,11 @@
 //!   number of length classes, R's warnings (in order) and errors `EXACT`; each resample's N,
 //!   B, mid-lengths and fishing mortality at length, the medians and the confidence intervals
 //!   `CLOSE`; `maxDen` (univariate `ks::kde()`) `EXACT`, bit for bit.
+//! - `predict_mod` with `boot` (`parity/predict_mod_boot.rs`): each resample's skip reason, the
+//!   added columns, R's warnings (in order) and errors `EXACT`; each resample's current fishing
+//!   mortality, `SPR`, reference points and their ratios, `misc$FM_change`, the yield and
+//!   biomass curves, the medians and the confidence intervals `CLOSE`; `maxDen` `EXACT`, bit
+//!   for bit.
 //!
 //! The cases in [`SLOW_CASES`] run only with `PARROTFISH_FULL_PARITY=1` (the summary lists them
 //! as skipped otherwise, and CI skips them).
@@ -122,6 +127,8 @@ mod gensa;
 mod lfqraise;
 #[path = "parity/powell_wetherall.rs"]
 mod powell_wetherall;
+#[path = "parity/predict_mod_boot.rs"]
+mod predict_mod_boot;
 #[path = "parity/prediction.rs"]
 mod prediction;
 #[path = "parity/rrandom.rs"]
@@ -202,7 +209,7 @@ fn full_parity() -> bool {
     std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
-const FAMILIES: [Family; 34] = [
+const FAMILIES: [Family; 35] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -372,6 +379,11 @@ const FAMILIES: [Family; 34] = [
         name: "predictmod_tb_fm",
         r_function: "predict_mod (type = \"ThompBell\", FM_change only)",
         check: thomp_bell::check_predictmod_tb_fm,
+    },
+    Family {
+        name: "predictmod_boot",
+        r_function: "predict_mod(boot = )",
+        check: predict_mod_boot::check_predictmod_boot,
     },
 ];
 

@@ -1,0 +1,10 @@
+name,value
+natMort,M_low
+type,ThompBell
+FM_change,NA
+bootSel,catchCurve
+LW_unit,kg
+stock_size_1,
+age_unit,year
+binSize,
+CI,95

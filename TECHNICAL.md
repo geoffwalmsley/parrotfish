@@ -47,10 +47,11 @@ results or behaviour.
 | `VPA` (without `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, `landings`, `sampleWeight` and `raiseBy` (#109, `VpaOptions::landings`), R's warnings and messages (`boot` below; not the plot) | 114/114 reference cases (13984 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#111, #134) |
 | `VPA(boot = )`: `VPA_boot`, with `bootLfq`, `bootGrowthPar`, `bootUniSummary`, `bootSkipWarning` and `checkSampledLfq` | `parrotfish_core::vpa::vpa_boot` | Ported: every argument (`natMort`, `catch_unit`, `catch_corFac`, `LW_unit`, `landings`, `sampleWeight`, `raiseBy`, `analysis_type`, `algorithm`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's N, B, fishing mortality at length, plus group, skip reason and warnings, and `maxDen`, median and `CI` (`bootUniSummary`) | 36/36 reference cases (8736 values): every skip reason, plus group, length-class count and warning identical; every value bit-identical to R (aarch64 macOS) |
 | `lfqRaise` | `parrotfish_core::vpa::lfq_raise` | Ported: `by = "sample"` and `"year"` (named or not), measured or estimated sample weights, `a`, `b`, `LW_unit`, the raising table, every `stop()` but the one for data already raised | 38/38 reference cases (2297 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#134) |
-| `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (`type = "ThompBell"` is below; not `boot`, #124; the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
+| `predict_mod(type = "ypr")`, with `ypr`, `ypr_sel` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_ypr` | Ported: Beverton and Holt's yield per recruit, `FM_change` or `E_change`, `Lc_change` or `tc_change`, knife edge or `s_list`, `curr.E`/`curr.Lc`, `LW_unit` (`type = "ThompBell"` and `boot` are below; not the plot, the progress bar and the messages) | 49/49 reference cases (50159 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
 | `stock_sim` | `parrotfish_core::prediction::stock_sim` | Ported: age data (`age_unit`, `stock_size_1`, `plus_group`) and length data (the plus group at `Linf`, the spawning stock biomass from `Lmat` and `wmat`), the parameters in `param` or `param$par` | 52/52 reference cases (4316 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS) |
-| `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change`, with `stock_sim`, `select_ogive` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_thomp_bell` | Ported: the set-up of both branches, the grid of `FM_change` (or `E_change`) and lengths at first capture, `FM_relative`, knife edge or `s_list`, the reference points, `curr.E`/`curr.Lc`, `LW_unit` (not `boot`, #124; the plot, the progress bar and the messages) | 71/71 reference cases (27917 values); the reference points identical, and every value bit-identical to R but one yield, one unit in the last place off (x86_64 Linux, aarch64 macOS; see "Summation") |
-| `predict_mod(type = "ThompBell")` with `FM_change` only, with `stock_sim`, `select_ogive`, `smooth.spline` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_thomp_bell` (`ThompBell::FmChange`) | Ported (#122): the totals per `FM_change` (or `E_change`), a single `FM` spread by `s_list` or `Lc`, `FM_relative`, the reference points `F01`, `Fmax`, `F05` and `F04` on `smooth.spline(spar = 0.4)` fits, the failed spline of the SPR, `curr.E`/`curr.Lc`, `LW_unit` (not `boot`, #124; the plot, the progress bar and the messages) | 71/71 reference cases (19460 values); the reference points identical, and every value bit-identical to R but one total value, one unit in the last place off (aarch64 macOS; see "Summation") |
+| `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change`, with `stock_sim`, `select_ogive` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_thomp_bell` | Ported: the set-up of both branches, the grid of `FM_change` (or `E_change`) and lengths at first capture, `FM_relative`, knife edge or `s_list`, the reference points, `curr.E`/`curr.Lc`, `LW_unit` (`boot` below; not the plot, the progress bar and the messages) | 71/71 reference cases (27917 values); the reference points identical, and every value bit-identical to R but one yield, one unit in the last place off (x86_64 Linux, aarch64 macOS; see "Summation") |
+| `predict_mod(type = "ThompBell")` with `FM_change` only, with `stock_sim`, `select_ogive`, `smooth.spline` and `lwUnitA` | `parrotfish_core::prediction::predict_mod_thomp_bell` (`ThompBell::FmChange`) | Ported (#122): the totals per `FM_change` (or `E_change`), a single `FM` spread by `s_list` or `Lc`, `FM_relative`, the reference points `F01`, `Fmax`, `F05` and `F04` on `smooth.spline(spar = 0.4)` fits, the failed spline of the SPR, `curr.E`/`curr.Lc`, `LW_unit` (`boot` below; not the plot, the progress bar and the messages) | 71/71 reference cases (19460 values); the reference points identical, and every value bit-identical to R but one total value, one unit in the last place off (aarch64 macOS; see "Summation") |
+| `predict_mod(boot = )`: `predict_mod_boot`, with `bootGrowthPar`, `bootSkipWarning`, `bootAddPars` and `bootUniSummary`; R's `approx()` (stats) | `parrotfish_core::prediction::predict_mod_boot`; `parrotfish_core::rstats::approx` | Ported (#124): `type = "ypr"` and `"ThompBell"` (`FM_change` only), `bootSel = "catchCurve"` and `"VPA"`, `stock_size_1`, `age_unit`, `plus_group`, `LW_unit`, `binSize`, `CI`; each resample's skip reason, `FMcurr`, `SPR`, `F01`, `Fmax`, `F05`, `F04`, `FF01`, `FFmax`, `FF05`, `FF04`, yield and biomass curves, and their `maxDen`, median and `CI` (not the bindings, #147) | 27/27 reference cases (76154 values): every skip reason, column and warning identical; every value bit-identical to R but seven of `stock_sim`'s yield sums, one unit in the last place off (aarch64 macOS; see "Summation") |
 | R's `median`, `quantile(type = 7)`; `%*%`, `var`, `chol`, `chol2inv`, `det`, `backsolve` | `parrotfish_core::rstats::quantile`, `parrotfish_core::rlinalg` (crate-private) | Ported; `eigen` and `svd` of symmetric matrices by Jacobi rotations, not LAPACK | Through `bootSummary`'s cases |
 
 The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
@@ -120,6 +121,7 @@ crates/
     src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
     src/error.rs              Error, the crate's error type
     src/rstats/               R's statistics that ported methods call
+      approx.rs               approx: approx(x, y, xout) with its defaults (approx.R, regularize.values, approx.c's approx1)
       lm.rs                   lm_line, LineFit: lm(y ~ x) and summary.lm (LINPACK dqrdc2, dqrsl)
       t_dist.rs               pt, qt: Student's t (pt.c, qt.c, dt.c)
       toms708.rs              pbeta: TOMS 708's bratio and its helpers (pbeta.c, toms708.c)
@@ -156,6 +158,7 @@ crates/
     src/vpa/raise.rs          lfq_raise, RaiseOptions, Raising (lfqRaise.R), and VPA's sum per year; its unit tests
     src/vpa/tests.rs          VPA's unit tests
     src/prediction/           prediction models
+      boot.rs                 predict_mod_boot, BootPredictOptions, BootPredictParams, BootSelection, BootPredict (predict_mod_boot.R); its unit tests
       predict_mod.rs          predict_mod_ypr, YprParams, YprOptions, Ypr (predict_mod.R, type = "ypr")
       stock_sim.rs            stock_sim, StockParams, StockPar, StockSimOptions, StockSim (stock_sim.R)
       thomp_bell.rs           predict_mod_thomp_bell, ThompBellOptions, ThompBellGrid, ThompBellFm, and the set-up of both branches (predict_mod.R, type = "ThompBell")
@@ -180,6 +183,7 @@ crates/
     tests/parity/smoothspline.rs  the smoothspline family's comparison
     tests/parity/thomp_bell.rs  the stocksim, predictmod_tb_grid and predictmod_tb_fm families' comparisons
     tests/parity/vpa_boot.rs  the vpa_boot family's comparison
+    tests/parity/predict_mod_boot.rs  the predictmod_boot family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -4508,7 +4512,7 @@ knife-edge selection), `ypr_sel` (`R/ypr_sel.R`, a selection ogive) and `lwUnitA
 Beverton and Holt's yield and biomass per recruit for each fishing mortality and each length or
 age at first capture, the reference points of each, and the state at the current exploitation.
 Thompson and Bell (`type = "ThompBell"`) is `predict_mod_thomp_bell` (see "predict_mod
-(ThompBell)"). Not ported: `boot` (`predict_mod_boot`, #124), the plot, the progress bar and
+(ThompBell)"), and `boot` is `predict_mod_boot` (see "predict_mod with boot"). Not ported: the plot, the progress bar and
 the printed messages. The bindings (#123) are `parrotfish.prediction.predict_mod_ypr` in Python
 and `predictModYpr` in JavaScript ("Python API", "WebAssembly API").
 
@@ -4718,7 +4722,7 @@ mortality and of the length at first capture (`Lc_change` or `tc_change`, lines 
 grid of catch, yield, value, biomass and spawning stock biomass, its reference points and the
 current state; and with changes of the fishing mortality only (lines 701-931), the totals
 for each fishing mortality and the reference points on `smooth.spline()` fits (see "Changes of
-the fishing mortality only" below). Not ported: `boot` (#124), the plot, the progress bar and
+the fishing mortality only" below); `boot` is `predict_mod_boot` (see "predict_mod with boot"). Not ported: the plot, the progress bar and
 the printed messages. The bindings (#123) are `parrotfish.prediction.predict_mod_thomp_bell` in
 Python and `predictModThompBell` in JavaScript, which tell the two branches apart by `branch`.
 
@@ -4965,6 +4969,130 @@ Unit tests (`prediction::thomp_bell`): each total against `stock_sim`, with and 
 `E_change`'s rows; a single `FM` spread by the knife edge and by `s_list`; `F01` without a slope;
 the failed spline of the SPR; age data's `F04` from the index; the current selection; and each
 of R's stops.
+
+## predict_mod with boot
+
+`predict_mod_boot(lfq, param, boot, options)` (`parrotfish_core::prediction`,
+`src/prediction/boot.rs`) ports `predict_mod(param, boot = boot, ...)` (`R/predict_mod.R`,
+lines 324-332, which hand over to the internal `predict_mod_boot`, `R/predict_mod_boot.R`,
+lines 3-159) with `bootGrowthPar` (`R/lfqBoot_internal.R`, lines 251-259), `bootUniSummary`
+(lines 264-284), `bootAddPars` (lines 291-313) and `bootSkipWarning` (lines 319-329), at the
+pinned commit. For each resample of an `lfqBoot` object it runs `predict_mod_ypr` or
+`predict_mod_thomp_bell` (changes of the fishing mortality only) with the resample's `Linf`,
+`K` (`t0 = 0`), natural mortality and selection, and keeps the reference points. Nothing is
+drawn at random, so each resample's numbers are R's.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param` (`midLengths`) | `lfq` (`&LfqData`) | Only the mid-lengths are used, re-binned by `lfq_modify` with `binSize` |
+| `getPar("a")`, `b`, `Lmat`, `wmat`, `Lr`, `tr` | `BootPredictParams` (`Option<f64>` each) | `param$par`'s, else `param`'s; `None` for R's `NULL` |
+| `boot$bootRaw$Linf`, `K` | `boot: &[BootResample]` | `C` and `ts` are read by `bootGrowthPar` but not used |
+| `type` | `BootPredictOptions::model` (`BootModel::Ypr`, `ThompBell`) | |
+| `FM_change` | `fm_change` (`Vec<f64>`) | A single NaN is R's default NA (stops) |
+| `natMort` (column name) | `nat_mort` (`Vec<f64>`) | One value per resample |
+| `bootSel = "catchCurve"`: `bootRaw$FM`, `L50`, `L75` | `selection: BootSelection::CatchCurve { fm, l50, l75 }` | One value each per resample |
+| `bootSel = "VPA"`: `boot$misc$FMvecVPA` | `BootSelection::Vpa(Vec<Option<VpaFmVec>>)` | `None` for R's `NULL` |
+| `stock_size_1`, `age_unit`, `plus_group`, `LW_unit`, `binSize`, `CI` | `stock_size_1`, `age_unit`, `plus_group`, `lw_unit`, `bin_size`, `ci` | R's defaults in `BootPredictOptions::new` |
+| `skip`, `FMcurr` (internal) | `BootPredictResample::skip: Option<BootPredictSkip>`, `fm_curr` | R's text via `BootPredictSkip::r_name` |
+| `res[x, ]`: `SPR`, `F01`, `Fmax`, `F05`, `F04` | `BootPredictResample::spr`, `f01`, `fmax`, `f05`, `f04` | NaN for R's NA |
+| `misc$totY[[x]]`, `misc$meanB[[x]]` | `BootPredictResample::tot_y`, `mean_b` (`Option<Vec<f64>>`) | `None` when skipped |
+| the columns added to `bootRaw`, with `maxDen`, `median`, `CI` | `BootPredict::estimates` (`BootPredictEstimate`: `name`, `values`, `summary`) | In R's order; `BootPredict::estimate(name)` |
+| `misc$FM_change`, `misc$predType` | `BootPredict::fm_change: Option<Vec<f64>>`, `model` | |
+| `bootSkipWarning`, `approx()`'s warning | `BootPredict::skip_warning()`, `r_warnings()` | R's warnings, word for word and in order |
+
+`Lmin` and `Lincr` are passed on by R but never read: the model's `p` always has `midLengths`.
+
+The steps, in R's order:
+
+1. Before any resample (lines 10-41): `FM_change` must not be a single NA
+   (`PredictModBootNoFmChange`); Thompson and Bell needs `a` and `b`
+   (`PredictModBootMissingLengthWeight`), ypr `Lr` or `tr`
+   (`PredictModBootMissingRecruitment`); `bootSel = "VPA"` is for Thompson and Bell only
+   (`PredictModBootVpaWithYpr`). Rust checks that every column has a value per resample
+   (`PredictModBootColumnLength`). With `binSize`, the mid-lengths of `lfqModify(param,
+   bin_size = binSize)` (line 45).
+2. For each resample `x` (lines 56-141):
+   - A natural mortality that is not finite skips it (`"M not available"`).
+   - `"catchCurve"`: an `FM` that is not finite or not above 0 skips it (`"FM not available or
+     <= 0"`); then `!is.finite(L50) || !is.finite(L75) || L50 < 0 || L75 < L50 || L75 >=
+     Linf` (`"selectivity not available or invalid"`). The selection is the knife edge at
+     `L50` when `L50 == L75`, else the trawl ogive; `FMcurr` is `FM`, and ypr's `Lc` is `L50`.
+   - `"VPA"`: a `NULL` VPA, or one with no finite fishing mortality at length, skips it
+     (`"VPA estimates not available"`); the model runs on the VPA's mid-lengths with its
+     fishing mortality at length, without `s_list`, and `FMcurr` is the largest finite one.
+   - The model, `predict_mod(p, type, FM_change, s_list, stock_size_1, age_unit, plus_group,
+     LW_unit)` with `p = list(midLengths, Linf, K, t0 = 0, M, a, b, Lmat, wmat, FM, Lc, Lr,
+     tr)`, inside `try()`: a stop skips the resample (`"prediction model failed"`), with its
+     `FMcurr` already set.
+   - `F01`, `Fmax`, `F05` and `F04` of the first row of `df_Es` (ypr has no `F04`, nor `F05`
+     without `a` and `b`); `FM_grid`, `totY[[x]]` and `meanB[[x]]` (Thompson and Bell's
+     `FM_change`, `totY`, `meanB`; ypr's run `FM`, `Y_R`, `B_R`); for Thompson and Bell with a
+     finite `SPR`, `approx(FM_change, SPR, xout = FMcurr)` (`rstats::approx`).
+3. `bootSkipWarning`; `FF01 <- FMcurr / F01`, and so on; `SPR`, `F04` and `FF04` dropped for
+   ypr and without `Lmat` or `wmat`; `bootAddPars` with `boot_uni_summary` of each column and
+   `misc = list(FM_change = FM_grid, totY, meanB, predType = type)`.
+
+`rstats::approx(x, y, xout)` ports `approx()` with its defaults (stats, R 4.6.1, `approx.R`,
+`regularize.values()` and `approx1()` in `approx.c`): pairs with an NA dropped, ordered by `x`
+(stable) when unsorted, the `y` of equal `x` averaged with `rnum::mean` (R warns "collapsing
+to unique 'x' values"), fewer than two pairs stopping R, then linear interpolation on the
+interval bisection finds, NA outside the range (`rule = 1`).
+
+### R behaviour reproduced on purpose
+
+1. **`M` is checked before `FM`, and `FM` before the selection** (lines 61-84), and the
+   selection test stops at its first `TRUE`: a missing `Linf` stops R (`if (NA)`, outside
+   `try()`) only when `L50` and `L75` pass the earlier tests (`pmboot_linf_na`,
+   `PredictModBootMissingLinf`). `"VPA"` does not test `Linf`, and the model runs with it
+   missing (`pmboot_linf_na_vpa`: `F01` NA, `Fmax` and `F05` 0, `FFmax` infinite).
+2. **`FMcurr` is set before the model runs**, so a resample whose model failed keeps it
+   (`pmboot_fm_change_empty`, where an `FM_change` of length 0 passes R's check and every model
+   then fails).
+3. **ypr without `a` and `b` keeps the relative yield and biomass in `misc`**: the run has no
+   `Y_R` or `B_R` column, and `run$Y_R` partially matches `Y_R.rel` (`$.data.frame`; likewise
+   `B_R.rel`), so `totY` and `meanB` are the relative curves, never `NULL`
+   (`pmboot_ypr_no_ab`). R's `totY[[x]] <- NULL` would delete list elements; it never happens.
+4. **`misc$FM_change` is the last analysed resample's grid**, and `NULL` when every resample
+   was skipped (`pmboot_all_skipped`).
+5. **`approx()` is outside `try()` and its warning is not muffled**: unsorted `FM_change` with
+   a repeated value is ordered, the SPR of the ties averaged, and R warns once per resample
+   (`pmboot_tb_fm_ties`); a fishing mortality outside `FM_change` has an NA SPR
+   (`pmboot_tb_fm_range`).
+6. **The prediction models' own warnings and messages are muffled** (`suppressWarnings`,
+   `capture.output`), and their `stop()`s skip the resample instead of stopping R.
+7. **`bootSkipWarning` sorts the reasons as R's `table()` does in `en_US.UTF-8`**:
+   `"FM not available or <= 0"`, `"M not available"`, `"prediction model failed"`,
+   `"selectivity not available or invalid"`, `"VPA estimates not available"`
+   (`pmboot_skips_tb`, `pmboot_skips_vpa`).
+8. **`F05` and `FF05` stay NA for ypr without `a` and `b`** (no `B_R.percent`, so no `F05` in
+   `df_Es`), and `SPR` is dropped by the arguments, not by whether it was estimated: Thompson
+   and Bell with `Lmat` and `wmat` keeps the column where a resample's SPR is NA
+   (`pmboot_skips_vpa`, resample 5, whose fishing mortality at length has an NA).
+
+### Parity
+
+27 cases (`reference/cases/predictmod_boot.csv`): ypr and Thompson and Bell over the first 15
+resamples of `alba_boot` after `M_empirical` and `catchCurve(boot = , calc_ogive = TRUE)`
+(`vb_chain`), `bootSel = "VPA"` after `VPA(boot = )` (`pm_vpa`), with and without `Lmat` and
+`wmat`, ypr without `a` and `b`, with `tr`, with seasonal `C` and `ts`, `FM_change` without 0,
+outside the resamples' `FM` and with ties, all 200 resamples of both models (ypr with `CI =
+90`), `binSize = 2`, `LW_unit = "g"`, `stock_size_1`, boots made by hand reaching every skip
+reason, a knife edge, a VPA with a missing fishing mortality at length and a missing `Linf`,
+`FM_change` of length 0, every resample skipped, and R's five representable stops. R's runner
+reads `skip` and `FMcurr` by `trace()` on exit of `predict_mod_boot`. The skip reasons, the
+added columns, the warnings (in order), which curves exist, `maxDen` (bit for bit) and the
+errors are `EXACT`; each resample's `FMcurr`, added columns and curves, `misc$FM_change`, the
+medians and CIs are `CLOSE`. 76147 of the 76154 values are bit-identical to R on aarch64
+macOS (measured 2026-12-18); the other seven are `stock_sim`'s `totY` sums, one unit in the
+last place off (see "Summation").
+
+Checked that the comparison can fail (2026-12-18): `totY` without the partial match of
+`Y_R.rel` fails `pmboot_ypr_no_ab`.
+
+Unit tests (`prediction::boot`, `rstats::approx`): the skip reasons in R's order and the
+warning, the VPA path and every resample skipped, a failed model keeping `FMcurr`, ypr's
+relative curves, each of R's stops and Rust's column check; `approx()`'s interpolation, NA
+outside, NaN `xout`, dropped NA pairs, ordering and averaged ties, and its stop.
 
 ## R's statistics (rstats)
 
@@ -5553,8 +5681,13 @@ of `stocksim` that is not bit-identical. A second (#122, measured 2026-12-18 on 
 is `totV <- sum(V, na.rm = TRUE)` of `tbfm_scalar_fm_normal_fixed` at `FM_change` 2: the 14
 values summed in R's 80-bit accumulator give 331.5176275238267, the exact sum rounds to
 331.51762752382666 (checked with exact rational arithmetic), `rnum::sum`'s; the only one of the
-19460 values of `predictmod_tb_fm`. An accumulator that rounds as the x87's does would
-close it (#138).
+19460 values of `predictmod_tb_fm`. `predictmod_boot` (#124, measured 2026-12-18 on aarch64
+macOS) has seven more, all `stock_sim`'s `totY` sums at one fishing mortality of one resample,
+one unit in the last place off: `totY[[11]][19]` of `pmboot_tb`, `pmboot_tb_no_mat`,
+`pmboot_tb_lw_g` and `pmboot_tb_stock_size` (the same resample, 22.456871278428853 for R's
+22.45687127842885), and three of the 200 resamples of `pmboot_tb_200`; the reference points
+read off the splines of those yields are bit-identical. An accumulator that rounds as the x87's
+does would close them (#138).
 
 ### Long double in as.character and as.numeric
 
@@ -6036,6 +6169,7 @@ nonsense from:
 | An unknown name in `VPA`'s `par` (a typo such as `m`) | `$` finds nothing (`NULL`, so VPA stops for `M`, `a`, `b`), or matches partially | Not representable (`VpaParams`); the bindings (#111) raise or throw `InvalidArgument`, and ignore what R reads but does not use, or an ELEFAN fit's `par` carries: `t0`, `C`, `ts`, `t_anchor` (`tAnchor`) and `phiL` |
 | `VPA` with no ages or mid-lengths | Stops in `strsplit` or later | `EmptyData` |
 | `VPA(boot = )`'s `natMort` column name, `boot$bootRaw$FM` and non-`lfqBoot` `boot` | `checkBoot` stops if a column is missing or `boot` is not `lfqBoot` | `VpaBootOptions::nat_mort` and `fm` hold the values (`NatMortLength`, `BootFmLength` when their length differs from `boot.len()`) |
+| `predict_mod(boot = )`'s `natMort` column name, `bootRaw$FM`, `L50`, `L75`, `boot$misc$FMvecVPA`, `type`, `bootSel` | `checkBoot` and `predict_mod_boot` stop if a column is missing, `natMort` is `NULL`, or `type` or `bootSel` is unknown | `BootPredictOptions` holds the values (`nat_mort`, `BootSelection`) and the enums (`BootModel`); `PredictModBootColumnLength` when a column's length differs from `boot.len()`. `param` without `midLengths` is not representable (`LfqData`) |
 | `VPA(boot = )` on age data (no `midLengths`) | Stops: "The bootstrapped VPA requires length-frequency data (midLengths)." | Not representable: `LfqData` always has `midLengths` |
 | `VPA(boot = )` with negative or infinite `catch_corFac`, or raised counts overflowing to infinity | Computes with negative or infinite counts | `InvalidCount` (from `LfqData::new` inside `boot_lfq`) |
 | `lfqRaise` of data already raised (`lfq$raising`), and so `VPA(landings = )` of it | Stops: "The catch in lfq has already been raised (lfq$raising)." | Not representable: the Rust input (`mid_lengths`, `dates`, `catch`) carries no raising table, so a raised catch passed again is raised again. `lfqResample`'s and `checkSampledLfq`'s checks of `lfq$raising` have no counterpart either (`LfqData` holds none) |
@@ -6167,6 +6301,9 @@ The ported functions fail where R stops, with reworded messages:
 | `VPA(boot = )` (`VPA_boot`) | "VPA requires information about the length-weight relationship. Please provide 'a' and 'b' estimates in param.", "With 'landings', the catch is raised to numbers of fish: please leave catch_unit = NA." | `VpaMissingLengthWeight`, `VpaLandingsWithCatchUnit` |
 | `VPA(boot = )` (`bootLfq`) | "catch_corFac has to be a single value or one value per sample." (plus `bootLfq`'s, `lfqResample`'s, `lfqRaise`'s and `lfqModify`'s stops above) | `CatchCorFacLength` |
 | `VPA(boot = )` (`if`) | "missing value where TRUE/FALSE needed" (a missing `Linf` or a single length class at the plus group) | `VpaBootPlusGroup` |
+| `predict_mod(boot = )` (`predict_mod_boot`) | "Please provide FM_change (E_change is not available with boot, ...).", "The Thompson and Bell model requires information about the length-weight relationship. ...", "The yield per recruit model requires the length or age at recruitment ('Lr' or 'tr' in param).", "bootSel = 'VPA' is only available for type = 'ThompBell'." | `PredictModBootNoFmChange`, `PredictModBootMissingLengthWeight`, `PredictModBootMissingRecruitment`, `PredictModBootVpaWithYpr`, with R's messages |
+| `predict_mod(boot = )` (`if`) | "missing value where TRUE/FALSE needed" (a missing `Linf` at the selection test) | `PredictModBootMissingLinf` |
+| `approx()` (in `predict_mod(boot = )`) | "need at least two non-NA values to interpolate" | `ApproxTooFewValues` (unit tests; no reference case reaches it) |
 | `lfqRaise` | "The number of rows of the catch matrix does not match the number of length classes." | `RaiseRowsMismatch` |
 | `lfqRaise` | "by = 'year' requires the dates of the samples (lfq$dates)." | `RaiseByYearWithoutDates` |
 | `lfqRaise` | "'landings' has to have one value per sample (2), but has 1." (or `sampleWeight`, per year) | `RaiseWrongLength` |

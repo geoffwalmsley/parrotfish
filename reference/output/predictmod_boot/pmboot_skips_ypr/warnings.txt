@@ -1,0 +1,1 @@
+predict_mod: 10 of 12 resamples were skipped (estimates are NA): FM not available or <= 0 (4), M not available (2), selectivity not available or invalid (4).

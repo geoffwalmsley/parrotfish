@@ -1,0 +1,1 @@
+bootSel = 'VPA' is only available for type = 'ThompBell'.
