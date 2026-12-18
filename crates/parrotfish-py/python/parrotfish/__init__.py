@@ -12,13 +12,15 @@ output. The data are an :class:`LfqData` (TropFishR's ``lfq`` object), which
 - :mod:`parrotfish.selectivity`: selection curves, the fraction of each length the gear retains.
 - :mod:`parrotfish.vpa`: virtual population analysis and cohort analysis, the numbers and
   fishing mortality of each age or length class.
+- :mod:`parrotfish.prediction`: the yield, biomass and value of a stock under other fishing
+  mortalities and gear (yield per recruit, Thompson and Bell).
 - :mod:`parrotfish.boot`: the univariate summary of bootstrapped estimates.
 
 Invalid input, and the cases where TropFishR stops, raise :class:`ParrotfishError`, a
 ``ValueError``.
 """
 
-from parrotfish import boot, elefan, growth, lfq, mortality, selectivity, vpa
+from parrotfish import boot, elefan, growth, lfq, mortality, prediction, selectivity, vpa
 from parrotfish._core import (
     LfqData,
     ParrotfishError,
@@ -44,6 +46,7 @@ __all__ = [
     "lfq_modify",
     "lfq_resample",
     "mortality",
+    "prediction",
     "read_measurements_csv",
     "read_measurements_csv_text",
     "selectivity",
