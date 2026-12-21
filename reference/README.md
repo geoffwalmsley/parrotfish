@@ -67,6 +67,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
 | `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
 | `zcpue` | [`cases/zcpue.csv`](cases/zcpue.csv) | `Z_CPUE` (standard, Heincke, Robson and Chapman) | `parrotfish_core::mortality::z_cpue` |
+| `mstochthen` | [`cases/mstochthen.csv`](cases/mstochthen.csv) | `MstochThen` (with `checkBoot` and `bootAddPars`), and TropFishR's internal data `thenBoot` | `parrotfish_core::mortality::m_stoch_then`, `then_boot` |
 | `powellwetherall` | [`cases/powellwetherall.csv`](cases/powellwetherall.csv) | `powell_wetherall` (with `reg_int`) | `parrotfish_core::mortality::powell_wetherall` |
 | `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, with and without `landings`; without `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
 | `predictmod_ypr` | [`cases/predictmod_ypr.csv`](cases/predictmod_ypr.csv) | `predict_mod(type = "ypr")` (with `ypr` and `ypr_sel`) | `parrotfish_core::prediction::predict_mod_ypr` |
@@ -573,6 +574,24 @@ labelled `cohort`, numeric cohorts, zero, negative, small and NA CPUE, and the i
 rejects: one age group, one CPUE left after `omit_age1`, an unknown method (R returns `NULL`),
 and fewer CPUE or cohorts than ages.
 
+### mstochthen
+
+Each case calls `MstochThen(boot, resid, seed, CI)`, but `mstochthen_then_boot`, which writes
+`TropFishR:::thenBoot` (the table `MstochThen` draws from, which `parrotfish-core` embeds).
+
+| Column | Meaning |
+| --- | --- |
+| `boot` | An R expression of the `lfqBoot` object: `alba_boot` (through `cc_boot` of `run_reference.R`, which can take its first rows) or one made by hand; empty for the `thenBoot` case |
+| `resid` | `TRUE` or `FALSE`; an empty cell leaves R's default (`FALSE`) |
+| `seed` | An R expression; an empty cell leaves R's default (`NULL`: `boot$seed`) |
+| `CI` | An R expression; an empty cell leaves R's default (95) |
+
+Cases cover the two `@examples` (`alba_boot`, with and without `resid`), with a `seed` and a
+`CI` other than 95, `test-bootstrap-assessment.R`'s `boot15` (with `seed = 10` too), a negative
+seed, missing `Linf` and `K` and a `K` of 0, one resample and none, other columns in `bootRaw`,
+a `seed` that makes `boot$seed` unused (of the wrong length, or none), and each way R stops:
+no `K`, no `Linf` and `K`, too few seeds, and `seed + x` past R's largest integer.
+
 ### powellwetherall
 
 Each case calls `powell_wetherall(param, catch_columns, reg_int = reg_int)`, with the plot on a
@@ -989,6 +1008,20 @@ raised (`param$raising`).
 | `columns.csv` | Method `standard`: each column of `Z_mat` (`name`) and its `kind`: `Z` (a label of `paste(cohort[-1])`, so a column of Z) or `label` (the cohort column) |
 | `result.csv` | Methods `Heincke` and `RobsonChapman`: `Z` as `name,value` |
 | `null.txt` | When `Z_CPUE` returns `NULL` (a method `switch()` does not know) |
+
+`output/mstochthen/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `coef.csv` | `mstochthen_then_boot` only: `thenBoot$coef`, the 2000 coefficient sets (`a,b,c`), in R's order. `crates/parrotfish-core/data/then_boot/` holds a copy, which the Rust test checks |
+| `logres.csv` | `mstochthen_then_boot` only: `thenBoot$logres`, the 218 residuals; copied as `coef.csv` |
+| `info.csv` | `mstochthen_then_boot` only: `thenBoot$coefFull` (`coefFull_a`, `_b`, `_c`) and `nobs`, as `name,value` |
+| `reference.txt` | `mstochthen_then_boot` only: `thenBoot$reference` |
+| `bootraw.csv` | `boot$bootRaw`: its columns, with R's names as the header. The Rust test reads it |
+| `seed.csv` | `boot$seed` (`seed`; no rows for `NULL`). The Rust test reads it |
+| `args.csv` | `resid`, `seed` (empty for R's default `NULL`) and `CI`, as `name,value`. The Rust test reads it |
+| `resamples.csv` | A row per resample: `x`, `seed` (`set.seed`'s), `row` (of `thenBoot$coef`) and `res` (of `thenBoot$logres`, `NA` without `resid`), drawn again from the seed and checked to give R's value, and `M_Then` |
+| `summary.csv` | `maxDen`, `median`, `CI_lo` and `CI_up` of `M_Then`, as `what,value` |
 
 `output/powellwetherall/<case>/`:
 

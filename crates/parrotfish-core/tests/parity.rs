@@ -45,6 +45,9 @@
 //!   and `Z` `CLOSE`.
 //! - `Z_CPUE` (`parity/z_cpue.rs`): `Z_mat`'s column names and kinds, the cohort labels and
 //!   what R does with the inputs Rust rejects `EXACT`; every Z `CLOSE`.
+//! - `MstochThen` (`parity/m_stoch_then.rs`): each resample's `M_Then`, the median and the
+//!   confidence interval `CLOSE`; `maxDen`, and the embedded `thenBoot` against R's, `EXACT`,
+//!   bit for bit.
 //! - `powell_wetherall` (`parity/powell_wetherall.rs`): `Lprime`, `Lmean_Lprime`, `Linf`,
 //!   `Z/K`, their standard errors and confidence intervals `CLOSE`.
 //! - `VPA` (`parity/vpa.rs`): R's warnings, printed messages and errors `EXACT`, word for word
@@ -127,6 +130,8 @@ mod elefansa;
 mod gensa;
 #[path = "parity/lfqraise.rs"]
 mod lfqraise;
+#[path = "parity/m_stoch_then.rs"]
+mod m_stoch_then;
 #[path = "parity/powell_wetherall.rs"]
 mod powell_wetherall;
 #[path = "parity/predict_mod_boot.rs"]
@@ -213,7 +218,7 @@ fn full_parity() -> bool {
     std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
-const FAMILIES: [Family; 36] = [
+const FAMILIES: [Family; 37] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -343,6 +348,11 @@ const FAMILIES: [Family; 36] = [
         name: "zcpue",
         r_function: "Z_CPUE",
         check: z_cpue::check_zcpue,
+    },
+    Family {
+        name: "mstochthen",
+        r_function: "MstochThen",
+        check: m_stoch_then::check_mstochthen,
     },
     Family {
         name: "powellwetherall",
@@ -636,6 +646,8 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::ResampleBins { .. } => {
             r_message.contains("number of items to replace is not a multiple of replacement length")
         }
+        // checkBoot and MstochThen: R's messages word for word
+        Error::BootMissingColumns(_) | Error::BootSeedCount { .. } => r_message == rust.to_string(),
         Error::InvalidSeed(_) | Error::SeedOutOfRange(_) => {
             r_message.contains("supplied seed is not a valid integer")
         }

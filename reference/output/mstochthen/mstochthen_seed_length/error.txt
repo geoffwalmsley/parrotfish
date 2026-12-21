@@ -1,0 +1,1 @@
+The boot object has to contain one seed per resample (boot$seed).

@@ -688,6 +688,37 @@ pub enum Error {
     )]
     VectoriseCatchNotMatrix,
 
+    /// `boot$bootRaw` lacks columns a function needs: TropFishR's `checkBoot`
+    /// (`R/lfqBoot_internal.R`), with R's message, naming the missing columns in the order
+    /// asked for.
+    #[error(
+        "The boot object requires the column(s) {} (in boot$bootRaw). Please run the corresponding step of the assessment first.",
+        .0.join(", ")
+    )]
+    BootMissingColumns(Vec<String>),
+
+    /// The columns of `boot$bootRaw` have different lengths. Rust only: R's `bootRaw` is a
+    /// data frame, whose columns have one row per resample.
+    #[error("boot$bootRaw's column {column} has {got} values, but its first column has {rows}")]
+    BootRawColumnLength {
+        /// The column.
+        column: String,
+        /// The length of the first column: the number of resamples.
+        rows: usize,
+        /// The length of this column.
+        got: usize,
+    },
+
+    /// `MstochThen` without `seed`, and `boot$seed` has another number of seeds than there are
+    /// resamples. R's message.
+    #[error("The boot object has to contain one seed per resample (boot$seed).")]
+    BootSeedCount {
+        /// The number of resamples (rows of `boot$bootRaw`).
+        resamples: usize,
+        /// The number of seeds.
+        seeds: usize,
+    },
+
     /// `catchCurve` with `boot` and `natMort`: the natural mortality has another number of
     /// values than there are resamples. Rust only: in R, `natMort` names a column of the
     /// resamples' table.
