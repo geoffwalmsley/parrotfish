@@ -1,0 +1,1 @@
+Please indicate if a gillnet or trawl selectivity experiment was peroformed (see 'param$type').

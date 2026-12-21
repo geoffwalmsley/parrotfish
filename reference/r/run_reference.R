@@ -385,6 +385,18 @@
 #   result.csv     Schaefer_lm and Fox_lm (Schaefer_a, Schaefer_b, Fox_a, Fox_b), Schaefer_MSY,
 #                  Schaefer_fMSY, Schaefer_Bv, Fox_MSY, Fox_fMSY and Fox_Bv (name,value)
 #
+# select (select, gillnet and trawl experiments; plot off):
+#   midlengths.csv param$midLengths: a column length for numbers, or label for any other (as
+#                  as.character() writes them, e.g. 25.5+); no file when NULL
+#   catch.csv      param$CatchPerNet_mat: catch1, catch2, ..., a row per length class
+#   param.csv      type and meshSizes (separated by blanks) (name,value); no row when NULL
+#   vectors.csv    gillnet: classes.num, SNet1, SNet2, lnNet2_Net1; trawl_net: classes.num,
+#                  SLobs, SLest, lnSL; a row per length class
+#   result.csv     gillnet: coef(linear_mod) (lm_a, lm_b), LmNet1, LmNet2, SF, stand.dev;
+#                  trawl_net: lm_a, lm_b, S1, S2, L25, L50, L75, SF (name,value)
+#   lengths.csv    instead of the two, when the results are not one value per length class and
+#                  one per scalar (no meshSizes): the length of each (name,length)
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -2975,6 +2987,59 @@ run_prodmod <- function(case) {
               format(res$Schaefer_MSY, digits = 8), format(res$Fox_MSY, digits = 8)))
 }
 
+# select: source is an R expression giving param.
+run_select <- function(case) {
+  dir <- case_dir("select", case$case)
+  param <- eval_r(case$source)
+  ml <- param$midLengths
+  if (!is.null(ml)) {
+    if (is.numeric(ml)) {
+      writeLines(c("length", num(ml)), file.path(dir, "midlengths.csv"))
+    } else {
+      labels <- as.character(ml)
+      stopifnot(!anyNA(labels), !any(grepl(",", labels)))
+      writeLines(c("label", labels), file.path(dir, "midlengths.csv"))
+    }
+  }
+  catch <- as.matrix(param$CatchPerNet_mat)
+  writeLines(c(paste0("catch", seq_len(ncol(catch)), collapse = ","),
+               vapply(seq_len(nrow(catch)), function(i) paste(num(catch[i, ]), collapse = ","), "")),
+             file.path(dir, "catch.csv"))
+  writeLines(c("name,value",
+               if (!is.null(param$type)) paste0("type,", param$type),
+               if (!is.null(param$meshSizes)) paste0("meshSizes,", paste(num(param$meshSizes), collapse = " "))),
+             file.path(dir, "param.csv"))
+  res <- call_r(dir, case$case, function() select(param, plot = FALSE))
+  if (is.null(res)) return(invisible())
+  gillnet <- param$type == "gillnet"
+  # the results are the last elements of c(res, res2) (param's own come first)
+  out <- tail(unclass(res), if (gillnet) 9 else 11)
+  vec_names <- if (gillnet) c("classes.num", "SNet1", "SNet2", "lnNet2_Net1") else
+    c("classes.num", "SLobs", "SLest", "lnSL")
+  scalar_names <- if (gillnet) c("LmNet1", "LmNet2", "SF", "stand.dev") else
+    c("S1", "S2", "L25", "L50", "L75", "SF")
+  stopifnot(all(c(vec_names, scalar_names, "linear_mod") %in% names(out)))
+  if (length(unique(lengths(out[vec_names]))) != 1 || any(lengths(out[scalar_names]) != 1)) {
+    # without meshSizes: results of length 0 (Rust rejects)
+    writeLines(c("name,length", paste(c(vec_names, scalar_names),
+                                      lengths(out[c(vec_names, scalar_names)]), sep = ",")),
+               file.path(dir, "lengths.csv"))
+    cat(sprintf("%-26s results of unequal lengths\n", case$case))
+    return(invisible())
+  }
+  vec <- out[vec_names]
+  writeLines(c(paste(vec_names, collapse = ","),
+               vapply(seq_along(vec[[1]]), function(i)
+                 paste(vapply(vec, function(v) num(v[i]), ""), collapse = ","), "")),
+             file.path(dir, "vectors.csv"))
+  co <- coef(out$linear_mod)
+  stopifnot(length(co) == 2)
+  writeLines(c("name,value", paste0("lm_a,", num(unname(co[1]))), paste0("lm_b,", num(unname(co[2]))),
+               paste(scalar_names, num(unlist(unname(out[scalar_names]))), sep = ",")),
+             file.path(dir, "result.csv"))
+  cat(sprintf("%-26s %s SF %s\n", case$case, param$type, format(out$SF, digits = 8)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -3014,7 +3079,8 @@ RUNNERS <- list(
   vpa_boot = run_vpa_boot,
   predictmod_tb_fm = run_predictmod_tb_fm,
   predictmod_boot = run_predictmod_boot,
-  prodmod = run_prodmod
+  prodmod = run_prodmod,
+  select = run_select
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))

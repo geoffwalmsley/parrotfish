@@ -448,7 +448,7 @@ pub(super) fn length_classes(mid_lengths: &[f64]) -> Vec<f64> {
 /// "7+" is 7 and "+7" is NA ("" and "7"). `strsplit("", ...)` is `character(0)`, which `rbind`
 /// drops, so the ages no longer line up with the catch: Rust rejects an empty label
 /// ([`Error::EmptyAgeLabel`]).
-pub(super) fn age_classes(ages: AgeClasses<'_>) -> Result<Vec<f64>> {
+pub(crate) fn age_classes(ages: AgeClasses<'_>) -> Result<Vec<f64>> {
     Ok(match ages {
         AgeClasses::Numeric(ages) => ages
             .iter()
