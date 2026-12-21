@@ -2,8 +2,11 @@
 //! formulas (TropFishR's `M_empirical`); `catchCurve` and `catchCurveAge`, total mortality
 //! from the catch curve of length and of age data (`catchCurve`); `zBevertonHolt` and
 //! `zBevertonHoltAge`, total mortality from the mean length or age (`Z_BevertonHolt`,
-//! [`beverton_holt`]); and `powellWetherall`, `Linf` and Z/K from the Powell-Wetherall plot
-//! (`powell_wetherall`, [`powell_wetherall`](mod@powell_wetherall)).
+//! [`beverton_holt`]); `powellWetherall`, `Linf` and Z/K from the Powell-Wetherall plot
+//! (`powell_wetherall`, [`powell_wetherall`](mod@powell_wetherall)); `zCpue`, total mortality
+//! from catch per unit of effort by age (`Z_CPUE`, [`z_cpue`](mod@z_cpue)); and `mStochThen`,
+//! natural mortality of each resample of a bootstrapped growth analysis (`MstochThen`,
+//! [`stoch_then`]).
 //!
 //! Each result is converted in one function (`m_empirical_object`, `catch_curve_object`
 //! and the functions it calls, `line_object`, `ogive_object`, `rebinned_object`), so a
@@ -12,6 +15,8 @@
 pub mod beverton_holt;
 pub mod boot;
 pub mod powell_wetherall;
+pub mod stoch_then;
+pub mod z_cpue;
 
 use chrono::NaiveDate;
 use js_sys::{Array, Function, Object};
@@ -306,18 +311,23 @@ pub(crate) enum OwnedAges {
 
 /// `age`: numbers (`NaN`, `null` or `undefined` where missing) or strings, R's text ages.
 pub(crate) fn ages_arg(value: &JsValue) -> Result<OwnedAges, JsValue> {
+    ages_named(value, "data.age")
+}
+
+/// The ages as [`ages_arg`] reads them, `what` naming them in errors.
+pub(crate) fn ages_named(value: &JsValue, what: &str) -> Result<OwnedAges, JsValue> {
     if Array::is_array(value) {
         let array = Array::from(value);
         if array.length() > 0 && array.iter().all(|a| a.is_string()) {
-            return Ok(OwnedAges::Labels(convert::string_vec(value, "data.age")?));
+            return Ok(OwnedAges::Labels(convert::string_vec(value, what)?));
         }
     }
-    convert::f64_vec(value, "data.age", true)
+    convert::f64_vec(value, what, true)
         .map(OwnedAges::Numeric)
         .map_err(|_| {
-            invalid_argument(
-                "data.age must be a Float64Array, an array of numbers or an array of strings",
-            )
+            invalid_argument(&format!(
+                "{what} must be a Float64Array, an array of numbers or an array of strings"
+            ))
         })
 }
 

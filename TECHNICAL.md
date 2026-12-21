@@ -17,8 +17,8 @@ results or behaviour.
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
-| `Z_CPUE` | `parrotfish_core::mortality::z_cpue` | Ported (#151): the standard method (`Z_mat`), Heincke's and Robson and Chapman's, `omit_age1`; no Python or JavaScript binding yet | 44/44 reference cases (247 values); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
-| `MstochThen`, with `checkBoot`, `bootAddPars` and `bootUniSummary`; TropFishR's internal data `thenBoot` | `parrotfish_core::mortality::m_stoch_then`, `then_boot`; `parrotfish_core::boot::check_boot` | Ported (#153): `resid`, `seed`, `CI`, each resample's `M_Then` and its `maxDen`, median and `CI`; `thenBoot` embedded from R's output; no Python or JavaScript binding yet | 20/20 reference cases (7345 values, 6218 of them the embedded `thenBoot`); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
+| `Z_CPUE` | `parrotfish_core::mortality::z_cpue` | Ported (#151): the standard method (`Z_mat`), Heincke's and Robson and Chapman's, `omit_age1` (#155: Python `parrotfish.mortality.z_cpue`, JavaScript `zCpue`) | 44/44 reference cases (247 values); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
+| `MstochThen`, with `checkBoot`, `bootAddPars` and `bootUniSummary`; TropFishR's internal data `thenBoot` | `parrotfish_core::mortality::m_stoch_then`, `then_boot`; `parrotfish_core::boot::check_boot` | Ported (#153): `resid`, `seed`, `CI`, each resample's `M_Then` and its `maxDen`, median and `CI`; `thenBoot` embedded from R's output (#155: Python `parrotfish.mortality.m_stoch_then`, JavaScript `mStochThen`) | 20/20 reference cases (7345 values, 6218 of them the embedded `thenBoot`); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
 | `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
@@ -71,17 +71,19 @@ The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
 `VPA` (`parrotfish.vpa.vpa_age`, `vpa_length`) and (#134) `lfqRaise` (`parrotfish.vpa.lfq_raise`),
 and (#140) `VPA(boot = )` (`parrotfish.vpa.vpa_boot`),
 and (#123) `predict_mod` (`parrotfish.prediction.predict_mod_ypr`, `predict_mod_thomp_bell`)
-and (#147) `predict_mod(boot = )` (`parrotfish.prediction.predict_mod_boot`).
+and (#147) `predict_mod(boot = )` (`parrotfish.prediction.predict_mod_boot`)
+and (#155) `Z_CPUE` (`parrotfish.mortality.z_cpue`) and `MstochThen` (`m_stoch_then`).
 It runs their reference cases (37, 73, 26 and
 27, 33, 85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21, 39, 38 and 49, 114 and 38, 36,
-and 49, 71 and 71, and 27)
+and 49, 71 and 71, and 27, and 44 and 19 of `MstochThen`'s 20: `mstochthen_then_boot`, the
+embedded `thenBoot`, has no binding)
 through Python (see "Python API"). The
 WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
 `readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`,
 `catchCurveAge`, `lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`,
 `lfqResample`, `elefanGaBoot`, `elefanSaBoot`, `bootSummary`, `bootUniSummary`,
 `catchCurveBoot`, `zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall`, `selectOgive`,
-`vpaAge`, `vpaLength`, `vpaBoot`, `lfqRaise`, `predictModYpr`, `predictModThompBell`, `predictModBoot`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
+`vpaAge`, `vpaLength`, `vpaBoot`, `lfqRaise`, `predictModYpr`, `predictModThompBell`, `predictModBoot`, `zCpue`, `mStochThen`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
 and `elefanSaBoot`) off the main thread, and runs the same reference cases through JavaScript
 (see "WebAssembly API"); `ELEFAN_SA`'s and `ELEFAN_SA_boot`'s through JavaScript at `PATH`.
 Every value of these is bit-identical to R's on wasm32 but `bootSummary`'s kernel density
@@ -205,6 +207,8 @@ crates/
     src/mortality/boot.rs     catch_curve_boot (catchCurve(boot = ))
     src/mortality/beverton_holt.rs  z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt)
     src/mortality/powell_wetherall.rs  powell_wetherall
+    src/mortality/z_cpue.rs   z_cpue (Z_CPUE)
+    src/mortality/stoch_then.rs  m_stoch_then (MstochThen)
     src/selectivity.rs        select_ogive
     src/vpa.rs                vpa_age, vpa_length (VPA)
     src/vpa/boot.rs           vpa_boot (VPA(boot = ))
@@ -230,6 +234,8 @@ crates/
     src/mortality/boot.rs     catchCurveBoot (catchCurve(boot = ))
     src/mortality/beverton_holt.rs  zBevertonHolt, zBevertonHoltAge (Z_BevertonHolt)
     src/mortality/powell_wetherall.rs  powellWetherall
+    src/mortality/z_cpue.rs   zCpue (Z_CPUE)
+    src/mortality/stoch_then.rs  mStochThen (MstochThen)
     src/selectivity.rs        selectOgive (select_ogive)
     src/vpa.rs                vpaAge, vpaLength (VPA)
     src/vpa/boot.rs           vpaBoot (VPA(boot = ))
@@ -2051,6 +2057,8 @@ on all cores, with the same results (see "Performance").
 | `Z_BevertonHolt(param, catch_columns = NA, Lprime_tprime)`, `param` with `midLengths` | `parrotfish.mortality.z_beverton_holt(data, par, *, Lprime_tprime, catch_columns=None)` | `mortality::z_beverton_holt` |
 | the same, `param` with `age` (or `midAge`) | `parrotfish.mortality.z_beverton_holt_age(data, *, Lprime_tprime, catch_columns=None)` | `mortality::z_beverton_holt_age` |
 | `powell_wetherall(param, catch_columns = NA, reg_int = NULL)` | `parrotfish.mortality.powell_wetherall(data, *, reg_int, catch_columns=None)` | `mortality::powell_wetherall` |
+| `Z_CPUE(param, method = "standard", omit_age1 = FALSE)` | `parrotfish.mortality.z_cpue(cohort, age, cpue, *, method="standard", omit_age1=False)` | `mortality::z_cpue` |
+| `MstochThen(boot, resid = FALSE, seed = NULL, CI = 95)`: what it adds to `boot` | `parrotfish.mortality.m_stoch_then(boot, *, resid=False, seed=None, ci=95.0)` | `mortality::m_stoch_then` |
 | `select_ogive(s_list, Lt, Lc = NA)` | `parrotfish.selectivity.select_ogive(s_list, Lt, Lc=None)` | `selectivity::select_ogive` |
 | `VPA(param, catch_columns = NA, catch_unit = NA, catch_corFac = NA, terminalF = NA, terminalE = NA, analysis_type = "VPA", algorithm = "new", plus_group = TRUE, LW_unit = "kg", landings = NULL, sampleWeight = NULL, raiseBy = "sample")`, `param` with `age` | `parrotfish.vpa.vpa_age(data, par, *, catch_columns=None, catch_unit=None, catch_cor_fac=None, terminal_F=None, terminal_E=None, analysis_type="VPA", algorithm="new", plus_group=True, LW_unit="kg", landings=None, sample_weight=None, raise_by="sample")` | `vpa::vpa_age` |
 | the same, `param` with `midLengths` | `parrotfish.vpa.vpa_length(data, par, *, ...)`, the same arguments | `vpa::vpa_length` |
@@ -2363,6 +2371,32 @@ before the core makes R's checks of `FM_change`, `a` and `b`, `Lr` and `tr`, and
 ypr. R checks the selection's columns after those, so where R would stop for both, the binding
 raises the column's message and R the other; each message is R's.
 
+**Z_CPUE** (#155). `parrotfish.mortality.z_cpue(cohort, age, cpue, *, method="standard",
+omit_age1=False)` (`src/mortality/z_cpue.rs`) takes R's `param$cohort`, `param$age` and
+`param$CPUE` as three arguments: `cohort` a sequence of strings (the labels as R's `paste()`
+writes them; numbers raise, as the binding does not format them), `age` numbers or strings as
+`catch_curve_age` reads them (`"7+"`), `cpue` numbers (NaN is R's `NA`). `method` is R's name,
+case-sensitive; any other is the core's `UnknownZCpueMethod` (R returns `NULL`). Heincke's and
+Robson and Chapman's methods use only `cpue`, so `cohort` and `age` may be empty. It returns
+`ZCpueMatrix`, `{"Z_mat": {...}}`, with the standard method: R's data frame as a dict of its
+columns in R's order, `"cohort"` a list of the row labels and each other column a float64
+array named by its cohort label (the core has applied R's overwrite of a label met twice, and
+of a label `"cohort"`, which then holds Z); or `ZCpueZ`, `{"Z": float}`. The stub overloads
+`z_cpue` on `method`: `"standard"` (the default) gives `ZCpueMatrix`, the two others `ZCpueZ`.
+
+**MstochThen** (#155). `parrotfish.mortality.m_stoch_then(boot, *, resid=False, seed=None,
+ci=95.0)` (`src/mortality/stoch_then.rs`) takes a boot object as the other `_boot` functions
+do, the dict `fit_ga_boot` and `fit_sa_boot` return or one of just its `boot_raw` columns and
+`seed`; other keys are ignored. Unlike them, it passes every `boot_raw` column (by name, in
+order) and `seed` to the core, which makes R's checks: `checkBoot`'s for `Linf` and `K`
+(`BootMissingColumns`, R's message), one seed per resample without `seed` (`BootSeedCount`,
+R's message) and columns of one length (`BootRawColumnLength`). So `boot["seed"]` may be left
+out or `None` (R's `NULL`), which only `seed` makes valid. `seed` is an integer in R's range.
+It returns `MStochThen`, as `catch_curve_boot` returns its columns: `M_Then`, a float64 array
+(the column R adds to `bootRaw`), and its `max_den`, `median` and `ci`, dicts keyed by
+`"M_Then"`. The boot object is not returned with the column added: no `_boot` binding returns
+the boot object.
+
 ### Conversions
 
 - **Arrays** go through `numpy.asarray(x, dtype="float64")`, so lists, any numeric dtype, any
@@ -2486,7 +2520,7 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 `catch_curve`, `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`,
 `lfq_resample`, `fit_ga_boot`, `fit_sa_boot`, `boot_summary`, `boot_uni_summary`,
 `catch_curve_boot`, `z_beverton_holt`, `z_beverton_holt_age`, `powell_wetherall`,
-`select_ogive`, `vpa_age`, `vpa_length`, `vpa_boot`, `lfq_raise`, `predict_mod_ypr`, `predict_mod_thomp_bell`, `predict_mod_boot`); each
+`select_ogive`, `vpa_age`, `vpa_length`, `vpa_boot`, `lfq_raise`, `predict_mod_ypr`, `predict_mod_thomp_bell`, `predict_mod_boot`, `z_cpue`, `m_stoch_then`); each
 family of methods is a Python module that re-exports its functions and defines the `TypedDict`s
 of their results, as `parrotfish-core` has a module per family: `parrotfish.lfq` (also
 re-exported at the top level, as the data the families share), `parrotfish.growth`,
@@ -2587,6 +2621,17 @@ R's warnings (word for word, in order), which resamples have a curve and `maxDen
 passes `nat_mort` as values, and checks R's stops without `nat_mort`, `type`, `L50` or
 `FMvecVPA`, and `PredictModBootColumnLength`. 4.1 s, every case in CI (measured 2026-12-18,
 aarch64 macOS, debug build).
+
+`test_parity_z_cpue_stoch_then.py` (#155) runs all 44 `Z_CPUE` and 19 of the 20 `MstochThen`
+cases (`mstochthen_then_boot`, the embedded `thenBoot`, has no binding; the core's test checks
+it) at the tiers of `tests/parity/z_cpue.rs` and `m_stoch_then.rs`: `Z_mat`'s column names,
+kinds and cohort labels `EXACT`, every Z `CLOSE`; each resample's `M_Then`, the median and `CI`
+`CLOSE`, `maxDen` `EXACT`, bit for bit (of R's values where this platform's differ in the last
+bits); R's stops as `ParrotfishError`, `checkBoot`'s and the seed count's with R's message. The
+inputs the core rejects are checked against what R does with them, as in Rust (`NULL`, NA or a
+stop, a stop or a result). It also checks ages as numbers, labels and arrays, the errors of
+both functions, and a boot object without `seed`. `test_boot.py` runs `m_stoch_then` on a
+`fit_ga_boot` result. 0.2 s (measured 2026-12-21, aarch64 macOS, debug build).
 
 `test_parity_boot.py` (#80) runs all 15 `lfqResample`, 10 `ELEFAN_GA_boot`, 14 `bootSummary` (`bootsummary_binned3_blocks` marked `slow`: 71 s), 16
 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons
@@ -2708,6 +2753,8 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `predictModYpr({ K, M, Linf, Winf, t0, a, b, tr, Lr, tc, Lc, midLengths }, { FMChange, EChange, FMRelative, LcChange, tcChange, sList, currE, currLc, lmin, lincr, LWUnit })`, giving `{ FM_change, Lc, tc, list_Lc_runs, df_Es, currents }` | `prediction::predict_mod_ypr` | `predict_mod(param, type = "ypr", ...)`: what it adds to `param` |
 | `predictModThompBell({ age \| midLengths, meanWeight, meanValue, FM, Z, M, Linf, K, t0, tc, Lc, Lmat, wmat, a, b, par }, { FMChange, EChange, FMRelative, LcChange, tcChange, sList, stockSize1, ageUnit, currE, currLc, plusGroup, LWUnit })`, giving `{ branch: "grid", ... }` or `{ branch: "FM_change", ... }` | `prediction::predict_mod_thomp_bell` | `predict_mod(param, type = "ThompBell", ...)`: either of its two lists |
 | `predictModBoot(lfq, boot, { type, FMChange, natMort, bootSel, a, b, Lmat, wmat, Lr, tr, stockSize1, ageUnit, plusGroup, LWUnit, binSize, CI })`, giving `{ SPR, F01, Fmax, F05, F04, FF01, FFmax, FF05, FF04, columns, maxDen, median, CI, FMcurr, skip, FM_change, totY, meanB, predType, warnings }` | `prediction::predict_mod_boot` | `predict_mod(param, boot = boot, ...)`: the columns it adds to `bootRaw`, their `maxDen`, `median` and `CI`, `misc` and R's warnings |
+| `zCpue(cohort, age, CPUE, { method, omitAge1 })`, giving `{ Z_mat: [{ name, values }] }` or `{ Z }` | `mortality::z_cpue` | `Z_CPUE(param, method, omit_age1)`: the `Z_mat` or `Z` it adds to `param` |
+| `mStochThen(boot, { resid, seed, CI })`, giving `{ M_Then, maxDen, median, CI }` | `mortality::m_stoch_then` | `MstochThen(boot, resid, seed, CI)`: the column it adds to `bootRaw`, and its `maxDen`, `median` and `CI` |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -2920,6 +2967,22 @@ and `FF04` optional), `columns`, their `maxDen`, `median` and `CI`, `FMcurr`, `s
 `PredictModBootMissingLengthWeight`, `PredictModBootMissingRecruitment`,
 `PredictModBootVpaWithYpr`, `PredictModBootColumnLength`, `PredictModBootMissingLinf` and
 `ApproxTooFewValues`.
+`zCpue` (#155, `src/mortality/z_cpue.rs`) takes what Python's `z_cpue` does, the three vectors
+as arguments (`cohort` an array of strings, `age` numbers or strings, `CPUE` numbers, `null` and
+`undefined` R's `NA`) and `{ method, omitAge1 }`. It returns `ZCpue`: `{ Z_mat }` with the
+standard method, R's data frame as an array of `ZMatColumn`s `{ name, values }` in R's order
+(`values` an array of strings for the cohort column, else a `Float64Array`), not an object keyed
+by label, as Python's dict is: a JavaScript object lists integer keys (a cohort `"2002"`) before
+the others, which would lose R's order; else `{ Z }`. `mStochThen` (#155,
+`src/mortality/stoch_then.rs`) takes a `BootObject` as `catchCurveBoot` does, and passes every
+`bootRaw` column and `seed` (left out or `null`: empty, R's `NULL`) to the core, as Python's
+`m_stoch_then`, so `checkBoot`'s error is the core's `BootMissingColumns`, not `InvalidArgument`
+as for the other boot functions, whose bindings check the columns. `{ resid, seed, CI }`, `seed`
+a whole number or `null`. It returns `MStochThen`: `M_Then`, a `Float64Array`, and its `maxDen`,
+`median` and `CI` keyed by `"M_Then"`. Their error kinds are `UnknownZCpueMethod`,
+`TooFewCpueAgeGroups`, `CpueLengthMismatch` and `EmptyAgeLabel` (`zCpue`), and
+`BootMissingColumns`, `BootSeedCount`, `BootRawColumnLength`, `SeedOutOfRange` and
+`InvalidSeed` (`mStochThen`).
 
 The binding is laid out as the core: `src/lfq.rs` and `src/lfq/` (`create.rs`, `modify.rs`) for
 the data (`resample.rs`, `lfqResample`), `src/growth.rs` for the VBGF, `src/mortality.rs` for
@@ -3088,6 +3151,7 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `lfqraise.test.mjs` | All 38 `lfqRaise` cases (#134) at the tiers of `tests/parity/lfqraise.rs`: whether the raised catch is a vector or a matrix and the raising table's groups `EXACT`, every number `CLOSE`, R's stops as their kinds; the 30 cases whose data an `LfqData` holds through one too. 0.05 s |
 | `vpa-api.test.mjs` | The conversions, defaults (`undefined` and `null`), `par`, options, result keys, warnings, messages and error kinds of `vpaAge` and `vpaLength` (an `LfqData` stays the caller's); of `lfqRaise` (#134): its data, named landings, `sampleWeight` and `LWUnit`, the raising table, R's stops as their kinds, and what R does not read (`sampleWeight` and `raiseBy` without `landings`) |
 | `predictmod.test.mjs` | All 49 `predictmod_ypr`, 71 `predictmod_tb_grid` and 71 `predictmod_tb_fm` cases (#123) at the tiers of `tests/parity/prediction.rs` and `thomp_bell.rs`, as `test_parity_prediction.py`: every value `CLOSE`, the Thompson and Bell reference points, columns, shapes and R's `try-error` `EXACT`, R's stops as their kinds (`sameError` pairs the predict_mod kinds with R's messages as `same_error` does; an unknown `LWUnit` is `InvalidArgument`). 4.6 s, every case in CI; `types.ts` checks the two functions' types |
+| `zcpue-mstochthen.test.mjs` | All 44 `Z_CPUE` and 19 of the 20 `MstochThen` cases (#155; `mstochthen_then_boot` has no binding) at the tiers of `tests/parity/z_cpue.rs` and `m_stoch_then.rs`, as `test_parity_z_cpue_stoch_then.py`: `Z_mat`'s column names, kinds and labels and `maxDen` `EXACT`; every Z, `M_Then`, median and `CI` `CLOSE`; R's stops and the inputs the core rejects by their kinds. Ages as numbers and labels, integer labels in R's order, the options, and every error kind of both. 0.1 s, every case in CI; `types.ts` checks their types |
 | `predictmod-boot.test.mjs` | All 27 `predict_mod(boot = )` cases (#147) at the tiers of `tests/parity/predict_mod_boot.rs`, as `test_parity_predict_mod_boot.py`: skip reasons, column names, warnings, which curves exist and `maxDen` `EXACT`; `FMcurr`, the added columns, medians, `CI`, `misc$FM_change` and the curves `CLOSE`; R's stops (the core's message, R's own but for the missing `Linf`). `natMort` as values, R's stops without its inputs, and the kind `PredictModBootColumnLength`. 3.7 s, every case in CI |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
 | `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 14 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) and `bootsummary_binned3_blocks` (64 s, at its tiers; 2026-12-18) run only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
@@ -3180,6 +3244,10 @@ and 448,540 on `main` after #124 (measured 2026-12-18 with wasm-pack 0.12.1 on b
 `predictModBoot` (#147) adds 35 KB (12 KB gzipped), `predict_mod_boot` and `approx()`:
 1,141,482 bytes, 470,568 gzipped (`gzip -9`), up from the 1,106,015 and 458,792 of #140, the
 last change to the package on `main` (measured 2026-12-18 with wasm-pack 0.12.1).
+`zCpue` and `mStochThen` (#155) add 142 KB (68 KB gzipped), most of it `MstochThen`'s
+embedded `thenBoot` (`coef.csv` and `logres.csv`, 124 KB of text, parsed on first use):
+1,285,132 bytes, 538,604 gzipped (`gzip -9`), up from 1,142,957 and 470,466 on `main` after
+#154 (measured 2026-12-21 with wasm-pack 0.12.1 on both).
 
 ## Web app
 
@@ -4109,7 +4177,8 @@ lowers `pw_reversed` to 28/36 identical.
 `Z_CPUE(param, method = "standard", omit_age1 = FALSE)` (`R/Z_CPUE.R`, lines 52-108 at the
 pinned commit): total mortality from catch per unit of effort by age (Sparre and Venema 1998),
 with the standard method (Z between every pair of age groups), Heincke's or Robson and
-Chapman's.
+Chapman's. The bindings (#155) are `parrotfish.mortality.z_cpue` in Python and `zCpue` in
+JavaScript ("Python API", "WebAssembly API").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -4170,7 +4239,9 @@ are inputs Rust rejects (see "Input validation"); the comparison checks what R d
 pinned commit): natural mortality M for each resample of a bootstrapped growth analysis
 (`ELEFAN_GA_boot`'s `lfqBoot`), with Then et al.'s (2015) growth-based model `M = a K^b
 Linf^c` (`M_empirical`'s `"Then_growth"`) and, per resample, coefficients drawn from 2000
-bootstrap refits of that model, optionally times a drawn residual.
+bootstrap refits of that model, optionally times a drawn residual. The bindings (#155) are
+`parrotfish.mortality.m_stoch_then` in Python and `mStochThen` in JavaScript ("Python API",
+"WebAssembly API").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -6057,8 +6128,8 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `pt`, `qt`, `pbeta` | 19080/19175 | 19080/19175 | 19175/19175 | not bound | not bound |
 | `bootUniSummary` | 9616/9701 | 9616/9701 | 9701/9701 | 64/64 (#80: the summaries) | 64/64 |
 | `Z_BevertonHolt` | (ported after) | 87/87 | 87/87 | 87/87 (#117) | 87/87 |
-| `Z_CPUE` | (ported after) | (ported after) | 247/247 (#151) | not bound | not bound |
-| `MstochThen` | (ported after) | (ported after) | 7345/7345 (#153) | not bound | not bound |
+| `Z_CPUE` | (ported after) | (ported after) | 247/247 (#151) | (bound after) | 247/247 (#155) |
+| `MstochThen` | (ported after) | (ported after) | 7345/7345 (#153) | (bound after) | 1127/1127 (#155; the values JavaScript gets: `thenBoot` has no binding) |
 | `powell_wetherall` | (ported after) | 1038/1038 | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) | 1038/1038 |
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
 | `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 13984/13984 (#111; #134: landings) |

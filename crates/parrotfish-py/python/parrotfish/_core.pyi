@@ -30,10 +30,13 @@ from parrotfish.mortality import (
     CatchCurve,
     CatchCurveBoot,
     MEstimates,
+    MStochThen,
     PowellWetherall,
     SizeDependentM,
     ZBevertonHolt,
     ZBevertonHoltAge,
+    ZCpueMatrix,
+    ZCpueZ,
 )
 from parrotfish.prediction import (
     PredictModBoot,
@@ -67,6 +70,7 @@ __all__ = [
     "lfq_raise",
     "lfq_resample",
     "m_empirical",
+    "m_stoch_then",
     "powell_wetherall",
     "predict_mod_boot",
     "predict_mod_thomp_bell",
@@ -81,6 +85,7 @@ __all__ = [
     "vpa_length",
     "z_beverton_holt",
     "z_beverton_holt_age",
+    "z_cpue",
 ]
 
 __version__: str
@@ -330,6 +335,31 @@ def powell_wetherall(
     reg_int: tuple[int, int] | Sequence[int] | npt.ArrayLike,
     catch_columns: int | Sequence[int] | None = None,
 ) -> PowellWetherall: ...
+@overload
+def z_cpue(
+    cohort: Sequence[str],
+    age: npt.ArrayLike | Sequence[str],
+    cpue: npt.ArrayLike,
+    *,
+    method: Literal["standard"] = "standard",
+    omit_age1: bool = False,
+) -> ZCpueMatrix: ...
+@overload
+def z_cpue(
+    cohort: Sequence[str],
+    age: npt.ArrayLike | Sequence[str],
+    cpue: npt.ArrayLike,
+    *,
+    method: Literal["Heincke", "RobsonChapman"],
+    omit_age1: bool = False,
+) -> ZCpueZ: ...
+def m_stoch_then(
+    boot: Mapping[str, Any],
+    *,
+    resid: bool = False,
+    seed: int | None = None,
+    ci: float = 95.0,
+) -> MStochThen: ...
 def select_ogive(
     s_list: SelectivityList | Mapping[str, Any], Lt: npt.ArrayLike, Lc: float | None = None
 ) -> npt.NDArray[np.float64]: ...
