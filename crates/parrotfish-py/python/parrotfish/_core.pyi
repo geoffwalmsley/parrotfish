@@ -45,7 +45,8 @@ from parrotfish.prediction import (
     StockParam,
     YprParam,
 )
-from parrotfish.selectivity import SelectivityList
+from parrotfish.production import ProdMod
+from parrotfish.selectivity import Select, SelectGillnet, SelectivityList, SelectTrawlNet
 from parrotfish.vpa import Raised, Vpa, VpaBoot, VpaPar
 
 __all__ = [
@@ -75,9 +76,11 @@ __all__ = [
     "predict_mod_boot",
     "predict_mod_thomp_bell",
     "predict_mod_ypr",
+    "prod_mod",
     "read_measurements_csv",
     "read_measurements_csv_text",
     "restructure",
+    "select",
     "select_ogive",
     "vbgf",
     "vpa_age",
@@ -363,6 +366,33 @@ def m_stoch_then(
 def select_ogive(
     s_list: SelectivityList | Mapping[str, Any], Lt: npt.ArrayLike, Lc: float | None = None
 ) -> npt.NDArray[np.float64]: ...
+@overload
+def select(
+    mid_lengths: npt.ArrayLike | Sequence[str] | None,
+    type: Literal["gillnet"],
+    catch_per_net: npt.ArrayLike,
+    mesh_sizes: npt.ArrayLike | None,
+) -> SelectGillnet: ...
+@overload
+def select(
+    mid_lengths: npt.ArrayLike | Sequence[str] | None,
+    type: Literal["trawl_net"],
+    catch_per_net: npt.ArrayLike,
+    mesh_sizes: npt.ArrayLike | None,
+) -> SelectTrawlNet: ...
+@overload
+def select(
+    mid_lengths: npt.ArrayLike | Sequence[str] | None,
+    type: str | None,
+    catch_per_net: npt.ArrayLike,
+    mesh_sizes: npt.ArrayLike | None,
+) -> Select: ...
+def prod_mod(
+    year: npt.ArrayLike,
+    Y: npt.ArrayLike,
+    f: npt.ArrayLike | None = None,
+    CPUE: npt.ArrayLike | None = None,
+) -> ProdMod: ...
 def predict_mod_ypr(
     param: YprParam | Mapping[str, Any],
     *,

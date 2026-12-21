@@ -46,8 +46,8 @@ results or behaviour.
 | R's `optim(method = "BFGS")` (stats) | `parrotfish_core::roptim::optim_bfgs` | Ported (`vmmin`, `fmingr`'s central differences) | Unit tests: Rosenbrock, a quadratic and R's stops, every result and count bit-identical to R |
 | `catchCurve(boot = )`: `catchCurve_boot`, `ccAutoRegInt`, with `bootLfq`, `bootGrowthPar` and `bootUniSummary` | `parrotfish_core::mortality::catch_curve_boot`, `cc_auto_reg_int` | Ported: every argument (`cumulative`, `calc_ogive`, `reg_int`, `agerange`, `natMort`, `robustReg`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's Z, FM, `L50`, `L75`, intercept, points and skip reason, and `maxDen`, the medians and `CI` (`bootUniSummary`; not the plot) | 21/21 reference cases (6291 values): every regression interval, skip reason and knife-edge selection identical; every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
-| `prod_mod` | `parrotfish_core::production::prod_mod` | Ported (#157): Schaefer's and Fox's equilibrium models, `f` or `CPUE` or both (not the plot; no bindings yet) | 18/18 reference cases (490 values); every value bit-identical to R (aarch64 macOS) |
-| `select` | `parrotfish_core::selectivity::select` | Ported (#158): the gillnet (Holt's method) and covered-codend trawl experiments, mid-lengths as numbers or labels with a plus group (not the plot; no bindings yet) | 32/32 reference cases (850 values); every value bit-identical to R (aarch64 macOS) |
+| `prod_mod` | `parrotfish_core::production::prod_mod` | Ported (#157): Schaefer's and Fox's equilibrium models, `f` or `CPUE` or both (not the plot; #161: Python `parrotfish.production.prod_mod`, JavaScript `prodMod`) | 18/18 reference cases (490 values); every value bit-identical to R (aarch64 macOS, wasm32) |
+| `select` | `parrotfish_core::selectivity::select` | Ported (#158): the gillnet (Holt's method) and covered-codend trawl experiments, mid-lengths as numbers or labels with a plus group (not the plot; #161: Python `parrotfish.selectivity.select`, JavaScript `select`) | 32/32 reference cases (850 values); every value bit-identical to R (aarch64 macOS, wasm32) |
 | `VPA` (without `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, `landings`, `sampleWeight` and `raiseBy` (#109, `VpaOptions::landings`), R's warnings and messages (`boot` below; not the plot) | 114/114 reference cases (13984 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#111, #134) |
 | `VPA(boot = )`: `VPA_boot`, with `bootLfq`, `bootGrowthPar`, `bootUniSummary`, `bootSkipWarning` and `checkSampledLfq` | `parrotfish_core::vpa::vpa_boot` | Ported: every argument (`natMort`, `catch_unit`, `catch_corFac`, `LW_unit`, `landings`, `sampleWeight`, `raiseBy`, `analysis_type`, `algorithm`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's N, B, fishing mortality at length, plus group, skip reason and warnings, and `maxDen`, median and `CI` (`bootUniSummary`; not the plot) | 36/36 reference cases (8736 values): every skip reason, plus group, length-class count and warning identical; every value bit-identical to R on aarch64 macOS and wasm32 (#140: Python `vpa_boot`, JavaScript `vpaBoot`) |
 | `lfqRaise` | `parrotfish_core::vpa::lfq_raise` | Ported: `by = "sample"` and `"year"` (named or not), measured or estimated sample weights, `a`, `b`, `LW_unit`, the raising table, every `stop()` but the one for data already raised | 38/38 reference cases (2297 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#134) |
@@ -74,18 +74,20 @@ The Python package exposes `LfqData`, `lfqCreate` (`parrotfish.lfq_create`, with
 and (#140) `VPA(boot = )` (`parrotfish.vpa.vpa_boot`),
 and (#123) `predict_mod` (`parrotfish.prediction.predict_mod_ypr`, `predict_mod_thomp_bell`)
 and (#147) `predict_mod(boot = )` (`parrotfish.prediction.predict_mod_boot`)
-and (#155) `Z_CPUE` (`parrotfish.mortality.z_cpue`) and `MstochThen` (`m_stoch_then`).
+and (#155) `Z_CPUE` (`parrotfish.mortality.z_cpue`) and `MstochThen` (`m_stoch_then`),
+and (#161) `prod_mod` (`parrotfish.production.prod_mod`) and `select`
+(`parrotfish.selectivity.select`).
 It runs their reference cases (37, 73, 26 and
 27, 33, 85, 18, 38, 25, 21, 15, and 15, 10, 9, 13, 16 and 21, 39, 38 and 49, 114 and 38, 36,
-and 49, 71 and 71, and 27, and 44 and 19 of `MstochThen`'s 20: `mstochthen_then_boot`, the
-embedded `thenBoot`, has no binding)
+and 49, 71 and 71, and 27, and 44 and 19 of `MstochThen`'s 20 (`mstochthen_then_boot`, the
+embedded `thenBoot`, has no binding), and 18 and 32)
 through Python (see "Python API"). The
 WebAssembly package exposes the same in JavaScript (`LfqData`, `lfqCreate`,
 `readMeasurementsCsv`, `lfqModify`, `vbgf`, `ageAtLength`, `mEmpirical`, `catchCurve`,
 `catchCurveAge`, `lfqRestructure`, `lfqFitCurves`, `elefanRsa`, `elefanGa`, `elefanSa`,
 `lfqResample`, `elefanGaBoot`, `elefanSaBoot`, `bootSummary`, `bootUniSummary`,
 `catchCurveBoot`, `zBevertonHolt`, `zBevertonHoltAge`, `powellWetherall`, `selectOgive`,
-`vpaAge`, `vpaLength`, `vpaBoot`, `lfqRaise`, `predictModYpr`, `predictModThompBell`, `predictModBoot`, `zCpue`, `mStochThen`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
+`vpaAge`, `vpaLength`, `vpaBoot`, `lfqRaise`, `predictModYpr`, `predictModThompBell`, `predictModBoot`, `zCpue`, `mStochThen`, `prodMod`, `select`), with a Web Worker that runs any of the five fits (the three, `elefanGaBoot`
 and `elefanSaBoot`) off the main thread, and runs the same reference cases through JavaScript
 (see "WebAssembly API"); `ELEFAN_SA`'s and `ELEFAN_SA_boot`'s through JavaScript at `PATH`.
 Every value of these is bit-identical to R's on wasm32 but `bootSummary`'s kernel density
@@ -216,7 +218,8 @@ crates/
     src/mortality/powell_wetherall.rs  powell_wetherall
     src/mortality/z_cpue.rs   z_cpue (Z_CPUE)
     src/mortality/stoch_then.rs  m_stoch_then (MstochThen)
-    src/selectivity.rs        select_ogive
+    src/selectivity.rs        select_ogive, select
+    src/production.rs         prod_mod
     src/vpa.rs                vpa_age, vpa_length (VPA)
     src/vpa/boot.rs           vpa_boot (VPA(boot = ))
     src/vpa/raise.rs          lfq_raise (lfqRaise); landings and sample weights by sample or year
@@ -227,7 +230,7 @@ crates/
     src/elefan/sa_boot.rs     fit_sa_boot (ELEFAN_SA_boot)
     src/boot.rs               boot_uni_summary (bootUniSummary); reading a boot object (boot_raw, seed)
     src/progress.rs           progress callbacks, Ctrl-C and the GIL during a fit
-    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, selectivity.py, vpa.py, prediction.py, elefan.py, boot.py, _core.pyi (types), py.typed
+    python/parrotfish/        the package: __init__.py, lfq.py, growth.py, mortality.py, selectivity.py, vpa.py, prediction.py, production.py, elefan.py, boot.py, _core.pyi (types), py.typed
     tests/                    pytest: conversions, errors, fits, and R parity of each function
     pyproject.toml, uv.lock   the package, and the dev tools uv installs (pytest, ruff, mypy, pandas)
   parrotfish-wasm/            wasm-bindgen bindings, built with wasm-pack (see "WebAssembly API")
@@ -243,7 +246,8 @@ crates/
     src/mortality/powell_wetherall.rs  powellWetherall
     src/mortality/z_cpue.rs   zCpue (Z_CPUE)
     src/mortality/stoch_then.rs  mStochThen (MstochThen)
-    src/selectivity.rs        selectOgive (select_ogive)
+    src/selectivity.rs        selectOgive (select_ogive), select
+    src/production.rs         prodMod (prod_mod)
     src/vpa.rs                vpaAge, vpaLength (VPA)
     src/vpa/boot.rs           vpaBoot (VPA(boot = ))
     src/vpa/raise.rs          lfqRaise; landings and sample weights by sample or year
@@ -2067,6 +2071,8 @@ on all cores, with the same results (see "Performance").
 | `Z_CPUE(param, method = "standard", omit_age1 = FALSE)` | `parrotfish.mortality.z_cpue(cohort, age, cpue, *, method="standard", omit_age1=False)` | `mortality::z_cpue` |
 | `MstochThen(boot, resid = FALSE, seed = NULL, CI = 95)`: what it adds to `boot` | `parrotfish.mortality.m_stoch_then(boot, *, resid=False, seed=None, ci=95.0)` | `mortality::m_stoch_then` |
 | `select_ogive(s_list, Lt, Lc = NA)` | `parrotfish.selectivity.select_ogive(s_list, Lt, Lc=None)` | `selectivity::select_ogive` |
+| `select(param, plot = FALSE)`: what it adds to `param` | `parrotfish.selectivity.select(mid_lengths, type, catch_per_net, mesh_sizes)` | `selectivity::select` |
+| `prod_mod(data, plot = FALSE)` | `parrotfish.production.prod_mod(year, Y, f=None, CPUE=None)` | `production::prod_mod` |
 | `VPA(param, catch_columns = NA, catch_unit = NA, catch_corFac = NA, terminalF = NA, terminalE = NA, analysis_type = "VPA", algorithm = "new", plus_group = TRUE, LW_unit = "kg", landings = NULL, sampleWeight = NULL, raiseBy = "sample")`, `param` with `age` | `parrotfish.vpa.vpa_age(data, par, *, catch_columns=None, catch_unit=None, catch_cor_fac=None, terminal_F=None, terminal_E=None, analysis_type="VPA", algorithm="new", plus_group=True, LW_unit="kg", landings=None, sample_weight=None, raise_by="sample")` | `vpa::vpa_age` |
 | the same, `param` with `midLengths` | `parrotfish.vpa.vpa_length(data, par, *, ...)`, the same arguments | `vpa::vpa_length` |
 | `VPA(param, boot = boot, catch_unit = NA, catch_corFac = NA, LW_unit = "kg", landings = NULL, sampleWeight = NULL, raiseBy = "sample", analysis_type = "VPA", algorithm = "new", natMort = NULL, yearSel = NA, yearCombine = FALSE, binSize = NA, CI = 95)`: what it adds to `boot` | `parrotfish.vpa.vpa_boot(lfq, boot, *, nat_mort=None, fm=None, a=None, b=None, catch_unit=None, catch_cor_fac=None, LW_unit="kg", landings=None, sample_weight=None, raise_by="sample", analysis_type="VPA", algorithm="new", year_sel=None, year_combine=False, bin_size=None, ci=95.0)` | `vpa::vpa_boot` |
@@ -2404,6 +2410,28 @@ It returns `MStochThen`, as `catch_curve_boot` returns its columns: `M_Then`, a 
 `"M_Then"`. The boot object is not returned with the column added: no `_boot` binding returns
 the boot object.
 
+**prod_mod** (#161). `parrotfish.production.prod_mod(year, Y, f=None, CPUE=None)`
+(`src/production.rs`, the module `parrotfish.production`) takes R's `data` columns as
+arguments, each anything numpy reads (NaN is R's `NA`); `f` and `CPUE` left out (or `None`) are
+missing from R's `data`, so R's `Y/CPUE` or `Y/f` replaces the one left out. It returns
+`ProdMod`, R's list in R's order by R's names: `year`, `Y`, `f`, `CPUE` and `ln_CPUE` as
+float64 arrays, `Schaefer_lm` and `Fox_lm` as `(a, b)` tuples, and the six scalars
+(`Schaefer_MSY`, `Schaefer_fMSY`, `Schaefer_Bv`, `Fox_MSY`, `Fox_fMSY`, `Fox_Bv`). Vectors of
+different lengths raise the core's `ProdModLengthsDiffer` (R stops or recycles `Y`).
+
+**select** (#161). `parrotfish.selectivity.select(mid_lengths, type, catch_per_net,
+mesh_sizes)` (`src/selectivity.rs`) takes R's `param` as four arguments: `mid_lengths` numbers
+or strings as `catch_curve_age` reads ages (`"25.5+"` is 25.5), `type` R's name
+(case-sensitive), `catch_per_net` (R's `CatchPerNet_mat`) a 2-dimensional array of a row per
+length class and a column per net, and `mesh_sizes`. `None` for `mid_lengths` or `type` is R's
+`NULL`, which raises R's message; `None` or an empty `mesh_sizes` raises the core's
+`SelectNoMeshSizes` (R returns results of length 0). It returns `type`, then what R adds to
+`param`, R's `.` as `_`: `SelectGillnet` (`classes_num`, `SNet1`, `SNet2`, `lnNet2_Net1`,
+`linear_mod`, `LmNet1`, `LmNet2`, `SF`, `stand_dev`) or `SelectTrawlNet` (`classes_num`,
+`SLobs`, `SLest`, `lnSL`, `linear_mod`, `S1`, `S2`, `L25`, `L50`, `L75`, `SF`), the vectors
+float64 arrays and `linear_mod` the regression's `(intercept, slope)` rather than R's `lm`
+object. `param` itself is not returned. The stub overloads `select` on `type`.
+
 ### Conversions
 
 - **Arrays** go through `numpy.asarray(x, dtype="float64")`, so lists, any numeric dtype, any
@@ -2527,11 +2555,11 @@ While a fit runs, other Python threads run (a test counts a thread's loop during
 `catch_curve`, `catch_curve_age`, `restructure`, `fit_curves`, `fit_rsa`, `fit_ga`, `fit_sa`,
 `lfq_resample`, `fit_ga_boot`, `fit_sa_boot`, `boot_summary`, `boot_uni_summary`,
 `catch_curve_boot`, `z_beverton_holt`, `z_beverton_holt_age`, `powell_wetherall`,
-`select_ogive`, `vpa_age`, `vpa_length`, `vpa_boot`, `lfq_raise`, `predict_mod_ypr`, `predict_mod_thomp_bell`, `predict_mod_boot`, `z_cpue`, `m_stoch_then`); each
+`select_ogive`, `vpa_age`, `vpa_length`, `vpa_boot`, `lfq_raise`, `predict_mod_ypr`, `predict_mod_thomp_bell`, `predict_mod_boot`, `z_cpue`, `m_stoch_then`, `select`, `prod_mod`); each
 family of methods is a Python module that re-exports its functions and defines the `TypedDict`s
 of their results, as `parrotfish-core` has a module per family: `parrotfish.lfq` (also
 re-exported at the top level, as the data the families share), `parrotfish.growth`,
-`parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.vpa`, `parrotfish.prediction`, `parrotfish.elefan` and `parrotfish.boot` (what the bootstrap functions
+`parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.vpa`, `parrotfish.prediction`, `parrotfish.production`, `parrotfish.elefan` and `parrotfish.boot` (what the bootstrap functions
 share, as the core's `boot`). A new binding follows the same pattern: the
 functions in a Rust module of `parrotfish-py/src/` named after the core's, R's arguments in
 `snake_case` with R's defaults (the first, the data, positional; the rest keyword-only),
@@ -2639,6 +2667,15 @@ inputs the core rejects are checked against what R does with them, as in Rust (`
 stop, a stop or a result). It also checks ages as numbers, labels and arrays, the errors of
 both functions, and a boot object without `seed`. `test_boot.py` runs `m_stoch_then` on a
 `fit_ga_boot` result. 0.2 s (measured 2026-12-21, aarch64 macOS, debug build).
+
+`test_parity_prod_mod_select.py` (#161) runs all 18 `prod_mod` and 32 `select` cases at the
+tiers of `tests/parity/prod_mod.rs` and `select.rs`: every vector, coefficient and scalar
+`CLOSE` (bit-identical on aarch64 macOS), the keys in R's order, and R's stops as
+`ParrotfishError` with the core's message for each of R's. The inputs the core rejects are
+checked against what R does with them, as in Rust: "variable lengths differ" for vectors of
+different lengths and an empty label, results of length 0 without mesh sizes. It also checks
+`f`, `CPUE` or both, mid-lengths as numbers, labels and Fortran-ordered arrays, and the errors
+of both functions. 0.2 s (measured 2026-12-21, aarch64 macOS, debug build).
 
 `test_parity_boot.py` (#80) runs all 15 `lfqResample`, 10 `ELEFAN_GA_boot`, 14 `bootSummary` (`bootsummary_binned3_blocks` marked `slow`: 71 s), 16
 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons
@@ -2762,6 +2799,8 @@ in a Web Worker"). The crate converts between JavaScript values and Rust, and ca
 | `predictModBoot(lfq, boot, { type, FMChange, natMort, bootSel, a, b, Lmat, wmat, Lr, tr, stockSize1, ageUnit, plusGroup, LWUnit, binSize, CI })`, giving `{ SPR, F01, Fmax, F05, F04, FF01, FFmax, FF05, FF04, columns, maxDen, median, CI, FMcurr, skip, FM_change, totY, meanB, predType, warnings }` | `prediction::predict_mod_boot` | `predict_mod(param, boot = boot, ...)`: the columns it adds to `bootRaw`, their `maxDen`, `median` and `CI`, `misc` and R's warnings |
 | `zCpue(cohort, age, CPUE, { method, omitAge1 })`, giving `{ Z_mat: [{ name, values }] }` or `{ Z }` | `mortality::z_cpue` | `Z_CPUE(param, method, omit_age1)`: the `Z_mat` or `Z` it adds to `param` |
 | `mStochThen(boot, { resid, seed, CI })`, giving `{ M_Then, maxDen, median, CI }` | `mortality::m_stoch_then` | `MstochThen(boot, resid, seed, CI)`: the column it adds to `bootRaw`, and its `maxDen`, `median` and `CI` |
+| `prodMod({ year, Y, f, CPUE })`, giving `{ year, Y, f, CPUE, Schaefer_lm, Fox_lm, Schaefer_MSY, Schaefer_fMSY, Schaefer_Bv, ln_CPUE, Fox_MSY, Fox_fMSY, Fox_Bv }` | `production::prod_mod` | `prod_mod(data, plot = FALSE)` |
+| `select({ midLengths, type, catchPerNet, meshSizes })`, giving `{ type, classesNum, SNet1, SNet2, lnNet2_Net1, linearMod, LmNet1, LmNet2, SF, standDev }` or `{ type, classesNum, SLobs, SLest, lnSL, linearMod, S1, S2, L25, L50, L75, SF }` | `selectivity::select` | `select(param, plot = FALSE)`: what it adds to `param` |
 | `version()` | | |
 
 Conventions, which later functions keep:
@@ -2991,6 +3030,21 @@ a whole number or `null`. It returns `MStochThen`: `M_Then`, a `Float64Array`, a
 `BootMissingColumns`, `BootSeedCount`, `BootRawColumnLength`, `SeedOutOfRange` and
 `InvalidSeed` (`mStochThen`).
 
+`prodMod` (#161, `src/production.rs`) takes R's `data` as an object, `{ year, Y, f, CPUE }`
+(`ProdModData`): `year` and `Y` required, `f` and `CPUE` left out or `null` missing from R's
+`data`, each a `Float64Array` or an array of numbers (`null` and `undefined` elements R's `NA`).
+It returns `ProdMod`, R's list by R's names in R's order, the vectors `Float64Array`s and
+`Schaefer_lm` and `Fox_lm` `[a, b]`. `select` (#161, `src/selectivity.rs`) takes R's `param`,
+`{ midLengths, type, catchPerNet, meshSizes }` (`SelectParam`; `catchPerNet` is R's
+`CatchPerNet_mat`, a `MatrixInput`), `midLengths` numbers or strings (`"25.5+"`), `midLengths`,
+`type` and `meshSizes` left out or `null` R's `NULL`. It returns `Select`, `SelectGillnet` or
+`SelectTrawlNet` by `type`, R's names with `classes.num`, `linear_mod` and `stand.dev` in
+camelCase (`linearMod` the regression's `[intercept, slope]`), as Python's `select`. Their error
+kinds are `ProdModLengthsDiffer`, `RegressionNoCases` and `RegressionNotFinite` (`prodMod`), and
+`SelectMissingMidLengths`, `SelectMissingType`, `UnknownSelectType`, `SelectTooFewNets`,
+`SelectLengthsDiffer`, `SelectNoMeshSizes`, `EmptyAgeLabel`, `RegressionNoCases` and
+`RegressionNotFinite` (`select`).
+
 The binding is laid out as the core: `src/lfq.rs` and `src/lfq/` (`create.rs`, `modify.rs`) for
 the data (`resample.rs`, `lfqResample`), `src/growth.rs` for the VBGF, `src/mortality.rs` for
 `M_empirical` and `catchCurve` (`src/mortality/boot.rs`, `catchCurveBoot`), `src/boot.rs` for
@@ -3159,6 +3213,7 @@ of the Rust tests, reading the inputs and R's outputs from `reference/output/`
 | `vpa-api.test.mjs` | The conversions, defaults (`undefined` and `null`), `par`, options, result keys, warnings, messages and error kinds of `vpaAge` and `vpaLength` (an `LfqData` stays the caller's); of `lfqRaise` (#134): its data, named landings, `sampleWeight` and `LWUnit`, the raising table, R's stops as their kinds, and what R does not read (`sampleWeight` and `raiseBy` without `landings`) |
 | `predictmod.test.mjs` | All 49 `predictmod_ypr`, 71 `predictmod_tb_grid` and 71 `predictmod_tb_fm` cases (#123) at the tiers of `tests/parity/prediction.rs` and `thomp_bell.rs`, as `test_parity_prediction.py`: every value `CLOSE`, the Thompson and Bell reference points, columns, shapes and R's `try-error` `EXACT`, R's stops as their kinds (`sameError` pairs the predict_mod kinds with R's messages as `same_error` does; an unknown `LWUnit` is `InvalidArgument`). 4.6 s, every case in CI; `types.ts` checks the two functions' types |
 | `zcpue-mstochthen.test.mjs` | All 44 `Z_CPUE` and 19 of the 20 `MstochThen` cases (#155; `mstochthen_then_boot` has no binding) at the tiers of `tests/parity/z_cpue.rs` and `m_stoch_then.rs`, as `test_parity_z_cpue_stoch_then.py`: `Z_mat`'s column names, kinds and labels and `maxDen` `EXACT`; every Z, `M_Then`, median and `CI` `CLOSE`; R's stops and the inputs the core rejects by their kinds. Ages as numbers and labels, integer labels in R's order, the options, and every error kind of both. 0.1 s, every case in CI; `types.ts` checks their types |
+| `prodmod-select.test.mjs` | All 18 `prod_mod` and 32 `select` cases (#161) at the tiers of `tests/parity/prod_mod.rs` and `select.rs`, as `test_parity_prod_mod_select.py`: every vector, coefficient and scalar `CLOSE` (bit-identical on wasm32: 490 and 850 values), the keys in R's order, R's stops by their kinds (`sameError`) and the inputs the core rejects against what R does with them. `f`, `CPUE` or both, mid-lengths as numbers and labels, and every error kind of both. 0.1 s, every case in CI; `types.ts` checks their types |
 | `predictmod-boot.test.mjs` | All 27 `predict_mod(boot = )` cases (#147) at the tiers of `tests/parity/predict_mod_boot.rs`, as `test_parity_predict_mod_boot.py`: skip reasons, column names, warnings, which curves exist and `maxDen` `EXACT`; `FMcurr`, the added columns, medians, `CI`, `misc$FM_change` and the curves `CLOSE`; R's stops (the core's message, R's own but for the missing `Linf`). `natMort` as values, R's stops without its inputs, and the kind `PredictModBootColumnLength`. 3.7 s, every case in CI |
 | `api.test.mjs`, `elefan-api.test.mjs`, `elefan-rsa-sa-api.test.mjs` | The conversions, the defaults (`undefined` and `null`), the parameter objects, the result's keys (Python's), the seed (drawn, reported, repeated; `drawSeed`; no `crypto`), `progress` (stopping, exceptions), the clock (no `performance`), every error kind and the `line` of a CSV error (LF, CRLF, blank lines) |
 | `boot.test.mjs` | All 15 `lfqResample`, 10 `ELEFAN_GA_boot` (each also step-wise, `ElefanGaBootRun`: the same result and steps), 9 `ELEFAN_SA_boot` (at `PATH`, `elefansa`'s tier; each also step-wise, `ElefanSaBootRun`; resample 1 replayed with `elefanSa`, its score trace against R's), 14 `bootSummary`, 16 `bootUniSummary` and 21 `catchCurve(boot = )` cases at the tiers of the Rust comparisons (as `test_parity_boot.py`, see "Python API"); `progress` sees every generation (temperature step) and resample. `bootsummary_binned3` (3 s of a debug build) and `bootsummary_binned3_blocks` (64 s, at its tiers; 2026-12-18) run only with `PARROTFISH_FULL_PARITY=1`; the others run in 2 s |
@@ -3255,6 +3310,9 @@ last change to the package on `main` (measured 2026-12-18 with wasm-pack 0.12.1)
 embedded `thenBoot` (`coef.csv` and `logres.csv`, 124 KB of text, parsed on first use):
 1,285,132 bytes, 538,604 gzipped (`gzip -9`), up from 1,142,957 and 470,466 on `main` after
 #154 (measured 2026-12-21 with wasm-pack 0.12.1 on both).
+`prodMod` and `select` (#161) add 16 KB (6 KB gzipped), `prod_mod`, `select` and the parts of
+`lm()` they link: 1,302,084 bytes, 544,805 gzipped (`gzip -9`), up from 1,286,460 and 538,997
+on `main` after #160 (measured 2026-12-21 with wasm-pack 0.12.1 on both).
 
 ## Web app
 
@@ -4501,7 +4559,8 @@ TropFishR f64e2c1. With Apple's libm in place of the port, 19 values of the thre
 `select(param, plot = FALSE)` (`R/select.R`, lines 73-178 at the pinned commit): selectivity
 from experimental catches (Sparre and Venema 1998), of two gillnets of different mesh sizes
 (Holt's method: normal selection curves with a common spread) or of a trawl codend with a cover
-(a logistic curve). No bindings yet.
+(a logistic curve). The bindings (#161) are `parrotfish.selectivity.select` in Python and
+`select` in JavaScript ("Python API", "WebAssembly API").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -4561,7 +4620,8 @@ the lengths), no `type`, an unknown `type`, one column, fewer rows than classes,
 left, an infinite length. Every vector, coefficient and scalar is `CLOSE`, R's stops `EXACT`;
 two inputs Rust rejects (an empty label, no `meshSizes`; see "Input validation") are checked
 against what R does. All 850 values are bit-identical to R on aarch64 macOS (measured
-2026-12-21 at TropFishR f64e2c1).
+2026-12-21 at TropFishR f64e2c1), and on wasm32 through JavaScript (#161). Every case also runs
+through Python (`test_parity_prod_mod_select.py`) and JavaScript (`prodmod-select.test.mjs`).
 
 Checked that the comparison can fail (2026-12-21): not clearing `lnSL` beyond the first full
 retention fails five trawl cases, `select_trawl_unsorted` among them.
@@ -5500,7 +5560,8 @@ outside, NaN `xout`, dropped NA pairs, ordering and averaged ties, and its stop.
 `prod_mod(data, plot = FALSE)` (`R/prod_mod.R`, lines 79-151 at the pinned commit): the
 equilibrium surplus production models of Schaefer (1954) and Fox (1970), fitted by linear
 regression of the catch per unit of effort (Schaefer) and of its logarithm (Fox) on the effort.
-No bindings yet.
+The bindings (#161) are `parrotfish.production.prod_mod` in Python and `prodMod` in JavaScript
+("Python API", "WebAssembly API").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -5554,7 +5615,9 @@ on them; they never stop R (`qt(0.975, 0)` only warns "NaNs produced"), so Rust 
 given, a small data set, the quirks above, two years (an exact line, no residual degree of
 freedom), and lengths that differ (Rust rejects, see "Input validation"). Every vector, the
 coefficients, MSY, fMSY and the virgin biomass are `CLOSE`; R's stops `EXACT`. All 490 values
-are bit-identical to R on aarch64 macOS (measured 2026-12-21 at TropFishR f64e2c1).
+are bit-identical to R on aarch64 macOS (measured 2026-12-21 at TropFishR f64e2c1), and on
+wasm32 through JavaScript (#161). Every case also runs through Python
+(`test_parity_prod_mod_select.py`) and JavaScript (`prodmod-select.test.mjs`).
 
 Checked that the comparison can fail (2026-12-21): reading `b` from `coef()` instead of
 `summary()$coefficients[2]` fails `prodmod_equal_f`.
@@ -6283,8 +6346,8 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `MstochThen` | (ported after) | (ported after) | 7345/7345 (#153) | (bound after) | 1127/1127 (#155; the values JavaScript gets: `thenBoot` has no binding) |
 | `powell_wetherall` | (ported after) | 1038/1038 | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) | 1038/1038 |
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
-| `prod_mod` | (ported after) | (ported after) | 490/490 (#157) | not bound | not bound |
-| `select` | (ported after) | (ported after) | 850/850 (#158) | not bound | not bound |
+| `prod_mod` | (ported after) | (ported after) | 490/490 (#157) | (bound after) | 490/490 (#161) |
+| `select` | (ported after) | (ported after) | 850/850 (#158) | (bound after) | 850/850 (#161) |
 | `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 13984/13984 (#111; #134: landings) |
 | `lfqRaise` | (ported after) | (ported after) | 2297/2297 (#109) | (bound after) | 2297/2297 (#134) |
 | `predict_mod(type = "ypr")` | (ported after) | 50159/50159 | 50159/50159 | not bound | not bound |

@@ -290,6 +290,17 @@ export function sameError(error, rMessage) {
       const [, name] = m.match(/^(.*) not recognised/) ?? [];
       return rSays(`${name} not recognised, possible curve types are`);
     }
+    // select
+    case "SelectMissingMidLengths":
+      return rSays("The method requires midpoints of length classes (midLengths).");
+    case "SelectMissingType":
+      return rSays("Please indicate if a gillnet or trawl selectivity experiment was peroformed");
+    case "UnknownSelectType":
+      return rSays("object 'res2' not found");
+    case "SelectTooFewNets":
+      return rSays("subscript out of bounds");
+    case "SelectLengthsDiffer":
+      return rSays("variable lengths differ (found for 'classes.num')");
     // Z_BevertonHolt's message; powell_wetherall stops in its plot
     case "CatchColumnsRequired":
       return (

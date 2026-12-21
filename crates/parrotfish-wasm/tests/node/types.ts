@@ -32,8 +32,10 @@ import {
   powellWetherall,
   predictModBoot,
   predictModThompBell,
+  prodMod,
   predictModYpr,
   readMeasurementsCsv,
+  select,
   selectOgive,
   zBevertonHolt,
   zBevertonHoltAge,
@@ -96,6 +98,12 @@ import {
   type Matrix,
   type ParrotfishError,
   type ParrotfishErrorKind,
+  type ProdMod,
+  type ProdModData,
+  type Select,
+  type SelectGillnet,
+  type SelectParam,
+  type SelectTrawlNet,
   type ZCpue,
   type ZCpueOptions,
   type ZMatColumn,
@@ -819,3 +827,42 @@ const msKinds: ParrotfishErrorKind[] = [
 ];
 
 export { zcValues, zcZ, msM, msMedian, msCi, msKinds };
+
+// prod_mod: f or CPUE or both; the coefficients as [a, b]
+const pmData: ProdModData = { year: [2001, 2002, 2003], Y: Float64Array.from([10, 18, 23]), f: [2, 4, null] };
+const pm: ProdMod = prodMod(pmData);
+const pmLm: [number, number] = pm.Schaefer_lm;
+const pmMsy: number = pm.Fox_MSY;
+const pmLn: Float64Array = pm.ln_CPUE;
+prodMod({ year: [1], Y: [1], CPUE: [2], f: null });
+// @ts-expect-error: Y is required
+prodMod({ year: [1], f: [1] });
+// select: by type, gillnet or trawl_net
+const selParam: SelectParam = {
+  midLengths: ["6.5", "7.5+"],
+  type: "trawl_net",
+  catchPerNet: { data: [50, 1, 45, 3], shape: [2, 2] },
+  meshSizes: [1, 3],
+};
+const sl: Select = select(selParam);
+const selTrawl: SelectTrawlNet | undefined = sl.type === "trawl_net" ? sl : undefined;
+const selGill: SelectGillnet | undefined = sl.type === "gillnet" ? sl : undefined;
+const selL50: number | undefined = sl.type === "trawl_net" ? sl.L50 : undefined;
+const selSd: number | undefined = sl.type === "gillnet" ? sl.standDev : undefined;
+const selLm: [number, number] = sl.linearMod;
+select({ midLengths: null, type: null, catchPerNet: { data: [1, 2], shape: [1, 2] } });
+// @ts-expect-error: the types are R's, case-sensitive
+select({ ...selParam, type: "Gillnet" });
+// @ts-expect-error: the catch is a matrix
+select({ ...selParam, catchPerNet: [1, 2] });
+const pmSelKinds: ParrotfishErrorKind[] = [
+  "ProdModLengthsDiffer",
+  "SelectMissingMidLengths",
+  "SelectMissingType",
+  "UnknownSelectType",
+  "SelectTooFewNets",
+  "SelectLengthsDiffer",
+  "SelectNoMeshSizes",
+];
+
+export { pmLm, pmMsy, pmLn, selTrawl, selGill, selL50, selSd, selLm, pmSelKinds };

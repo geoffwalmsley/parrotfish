@@ -26,6 +26,10 @@
 //!   mortality from catch per unit of effort by age.
 //! - `selectOgive(sList, Lt, Lc)` ([`selectivity::select_ogive`]): `select_ogive`, the
 //!   fraction of each length the gear retains.
+//! - `select(param)` ([`selectivity::select`]): `select`, selectivity from a gillnet or
+//!   covered codend experiment.
+//! - `prodMod(data)` ([`production::prod_mod`]): `prod_mod`, Schaefer's and Fox's
+//!   equilibrium surplus production models.
 //! - `vpaAge(data, par, options)` and `vpaLength(data, par, options)` ([`vpa::vpa_age`],
 //!   [`vpa::vpa_length`]): `VPA`, virtual population analysis and cohort analysis of age and
 //!   of length data, with R's warnings and printed messages; with `landings`, the samples
@@ -95,6 +99,7 @@ pub mod growth;
 pub mod lfq;
 pub mod mortality;
 pub mod prediction;
+pub mod production;
 pub mod selectivity;
 pub mod vpa;
 
@@ -1010,6 +1015,118 @@ export interface SelectivityList {
   /** `tc`: ignored, as by R's `select_ogive`. */
   tc?: number | null;
 }
+
+/** The data of `prodMod`: R's `data`, `{ year, Y }` and `f` or `CPUE` or both (`NaN`, `null` or `undefined` is R's `NA`). */
+export interface ProdModData {
+  /** `year`: returned as it is. */
+  year: Float64Array | readonly (number | null | undefined)[];
+  /** `Y`: the catch in weight of each year. */
+  Y: Float64Array | readonly (number | null | undefined)[];
+  /** `f`: the fishing effort of each year. Without it, `Y/CPUE`. */
+  f?: Float64Array | readonly (number | null | undefined)[] | null;
+  /** `CPUE`: the catch per unit of effort of each year. Without it, `Y/f`. */
+  CPUE?: Float64Array | readonly (number | null | undefined)[] | null;
+}
+
+/** What `prodMod` returns: TropFishR's list of class `prod_mod`, by R's names, without the plot. */
+export interface ProdMod {
+  /** `year`: `data$year`. */
+  year: Float64Array;
+  /** `Y`: `data$Y`. */
+  Y: Float64Array;
+  /** `f`: `data$f`, or `Y/CPUE`. */
+  f: Float64Array;
+  /** `CPUE`: `data$CPUE`, or `Y/f`. */
+  CPUE: Float64Array;
+  /** `Schaefer_lm`: `[a, b]` of `lm(CPUE ~ f)`, read from `summary(lm)$coefficients` (`b` the intercept's standard error when the slope cannot be estimated). */
+  Schaefer_lm: [number, number];
+  /** `Fox_lm`: `[a, b]` of `lm(log(CPUE) ~ f)`, read as `Schaefer_lm`. */
+  Fox_lm: [number, number];
+  /** `Schaefer_MSY`: `-0.25 a^2/b`. */
+  Schaefer_MSY: number;
+  /** `Schaefer_fMSY`: `-0.5 a/b`. */
+  Schaefer_fMSY: number;
+  /** `Schaefer_Bv`: Schaefer's `a`, the CPUE at no effort. */
+  Schaefer_Bv: number;
+  /** `ln_CPUE`: `log(CPUE)`, `NaN` for a negative CPUE. */
+  ln_CPUE: Float64Array;
+  /** `Fox_MSY`: `-(1/b) exp(a - 1)`. */
+  Fox_MSY: number;
+  /** `Fox_fMSY`: `-1/b`. */
+  Fox_fMSY: number;
+  /** `Fox_Bv`: `exp(a)` of Fox's `a`, the CPUE at no effort. */
+  Fox_Bv: number;
+}
+
+/** The experiment of `select` (R: `param$type`). */
+export type SelectType = "gillnet" | "trawl_net";
+
+/** The parameters of `select`: R's `param`, by R's names (`catchPerNet` for `CatchPerNet_mat`). */
+export interface SelectParam {
+  /** `midLengths`: numbers, or strings read up to a `+`. Left out or `null` is R's `NULL`, which R stops on. */
+  midLengths?: Float64Array | readonly (number | null | undefined)[] | readonly string[] | null;
+  /** `type`: the experiment, case-sensitive. Left out or `null` is R's `NULL`, which R stops on. */
+  type?: SelectType | null;
+  /** `CatchPerNet_mat`: a row per length class, a column per net (gillnets: net 1 and net 2; trawl nets: the cover and the codend); further columns are not used. */
+  catchPerNet: MatrixInput;
+  /** `meshSizes`: in the order of the columns. Gillnets read the first two, trawl nets the second. */
+  meshSizes?: Float64Array | readonly (number | null | undefined)[] | null;
+}
+
+/** What `select` returns for gillnets: what TropFishR's `select` adds to `param`. */
+export interface SelectGillnet {
+  /** `param$type`. */
+  type: "gillnet";
+  /** `classes.num`: the mid-lengths as numbers. */
+  classesNum: Float64Array;
+  /** `SNet1`: the selection curve of net 1 at each length. */
+  SNet1: Float64Array;
+  /** `SNet2`: the selection curve of net 2. */
+  SNet2: Float64Array;
+  /** `lnNet2_Net1`: `log(net 2 / net 1)`, `NaN` where either catch is 0. */
+  lnNet2_Net1: Float64Array;
+  /** `linear_mod`: `[intercept, slope]` of `lm(lnNet2_Net1 ~ classes.num)` (R returns the model). */
+  linearMod: [number, number];
+  /** `LmNet1`: the optimum length of net 1. */
+  LmNet1: number;
+  /** `LmNet2`: the optimum length of net 2. */
+  LmNet2: number;
+  /** `SF`: the selection factor, `-2a / (b (m1 + m2))`. */
+  SF: number;
+  /** `stand.dev`: the common spread, `NaN` when its square is negative. */
+  standDev: number;
+}
+
+/** What `select` returns for trawl nets: what TropFishR's `select` adds to `param`. */
+export interface SelectTrawlNet {
+  /** `param$type`. */
+  type: "trawl_net";
+  /** `classes.num`: the mid-lengths as numbers. */
+  classesNum: Float64Array;
+  /** `SLobs`: the fraction retained in the codend. */
+  SLobs: Float64Array;
+  /** `SLest`: the fitted logistic curve. */
+  SLest: Float64Array;
+  /** `lnSL`: `log(1/SLobs - 1)`, `NaN` from the first length retained in full on, and where infinite. */
+  lnSL: Float64Array;
+  /** `linear_mod`: `[intercept, slope]` of `lm(lnSL ~ classes.num)` (R returns the model). */
+  linearMod: [number, number];
+  /** `S1`: the intercept. */
+  S1: number;
+  /** `S2`: `abs()` of the slope. */
+  S2: number;
+  /** `L25`: `(S1 - log(3)) / S2`. */
+  L25: number;
+  /** `L50`: `S1 / S2`. */
+  L50: number;
+  /** `L75`: `(S1 + log(3)) / S2`. */
+  L75: number;
+  /** `SF`: the selection factor, `L50` over the codend's mesh size. */
+  SF: number;
+}
+
+/** What `select` returns: by `type`. */
+export type Select = SelectGillnet | SelectTrawlNet;
 
 /**
  * The parameters of `vpaAge` and `vpaLength` (R: `param$par`, or `param`), by TropFishR's
@@ -2130,6 +2247,13 @@ export type ParrotfishErrorKind =
   | "NatMortLength"
   | "RobustRegressionNoPoints"
   | "UnknownSelectionCurve"
+  | "SelectMissingMidLengths"
+  | "SelectMissingType"
+  | "UnknownSelectType"
+  | "SelectTooFewNets"
+  | "SelectLengthsDiffer"
+  | "SelectNoMeshSizes"
+  | "ProdModLengthsDiffer"
   | "MissingSelectivityParameter"
   | "CatchColumnsRequired"
   | "NoPrimeClass"

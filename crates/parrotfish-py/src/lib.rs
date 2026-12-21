@@ -4,7 +4,7 @@
 //! Keep this crate thin: it converts between Python objects and parrotfish-core's types, and
 //! does no arithmetic, which belongs in parrotfish-core. The Python package
 //! (`python/parrotfish/`) re-exports these names at its top level and in its submodules (`parrotfish.elefan`,
-//! `parrotfish.growth`, `parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.vpa`, `parrotfish.prediction`, `parrotfish.boot`), and
+//! `parrotfish.growth`, `parrotfish.mortality`, `parrotfish.selectivity`, `parrotfish.vpa`, `parrotfish.prediction`, `parrotfish.production`, `parrotfish.boot`), and
 //! `python/parrotfish/_core.pyi` types them. TECHNICAL.md, "Python API", describes the
 //! conversions.
 
@@ -19,6 +19,7 @@ mod growth;
 mod lfq;
 mod mortality;
 mod prediction;
+mod production;
 mod progress;
 mod selectivity;
 mod vpa;
@@ -72,6 +73,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mortality::z_cpue::z_cpue, m)?)?;
     m.add_function(wrap_pyfunction!(mortality::stoch_then::m_stoch_then, m)?)?;
     m.add_function(wrap_pyfunction!(selectivity::select_ogive, m)?)?;
+    m.add_function(wrap_pyfunction!(selectivity::select, m)?)?;
+    m.add_function(wrap_pyfunction!(production::prod_mod, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::vpa_age, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::vpa_length, m)?)?;
     m.add_function(wrap_pyfunction!(vpa::boot::vpa_boot, m)?)?;
