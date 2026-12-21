@@ -78,6 +78,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `vpa_boot` | [`cases/vpa_boot.csv`](cases/vpa_boot.csv) | `VPA(param, boot = )` (`VPA_boot`, with `bootLfq`, `lfqRaise` and `lfqModify`'s plus group) | `parrotfish_core::vpa::vpa_boot` |
 | `predictmod_tb_fm` | [`cases/predictmod_tb_fm.csv`](cases/predictmod_tb_fm.csv) | `predict_mod(type = "ThompBell")` with `FM_change` only (with `stock_sim`, `select_ogive` and `smooth.spline`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
 | `prodmod` | [`cases/prodmod.csv`](cases/prodmod.csv) | `prod_mod` (Schaefer and Fox) | `parrotfish_core::production::prod_mod` |
+| `select` | [`cases/select.csv`](cases/select.csv) | `select` (gillnet and trawl experiments) | `parrotfish_core::selectivity::select` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -1155,6 +1156,31 @@ yields (Rust rejects).
 | `input.csv` | The data passed (`name,value`; a column repeats its name, in the order `year`, `Y`, `f`, `CPUE`; a column the data lack has no row). The Rust test reads it |
 | `vectors.csv` | `year`, `Y`, `f`, `CPUE` and `ln_CPUE` of the result, a row per year |
 | `result.csv` | `name,value`: `Schaefer_a`, `Schaefer_b`, `Fox_a`, `Fox_b` (`Schaefer_lm` and `Fox_lm`), `Schaefer_MSY`, `Schaefer_fMSY`, `Schaefer_Bv`, `Fox_MSY`, `Fox_fMSY`, `Fox_Bv` |
+
+### select
+
+Each case calls `select(param, plot = FALSE)`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of `param`: a data set (`tilapia`, `bream`), one changed with `within()`, or a list of `midLengths`, `type`, `CatchPerNet_mat` and `meshSizes` |
+
+Cases cover the examples and `test-selectivity.R`'s two tests (`tilapia`, gillnet; `bream`,
+trawl), zero, NA and negative catches, the nets swapped (a negative `s2`), plus-group labels and
+a `+` alone, a third net, one mesh size, one log ratio left, one length class, trawl data with
+no retention of 1, several, a retention of 0, a class with no fish, lengths out of order and a
+retention falling with length, and R's stops (no `midLengths` or none at all, no `type`, an
+unknown `type`, one column, fewer rows than classes, no log ratio left, an infinite length),
+and the inputs Rust rejects (an empty label, no `meshSizes`).
+
+| File | Content |
+| --- | --- |
+| `midlengths.csv` | `param$midLengths`: a column `length` of numbers, or `label` of text (as `as.character()` writes it); no file when `NULL`. The Rust test reads it |
+| `catch.csv` | `param$CatchPerNet_mat`: `catch1`, `catch2`, ..., a row per length class. The Rust test reads it |
+| `param.csv` | `type` and `meshSizes` (separated by blanks) (`name,value`); no row when `NULL`. The Rust test reads it |
+| `vectors.csv` | Gillnet: `classes.num`, `SNet1`, `SNet2`, `lnNet2_Net1`; trawl: `classes.num`, `SLobs`, `SLest`, `lnSL`; a row per length class |
+| `result.csv` | `name,value`: `lm_a` and `lm_b` (`coef(linear_mod)`), then `LmNet1`, `LmNet2`, `SF`, `stand.dev` (gillnet) or `S1`, `S2`, `L25`, `L50`, `L75`, `SF` (trawl) |
+| `lengths.csv` | Instead of the two, when the results are not one value per class and one per scalar (no `meshSizes`): the length of each (`name,length`) |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
