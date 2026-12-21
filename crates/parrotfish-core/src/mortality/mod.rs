@@ -7,13 +7,15 @@
 //! and the catch curve with bootstrapped growth parameters ([`catch_curve_boot`](mod@catch_curve_boot):
 //! `catchCurve(boot = )`); `Z_BevertonHolt` ([`beverton_holt`]): Z from the mean length or
 //! age of the catch; and `powell_wetherall` ([`powell_wetherall`](mod@powell_wetherall)):
-//! `Linf` and Z/K from the mean length above each length.
+//! `Linf` and Z/K from the mean length above each length; and `Z_CPUE` ([`z_cpue`](mod@z_cpue)):
+//! Z from catch per unit of effort by age.
 
 pub mod beverton_holt;
 pub mod catch_curve;
 pub mod catch_curve_boot;
 pub mod empirical;
 pub mod powell_wetherall;
+pub mod z_cpue;
 
 pub use beverton_holt::{ZBevertonHolt, z_beverton_holt, z_beverton_holt_age};
 pub use catch_curve::{
@@ -26,3 +28,4 @@ pub use catch_curve_boot::{
 };
 pub use empirical::{EmpiricalInputs, EmpiricalM, EmpiricalMethod, MEstimate, m_empirical};
 pub use powell_wetherall::{PowellWetherall, powell_wetherall};
+pub use z_cpue::{ZCpue, ZCpueMethod, ZMat, ZMatColumn, ZMatValues, z_cpue};

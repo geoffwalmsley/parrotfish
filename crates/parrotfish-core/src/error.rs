@@ -740,6 +740,41 @@ pub enum Error {
     #[error("no length or age class is nearest to Lprime_tprime {0}")]
     NoPrimeClass(f64),
 
+    // ---- Z_CPUE ---------------------------------------------------------------------------
+    /// `Z_CPUE` with a `method` its `switch()` does not know (the names are case-sensitive).
+    /// R returns `NULL`; Rust rejects it (TECHNICAL.md, "Differences between Rust and R").
+    #[error("Z_CPUE's method must be \"standard\", \"Heincke\" or \"RobsonChapman\", got \"{0}\"")]
+    UnknownZCpueMethod(String),
+
+    /// `Z_CPUE` with fewer than two age groups: one age (the standard method), or one CPUE
+    /// (Heincke's and Robson and Chapman's, after `omit_age1`). `2:length(...)` counts down,
+    /// and R stops ("attempt to select less than one element", the standard method) or gives
+    /// NA; Rust rejects it (TECHNICAL.md, "Differences between Rust and R").
+    #[error(
+        "Z_CPUE needs at least two age groups, got {groups}{}",
+        if *.omit_age1 { " once omit_age1 drops the first" } else { "" }
+    )]
+    TooFewCpueAgeGroups {
+        /// The age groups (CPUE values) left.
+        groups: usize,
+        /// Whether `omit_age1` dropped the first.
+        omit_age1: bool,
+    },
+
+    /// `Z_CPUE`'s standard method with cohorts, ages and CPUE of different lengths. R stops
+    /// when the cohorts and the ages differ ("replacement has ... rows, data has ...") and
+    /// reads NA past the end of a shorter CPUE; Rust rejects both (TECHNICAL.md, "Differences
+    /// between Rust and R").
+    #[error("{cohort} cohorts, {ages} ages and {cpue} CPUE values; they must be as many")]
+    CpueLengthMismatch {
+        /// The cohort labels.
+        cohort: usize,
+        /// The ages.
+        ages: usize,
+        /// The CPUE values.
+        cpue: usize,
+    },
+
     /// `powell_wetherall`'s regression line has an intercept or a slope that is not finite
     /// (one point: the slope R reads by position is the intercept's NaN standard error). R's
     /// `abline()` stops with "'a' and 'b' must be finite".
