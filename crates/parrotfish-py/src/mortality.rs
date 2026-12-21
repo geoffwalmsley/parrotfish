@@ -686,15 +686,20 @@ pub(crate) enum OwnedAges {
 
 /// `age`: numbers, or strings (R's text ages, a plus group such as `"7+"`).
 pub(crate) fn ages_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedAges> {
+    ages_named(value, "age")
+}
+
+/// The ages (or mid-lengths) as [`ages_arg`] reads them, `what` naming them in errors.
+pub(crate) fn ages_named(value: &Bound<'_, PyAny>, what: &str) -> PyResult<OwnedAges> {
     let np = crate::convert::numpy(value.py())?;
     let array = np
         .call_method1("asarray", (value,))
-        .map_err(|e| invalid(format!("age: {}", e.value(value.py()))))?;
+        .map_err(|e| invalid(format!("{what}: {}", e.value(value.py()))))?;
     let kind: String = array.getattr("dtype")?.getattr("kind")?.extract()?;
     let ndim: usize = array.getattr("ndim")?.extract()?;
     if ndim > 1 {
         return Err(invalid(format!(
-            "age must be a number or have 1 dimension, got {ndim}"
+            "{what} must be a number or have 1 dimension, got {ndim}"
         )));
     }
     let strings = || -> PyResult<Option<Vec<String>>> {
@@ -719,10 +724,10 @@ pub(crate) fn ages_arg(value: &Bound<'_, PyAny>) -> PyResult<OwnedAges> {
     match kind.as_str() {
         "U" | "S" | "O" => match strings()? {
             Some(labels) => Ok(OwnedAges::Labels(labels)),
-            None if kind == "O" => Ok(OwnedAges::Numeric(float_values("age", value)?)),
+            None if kind == "O" => Ok(OwnedAges::Numeric(float_values(what, value)?)),
             None => unreachable!("an array of strings has strings"),
         },
-        _ => Ok(OwnedAges::Numeric(float_values("age", value)?)),
+        _ => Ok(OwnedAges::Numeric(float_values(what, value)?)),
     }
 }
 
