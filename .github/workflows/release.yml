@@ -1,16 +1,23 @@
 name: Release
 
 # Runs on version tags only (and by hand), never on pull requests: what it builds and publishes
-# is public, and its minutes are billed (CLAUDE.md, TECHNICAL.md, "Releases"). Today it deploys
-# the web app to Cloudflare Pages (#25); the PyPI wheels and the npm package come with #19.
+# is public (TECHNICAL.md, "Releases" and "Repository security"). Today it deploys the web app to
+# Cloudflare Pages (#25); the PyPI wheels and the npm package come with #19.
+#
+# Building and deploying are separate jobs, so code from the repository and its dependencies
+# (build scripts, npm packages, tests) never runs where the deploy credentials are:
+#   web-build   no secrets, no environment: builds and tests the app, uploads dist/ as an artifact
+#   web-deploy  the `production` environment (its secrets, the maintainer's approval, `main` and
+#               `v*` tags only): downloads dist/ and runs a lock-file-pinned wrangler, nothing else
+# No job restores a cache: a release is built from the checkout and the lock files alone.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
-permissions:
-  contents: read
+# Each job asks for what it needs.
+permissions: {}
 
 # One release at a time; a second tag waits rather than cancelling a deploy half done.
 concurrency:
@@ -18,18 +25,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  web:
-    name: Web app to Cloudflare Pages
+  web-build:
+    name: Web app (build and test)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    environment:
-      name: production
-      url: https://parrotfish.pages.dev
-    env:
-      # The Cloudflare Pages project, served at https://<project>.pages.dev.
-      PAGES_PROJECT: parrotfish
-      # Wrangler, pinned (its npm version, at least two weeks old when chosen).
-      WRANGLER: wrangler@4.169.1
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -47,8 +48,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
 
       # The WebAssembly package for the web (release profile), which web/ imports.
       - name: WebAssembly package for the web
@@ -66,16 +66,61 @@ jobs:
           npm run build
           test -f dist/_headers
 
-      # The project is made on the first deploy; later deploys go to its production branch
-      # (main), whatever the tag.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  web-deploy:
+    name: Web app to Cloudflare Pages
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # The environment holds the Cloudflare secrets, lets only `main` and `v*` tags deploy, and
+    # waits for the maintainer's approval.
+    environment:
+      name: production
+      url: https://parrotfish.pages.dev
+    env:
+      # The Cloudflare Pages project, served at https://<project>.pages.dev.
+      PAGES_PROJECT: parrotfish
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      # Only wrangler's package.json and lock file: nothing else of the repository is needed here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/deploy
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: web-dist
+          path: dist
+
+      # Wrangler and every dependency of it at the versions and hashes of package-lock.json;
+      # no package's install script runs.
+      - name: Install wrangler (locked)
+        working-directory: .github/deploy
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # To the project's production branch (main), whatever the tag. The project was made by the
+      # first deploy (2026-12-21).
       - name: Deploy to Cloudflare Pages
-        working-directory: web
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if ! npx --yes "$WRANGLER" pages project list | grep -qw "$PAGES_PROJECT"; then
-            npx --yes "$WRANGLER" pages project create "$PAGES_PROJECT" --production-branch main
-          fi
-          npx --yes "$WRANGLER" pages deploy dist --project-name "$PAGES_PROJECT" \
-            --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=false
+          test -f dist/index.html && test -f dist/_headers
+          .github/deploy/node_modules/.bin/wrangler pages deploy dist \
+            --project-name "$PAGES_PROJECT" --branch main \
+            --commit-hash "$GITHUB_SHA" --commit-dirty=false
