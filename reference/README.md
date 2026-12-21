@@ -79,6 +79,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `predictmod_tb_fm` | [`cases/predictmod_tb_fm.csv`](cases/predictmod_tb_fm.csv) | `predict_mod(type = "ThompBell")` with `FM_change` only (with `stock_sim`, `select_ogive` and `smooth.spline`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
 | `prodmod` | [`cases/prodmod.csv`](cases/prodmod.csv) | `prod_mod` (Schaefer and Fox) | `parrotfish_core::production::prod_mod` |
 | `select` | [`cases/select.csv`](cases/select.csv) | `select` (gillnet and trawl experiments) | `parrotfish_core::selectivity::select` |
+| `recruitment` | [`cases/recruitment.csv`](cases/recruitment.csv) | `recruitment` (the seasonal recruitment pattern) | `parrotfish_core::growth::recruitment` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -1172,6 +1173,37 @@ no retention of 1, several, a retention of 0, a class with no fish, lengths out 
 retention falling with length, and R's stops (no `midLengths` or none at all, no `type`, an
 unknown `type`, one column, fewer rows than classes, no log ratio left, an infinite length),
 and the inputs Rust rejects (an empty label, no `meshSizes`).
+
+### recruitment
+
+Each case calls `recruitment(param, tsample, catch_column, plot = FALSE)`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of `param`: `rec_dat()` (the first example's list), `rec_syn4()` (`synLFQ4` with the second example's `Linf`, `K` and `t0`), one changed with `within()`, or a list |
+| `tsample` | An R expression of `tsample`; `rec_yday(lfq)` is the example's day of the year / 365 of the sampling dates |
+| `catch_column` | An R expression of `catch_column`; empty for R's default `NA` |
+
+Cases cover both examples (a catch vector; `synLFQ4`'s matrix of 25 samples), no `t0` (no
+`months_abb`), the seasonal and generalised VBGF (`C`, `ts`, `D`, `D = 2`), the parameters as
+vectors (`ifelse()` takes the first element), one catch column, a `tsample` recycled over the
+length classes of one set, a matrix of one column, a data frame, more sampling times than sets,
+lengths at and above `Linf`, a month 13 (`sin(2*pi)` is not 0) and every length in it, zero and NA catches, plus-group
+labels, several lengths summed in one month in long double, a catch recycling the classes, and
+R's stops (no month in a set: every length above `Linf`, too few sampling times, `tsample` NA;
+`catch_column` of two columns, of a vector and beyond the matrix; fewer catches than classes; no
+`Linf`).
+
+| File | Content |
+| --- | --- |
+| `param.csv` | `Linf`, `K`, `t0`, `D`, `C` and `ts` as `param` has them (`name,value`; several values separated by blanks); no row for one it lacks. The Rust test reads it |
+| `midlengths.csv` | `param$midLengths`: a column `length` of numbers, or `label` of text. The Rust test reads it |
+| `catch.csv` | `param$catch`: `catch` (a vector), `catch1`, ... (a matrix) or `frame1`, ... (a data frame), a row per class. The Rust test reads it |
+| `tsample.csv` | `tsample`, a column `value`. The Rust test reads it |
+| `args.csv` | `catch_column` (`name,value`; values separated by blanks); no row for R's `NA`. The Rust test reads it |
+| `shape.csv` | `vectors` (`TRUE` when `ti`, `tS_frac`, `cor_months` and `all_recruits` are vectors: one set) and `months_abb` (`TRUE` when the result has it) |
+| `ti.csv`, `ts_frac.csv`, `cor_months.csv` | `ti`, `tS_frac` and `cor_months`: `set1`, `set2`, ..., a row per catch |
+| `months.csv` | A row per month: `month`, `months_abb` (when given), `all1`, `all2`, ... (`all_recruits` of each set), `mean_recruits` and `per_recruits` |
 
 | File | Content |
 | --- | --- |

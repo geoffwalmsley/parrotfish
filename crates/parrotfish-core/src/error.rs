@@ -863,6 +863,50 @@ pub enum Error {
         cpue: usize,
     },
 
+    // ---- recruitment ----------------------------------------------------------------------
+    /// `recruitment` without what `ti` is computed from: `param$Linf` or `param$K` missing (R's
+    /// `NULL`), no length class or no sampling time. R's `ti[,i] <- ...` of a vector of length
+    /// 0 stops: "replacement has length zero".
+    #[error("recruitment needs {what}")]
+    RecruitmentEmpty {
+        /// What is missing: `"Linf"`, `"K"`, `"the mid-lengths"` or `"tsample"`.
+        what: &'static str,
+    },
+
+    /// `recruitment`'s `catch_column` of more than one column, or none. R's
+    /// `if(is.na(catch_column))` stops: "the condition has length > 1" ("argument is of length
+    /// zero" for none).
+    #[error("recruitment's catch_column must be one column, got {given}")]
+    RecruitmentCatchColumns {
+        /// The columns given.
+        given: usize,
+    },
+
+    /// `recruitment` with as many catches as the longer of the length classes and (one catch
+    /// set) the sampling times, or a multiple of it. R's `ti[,i] <- ...` stops: "number of
+    /// items to replace is not a multiple of replacement length".
+    #[error(
+        "recruitment: {catches} catches per set, {classes} length classes and {tsample} sampling times; the catches must be a multiple of the longer of the other two"
+    )]
+    RecruitmentLengthsDiffer {
+        /// The catches of each set (rows of the catch).
+        catches: usize,
+        /// The length classes.
+        classes: usize,
+        /// The sampling times of the set (all of `tsample` for one set, else 1).
+        tsample: usize,
+    },
+
+    /// A catch set of `recruitment` with no length in any month: every `ti` NaN (every length
+    /// at or above `Linf`, or the set's sampling time missing). `aggregate()` gives no row, its
+    /// `numbers` column a list, and R stops later: "dim(X) must have a positive length" or
+    /// "incorrect number of subscripts on matrix".
+    #[error("recruitment: no length of catch set {} has a month (every ti is missing)", .set + 1)]
+    RecruitmentNoMonths {
+        /// The 0-based catch set.
+        set: usize,
+    },
+
     /// `powell_wetherall`'s regression line has an intercept or a slope that is not finite
     /// (one point: the slope R reads by position is the intercept's NaN standard error). R's
     /// `abline()` stops with "'a' and 'b' must be finite".

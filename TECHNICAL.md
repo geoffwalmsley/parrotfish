@@ -48,6 +48,7 @@ results or behaviour.
 | `select_ogive` | `parrotfish_core::selectivity::select_ogive` | Ported: the four curves (`knife_edge`, `trawl_ogive`, `lognormal`, `normal_fixed`), `Lc` | 49/49 reference cases (18657 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 |
 | `prod_mod` | `parrotfish_core::production::prod_mod` | Ported (#157): Schaefer's and Fox's equilibrium models, `f` or `CPUE` or both (not the plot; #161: Python `parrotfish.production.prod_mod`, JavaScript `prodMod`) | 18/18 reference cases (490 values); every value bit-identical to R (aarch64 macOS, wasm32) |
 | `select` | `parrotfish_core::selectivity::select` | Ported (#158): the gillnet (Holt's method) and covered-codend trawl experiments, mid-lengths as numbers or labels with a plus group (not the plot; #161: Python `parrotfish.selectivity.select`, JavaScript `select`) | 32/32 reference cases (850 values); every value bit-identical to R (aarch64 macOS, wasm32) |
+| `recruitment` | `parrotfish_core::growth::recruitment` | Ported (#162): the time at length zero of each length class, its month, the catch per month of each catch set, their mean and percentages, `catch_column` (not the plot; no bindings yet) | 28/28 reference cases (8139 values); every value bit-identical to R (aarch64 macOS) |
 | `VPA` (without `boot`), with `checkTerminal` and `lwUnitA` | `parrotfish_core::vpa::vpa_age`, `vpa_length` | Ported: the age-based VPA and Pope's cohort analysis, the length-based VPA and Jones' cohort analysis, both algorithms, the real cohort, `catch_columns`, `catch_unit`, `catch_corFac`, `terminalF`/`terminalE`, `plus_group`, `LW_unit`, `landings`, `sampleWeight` and `raiseBy` (#109, `VpaOptions::landings`), R's warnings and messages (`boot` below; not the plot) | 114/114 reference cases (13984 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#111, #134) |
 | `VPA(boot = )`: `VPA_boot`, with `bootLfq`, `bootGrowthPar`, `bootUniSummary`, `bootSkipWarning` and `checkSampledLfq` | `parrotfish_core::vpa::vpa_boot` | Ported: every argument (`natMort`, `catch_unit`, `catch_corFac`, `LW_unit`, `landings`, `sampleWeight`, `raiseBy`, `analysis_type`, `algorithm`, `yearSel`, `yearCombine`, `binSize`, `CI`), each resample's N, B, fishing mortality at length, plus group, skip reason and warnings, and `maxDen`, median and `CI` (`bootUniSummary`; not the plot) | 36/36 reference cases (8736 values): every skip reason, plus group, length-class count and warning identical; every value bit-identical to R on aarch64 macOS and wasm32 (#140: Python `vpa_boot`, JavaScript `vpaBoot`) |
 | `lfqRaise` | `parrotfish_core::vpa::lfq_raise` | Ported: `by = "sample"` and `"year"` (named or not), measured or estimated sample weights, `a`, `b`, `LW_unit`, the raising table, every `stop()` but the one for data already raised | 38/38 reference cases (2297 values); every value bit-identical to R on x86_64 Linux, aarch64 macOS and wasm32 (#134) |
@@ -146,6 +147,7 @@ crates/
     src/growth/               growth functions that several families use
       vbgf.rs                 length_at_age (VBGF.R)
       age.rs                  age_at_length (VBGF.R, L = L)
+      recruitment.rs          recruitment, RecruitmentParams, Recruitment (recruitment.R)
     src/elefan/               ELEFAN
       restructure.rs          lfq_restructure (lfqRestructure.R)
       fit_curves.rs           FitCurvesData, lfq_fit_curves: the score (lfqFitCurves.R); score, FitScore
@@ -204,6 +206,7 @@ crates/
     tests/parity/vpa_boot.rs  the vpa_boot family's comparison
     tests/parity/predict_mod_boot.rs  the predictmod_boot family's comparison
     tests/parity/prod_mod.rs  the prodmod family's comparison
+    tests/parity/recruitment.rs  the recruitment family's comparison
     examples/                 restructure_mock.rs: the README example
     benches/elefan.rs         divan benchmarks of the fit (see "Performance")
   parrotfish-py/              PyO3 bindings, built with maturin (package parrotfish, module parrotfish._core)
@@ -5626,6 +5629,98 @@ Unit tests (`production::prod_mod`): a hand-worked Schaefer and Fox fit (`CPUE =
 `f` and `CPUE` rules, missing and negative values, the slope read from the standard error, and
 each stop.
 
+## recruitment
+
+`recruitment(&RecruitmentParams, tsample, catch_column)` (`parrotfish_core::growth`,
+`src/growth/recruitment.rs`) ports `recruitment(param, tsample, catch_column = NA, plot = FALSE)`
+(`R/recruitment.R`, lines 108-199 at the pinned commit): the seasonal recruitment pattern
+(Pauly 1982, Moreau and Cuende 1991). Each length class is projected back along the
+generalised, seasonalised VBGF to the time it had length 0, relative to the sampling time; the
+fraction of the year of that time gives its month, and the catch is summed by month for each
+catch set, then averaged over the sets. No bindings yet.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$midLengths` | `RecruitmentParams::mid_lengths: AgeClasses` (`Numeric` or `Labels`, read up to a `+` by `catchCurve`'s `age_classes`) | The length classes |
+| `param$catch` | `RecruitmentParams::catch: Catch` | A vector (one catch set), or a matrix or data frame, a column per set |
+| `param$Linf`, `param$K` | `linf`, `k: Option<f64>` | `None` for a list without them (R stops) |
+| `param$t0` | `t0: Option<f64>` | `None`: R takes 0, and returns no `months_abb` |
+| `param$D`, `param$C`, `param$ts` | `d`, `c`, `ts: f64` | R's defaults 1, 0 and 0 (`RecruitmentParams::new`) |
+| `tsample` | `tsample: &[f64]` | The sampling time of each set, as a fraction of the year |
+| `catch_column` | `catch_column: Option<&[usize]>` | 0-based; `None` is R's `NA` (every column) |
+| `ti`, `tS_frac`, `cor_months` | `Recruitment::ti`, `ts_frac`, `cor_months: Array2<f64>` | A row per catch, a column per set |
+| `months`, `months_abb` | `months: [u32; 12]`, `months_abb: Option<[&str; 12]>` | `1:12`; `month.abb` when `param` has `t0` |
+| `all_recruits` | `all_recruits: Array2<f64>` | The catch of each month (a row) in each set (a column) |
+| `mean_recruits`, `per_recruits` | `mean_recruits`, `per_recruits: Vec<f64>` | Mean over the sets, and its percentage of the total |
+| one set: `ti[,1]`, ... | `vectors: bool` | R returns `ti`, `tS_frac`, `cor_months` and `all_recruits` as vectors for one set |
+
+The steps, with their lines in `recruitment.R`:
+
+1. Lines 110-120: `Linf`, `K`, and `t0`, `D`, `C`, `ts` with `ifelse()` and their defaults;
+   `classes.num`, the text of each mid-length up to a `+`.
+2. Lines 122-131: the catch, or its column `catch_column`; `len_catch` and `catch_sets` (the
+   rows and columns of a matrix or data frame, or the length of a vector and 1).
+3. Lines 139-146: for each set, its catch column and `tsample[i]`; for one set, the catch and
+   the whole `tsample`.
+4. Lines 156-157: `ti[,i] <- (log(1 - (classes.num/Linf)^D) + C * ((K*D)/2*pi)*sin(2*pi)*((t0-tsampli)-ts))/(-K*D) + t0 - tsampli`
+   (`rnum::pow`, C's `log` and `sin`).
+5. Lines 160-162: `tS_frac <- ti - floor(ti)`, the month `floor(tS_frac * 12 + 1)`.
+6. Lines 164-168: `aggregate(catchi, by = month, sum, na.rm = TRUE)` (`rnum::sum` in the order
+   of the rows), merged into the months 1 to 12, a month without catch 0.
+7. Lines 171-174: `apply(N_months_loop, 1, mean, na.rm = TRUE)` (`rnum::mean`), and
+   `(N_months_final / sum(N_months_final, na.rm = TRUE)) * 100`.
+8. Lines 176-194: `months_abb` only when `param` has `t0`; one set's matrices become vectors.
+
+### R behaviour reproduced on purpose
+
+1. **`ifelse()` keeps the first element** of `t0`, `D`, `C` and `ts`
+   (`recruitment_param_vectors`): the core takes scalars, and the parity test passes it the
+   first element.
+2. **`((K*D)/2*pi)` is `((K*D)/2)*pi`**, not `(K*D)/(2*pi)`, and **`sin(2*pi)` is not 0** but
+   C's `sin` of the double nearest 2 pi, -2.4492935982947064e-16. The seasonal term is so
+   small that it is lost in rounding in every case but where `ti` is otherwise 0: a length 0
+   sampled at `t0`, whose `ti` is -2.8e-17, so `tS_frac` rounds to 1 and its month is 13
+   (`recruitment_month13`, `recruitment_all_month13`). `-K*D` is `(-K)*D`.
+3. **Month 13 is dropped**: `merge(..., all.x = TRUE)` keeps the months 1 to 12 only, so that
+   catch counts in no month (and every month is 0 when all the catch is there).
+4. **Lengths at and above `Linf`**: `log(0)` makes `ti` infinite, and `log()` of a negative
+   number NaN (R warns "NaNs produced"); their month is NaN and `aggregate()` drops them
+   (`recruitment_at_linf`, synLFQ4's longest classes).
+5. **A NaN sum becomes 0**: `is.na(NaN)` is `TRUE`, so the `numbers[is.na(numbers)] <- 0` that
+   fills the months without catch also clears a sum of `Inf` and `-Inf`. NA catches are left out
+   of the sums (`recruitment_na_catch`); a zero total makes every percentage 0/0, NaN
+   (`recruitment_zero_catch`).
+6. **Recycling**: with one set, the whole `tsample` is used, recycled with the length classes
+   (`recruitment_tsample_recycled`, R warns that the lengths are not multiples); catches that
+   are a multiple of the classes recycle the classes (`recruitment_catch_recycled`). With
+   several sets, a sampling time beyond `tsample` is NA (`recruitment_tsample_short`, which
+   stops) and one beyond the sets is unused (`recruitment_tsample_long`).
+7. **Sums in long double**: several lengths in one month add up in the order of the rows,
+   `1e16 + 1 + 1` being `1e16 + 2` (`recruitment_ties`).
+
+R's warnings are not reproduced: the core returns no warnings.
+
+### Parity
+
+28 cases (`reference/cases/recruitment.csv`): the two examples (a catch vector; synLFQ4's 25
+samples, `tsample` from their dates), no `t0`, the seasonal and generalised VBGF, `D = 2`, the
+parameters as vectors, `catch_column`, a matrix of one column, a data frame, the quirks above,
+labels with a plus group, and R's stops: every length above `Linf`, `tsample` too short or NA
+(no month), several columns, a column of a vector or beyond the matrix, fewer catches than
+classes, no `Linf`. `cor_months`, `months`, `months_abb` and the vector or matrix shape are
+`EXACT`; `ti`, `tS_frac`, `all_recruits`, `mean_recruits` and `per_recruits` `CLOSE`; R's stops
+`EXACT`. All 8139 values are bit-identical to R on aarch64 macOS (measured 2026-12-21 at
+TropFishR f64e2c1).
+
+Checked that the comparison can fail (2026-12-21): taking `sin(2*pi)` as 0, or
+`(K*D)/(2*pi)`, fails `recruitment_month13` and `recruitment_all_month13`, and only those: in
+every other case the term is below the rounding of `ti`.
+
+Unit tests (`growth::recruitment`): a hand-worked case (`Linf = 100`, `K = 0.5`, `ti = 2 ln 2 -
+0.25` for length 50, month 2), the long-double sum and no `months_abb` without `t0`,
+`sin(2*pi)` and month 13, lengths at and above `Linf`, a NaN sum and a zero total, recycling,
+a matrix and `catch_column`, and each stop.
+
 ## R's statistics (rstats)
 
 `parrotfish_core::rstats` ports what the methods call from R's `stats` package, for R 4.6.1.
@@ -6046,8 +6141,8 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `Z_CPUE`'s column names and kinds of `Z_mat`, its cohort labels, and what R does with the inputs Rust rejects (`NULL`, NA, a stop); `MstochThen`'s `maxDen` of `M_Then`, and every coefficient and residual of the embedded `thenBoot` against R's (bit for bit); `VPA`'s warnings and printed messages, word for word and in order; `VPA(boot = )`'s skip reasons, plus-group flags, length-class counts, warnings (word for word and in order) and `maxDen` of N and B; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; with `FM_change` only, its `F01`, `Fmax`, `F05` and `F04` (among the 500 fishing mortalities of the splines), which of the totals and of `df_Es`'s columns R has, and where R keeps the error of the spline of the SPR; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `Z_CPUE`'s Z of `Z_mat` and `Z`; `select`'s vectors, regression coefficients and scalars of both experiments; `prod_mod`'s `year`, `Y`, `f`, `CPUE`, `ln_CPUE`, both regressions' `a` and `b`, MSY, fMSY and virgin biomass; `MstochThen`'s `M_Then` of each resample, its median and `CI`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); `VPA(boot = )`'s N, B, mid-lengths and fishing mortality at length of each resample, its medians and `CI`; every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; with `FM_change` only, its totals per fishing mortality (`totC`, `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`, `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `Z_CPUE`'s column names and kinds of `Z_mat`, its cohort labels, and what R does with the inputs Rust rejects (`NULL`, NA, a stop); `recruitment`'s `cor_months`, `months`, `months_abb` and which outputs are vectors; `MstochThen`'s `maxDen` of `M_Then`, and every coefficient and residual of the embedded `thenBoot` against R's (bit for bit); `VPA`'s warnings and printed messages, word for word and in order; `VPA(boot = )`'s skip reasons, plus-group flags, length-class counts, warnings (word for word and in order) and `maxDen` of N and B; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; with `FM_change` only, its `F01`, `Fmax`, `F05` and `F04` (among the 500 fishing mortalities of the splines), which of the totals and of `df_Es`'s columns R has, and where R keeps the error of the spline of the SPR; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `Z_CPUE`'s Z of `Z_mat` and `Z`; `select`'s vectors, regression coefficients and scalars of both experiments; `prod_mod`'s `year`, `Y`, `f`, `CPUE`, `ln_CPUE`, both regressions' `a` and `b`, MSY, fMSY and virgin biomass; `recruitment`'s `ti`, `tS_frac`, `all_recruits`, `mean_recruits` and `per_recruits`; `MstochThen`'s `M_Then` of each resample, its median and `CI`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); `VPA(boot = )`'s N, B, mid-lengths and fishing mortality at length of each resample, its medians and `CI`; every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; with `FM_change` only, its totals per fishing mortality (`totC`, `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`, `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -6348,6 +6443,7 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
 | `prod_mod` | (ported after) | (ported after) | 490/490 (#157) | (bound after) | 490/490 (#161) |
 | `select` | (ported after) | (ported after) | 850/850 (#158) | (bound after) | 850/850 (#161) |
+| `recruitment` | (ported after) | (ported after) | 8139/8139 (#162) | not bound | not bound |
 | `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 13984/13984 (#111; #134: landings) |
 | `lfqRaise` | (ported after) | (ported after) | 2297/2297 (#109) | (bound after) | 2297/2297 (#134) |
 | `predict_mod(type = "ypr")` | (ported after) | 50159/50159 | 50159/50159 | not bound | not bound |
@@ -6700,6 +6796,9 @@ nonsense from:
 | `prod_mod` with `f` and `CPUE` of different lengths, or `Y` of another length than the one of them given | `f` and `CPUE`: `lm()` stops ("variable lengths differ (found for 'f')", `prodmod_length_mismatch`); `Y`: `Y/f` or `Y/CPUE` recycles it (warning when the lengths are not multiples), and `lm()` then stops, but for a `Y` of length 1, which gives a result | `ProdModLengthsDiffer`; `year` is not checked, as R does not use it |
 | `select` with an empty mid-length label (`""`) | `rbind()` drops it, and `lm()` stops ("variable lengths differ") | `EmptyAgeLabel` (`select_empty_label`) |
 | `select` without `meshSizes` | Computes with `NULL`: every result but `classes.num` and the log ratios of length 0 | `SelectNoMeshSizes`, after the regression (`select_no_mesh_sizes`) |
+| `recruitment` with an empty mid-length label (`""`) | `rbind()` drops it, and the classes no longer line up with the catch | `EmptyAgeLabel` (no case) |
+| `recruitment`'s `t0`, `D`, `C`, `ts`, `Linf` or `K` as vectors | `ifelse()` keeps the first element of `t0`, `D`, `C` and `ts` (`recruitment_param_vectors`); a vector `Linf` or `K` is recycled with the classes | Not representable: scalars (`RecruitmentParams`); give the first element |
+| `recruitment`'s `catch_column` | 1-based; `NA` for every column | 0-based (`usize`), `None` for every column |
 | `select` without `CatchPerNet_mat`, or a `type` that is NA or not one string | `NULL[,1]` stops ("incorrect number of dimensions"); `if (NA)` and `if` of several values stop | Not representable: `catch_per_net` is required, `select_type` one string |
 | `Z_BevertonHolt`'s catch of integers (`synLFQ5`'s) | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (`CatchLengthMismatch`) |
 | `Z_BevertonHolt` without `Linf`, `K` (length data) or `Lprime_tprime` | `NULL` gives `Z = numeric(0)`; a missing `Lprime_tprime` stops ("argument ... is missing, with no default") | Not representable: `f64` arguments. The bindings (#117) raise `ParrotfishError` or throw `InvalidArgument` ("par needs Linf and K") for a `Linf` or `K` left out or `None`/`null`, and require `Lprime_tprime` (`LprimeTprime`) |
@@ -6886,6 +6985,10 @@ The ported functions fail where R stops, with reworded messages:
 | `powell_wetherall` (`plot`) | "'x' and 'y' lengths differ" (a whole catch matrix of several columns, or a whole data frame of more columns than rows; R stops after the regression, so `lm`'s stop comes first where it has one) | `CatchColumnsRequired`, before the regression |
 | `powell_wetherall` (`abline`) | "'a' and 'b' must be finite" (one point) | `LineNotFinite` |
 | `prod_mod` (`lm`) | "0 (non-NA) cases" (no year left, or neither `f` nor `CPUE`); "NA/NaN/Inf in 'x'" or `'y'` (an infinite effort, CPUE or log CPUE) | `RegressionNoCases`, `RegressionNotFinite` |
+| `recruitment` (`if`) | "the condition has length > 1" (`catch_column` of several columns) | `RecruitmentCatchColumns` |
+| `recruitment` (`[`) | "incorrect number of dimensions" (a column of a catch vector); "subscript out of bounds" (a column beyond the matrix) | `CatchColumnsWithVector`, `InvalidCatchColumn` |
+| `recruitment` (`ti[,i] <-`) | "replacement has length zero" (no `Linf`, `K`, length classes or sampling times); "number of items to replace is not a multiple of replacement length" (catches not a multiple of the classes) | `RecruitmentEmpty`, `RecruitmentLengthsDiffer` |
+| `recruitment` (`aggregate`, `apply`) | "dim(X) must have a positive length" or "incorrect number of subscripts on matrix" (a set with no month: every length above `Linf`, a sampling time NA or missing) | `RecruitmentNoMonths` |
 | `predict_mod` (`lwUnitA`) | "'arg' should be one of “kg”, “g”" | `UnknownLwUnit`, from `LwUnit::from_str` |
 | `predict_mod(type = "ypr")` | "ypr does not work with relative changes in FM, please provide absolute values." | `YprRelativeFishingMortality` |
 | `predict_mod(type = "ypr")` | "Either the age or the length at recruitment (tr or Lr) has to be provided in param!" | `MissingRecruitment` |

@@ -81,6 +81,9 @@
 //! - `select` (`parity/select.rs`): R's errors, and what R does with the inputs Rust rejects,
 //!   `EXACT`; every vector, the regression's coefficients and every scalar of the gillnet and
 //!   trawl experiments `CLOSE`.
+//! - `recruitment` (`parity/recruitment.rs`): R's errors, `cor_months`, `months`, `months_abb`
+//!   and whether R returns vectors `EXACT`; `ti`, `tS_frac`, `all_recruits`, `mean_recruits`
+//!   and `per_recruits` `CLOSE`.
 //!
 //! The cases in [`SLOW_CASES`] run only with `PARROTFISH_FULL_PARITY=1` (the summary lists them
 //! as skipped otherwise, and CI skips them).
@@ -146,6 +149,8 @@ mod predict_mod_boot;
 mod prediction;
 #[path = "parity/prod_mod.rs"]
 mod prod_mod;
+#[path = "parity/recruitment.rs"]
+mod recruitment;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
 #[path = "parity/sa_boot.rs"]
@@ -228,7 +233,7 @@ fn full_parity() -> bool {
     std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
-const FAMILIES: [Family; 39] = [
+const FAMILIES: [Family; 40] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -423,6 +428,11 @@ const FAMILIES: [Family; 39] = [
         name: "select",
         r_function: "select",
         check: select::check_select,
+    },
+    Family {
+        name: "recruitment",
+        r_function: "recruitment",
+        check: recruitment::check_recruitment,
     },
 ];
 
@@ -628,8 +638,29 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         Error::RegressionNotFinite { variable } => {
             r_message.contains(&format!("NA/NaN/Inf in '{variable}'"))
         }
-        Error::CatchColumnsWithVector => r_message
-            .contains("catch_columns selects columns of a catch matrix, but the catch is a vector"),
+        // catchCurve's message; R's indexing of a vector in recruitment
+        Error::CatchColumnsWithVector => {
+            r_message
+                .contains("catch_columns selects columns of a catch matrix, but the catch is a vector")
+                || r_message == "incorrect number of dimensions"
+        }
+        // recruitment: R's ti[,i] <- ..., if(is.na(catch_column)), and the list N_months_loop
+        // becomes without a month
+        Error::RecruitmentEmpty { .. } => r_message == "replacement has length zero",
+        Error::RecruitmentCatchColumns { given } => {
+            if *given == 0 {
+                r_message == "argument is of length zero"
+            } else {
+                r_message == "the condition has length > 1"
+            }
+        }
+        Error::RecruitmentLengthsDiffer { .. } => {
+            r_message == "number of items to replace is not a multiple of replacement length"
+        }
+        Error::RecruitmentNoMonths { .. } => {
+            r_message == "dim(X) must have a positive length"
+                || r_message == "incorrect number of subscripts on matrix"
+        }
         // catchCurve's message; R's indexing in Z_BevertonHolt and powell_wetherall
         Error::InvalidCatchColumn { ncol, .. } => {
             r_message.contains(&format!(
