@@ -77,6 +77,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `predictmod_tb_grid` | [`cases/predictmod_tb_grid.csv`](cases/predictmod_tb_grid.csv) | `predict_mod(type = "ThompBell")` with `Lc_change` or `tc_change` (with `stock_sim` and `select_ogive`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
 | `vpa_boot` | [`cases/vpa_boot.csv`](cases/vpa_boot.csv) | `VPA(param, boot = )` (`VPA_boot`, with `bootLfq`, `lfqRaise` and `lfqModify`'s plus group) | `parrotfish_core::vpa::vpa_boot` |
 | `predictmod_tb_fm` | [`cases/predictmod_tb_fm.csv`](cases/predictmod_tb_fm.csv) | `predict_mod(type = "ThompBell")` with `FM_change` only (with `stock_sim`, `select_ogive` and `smooth.spline`) | `parrotfish_core::prediction::predict_mod_thomp_bell` |
+| `prodmod` | [`cases/prodmod.csv`](cases/prodmod.csv) | `prod_mod` (Schaefer and Fox) | `parrotfish_core::production::prod_mod` |
 
 To add a family: write its cases file, add its runner to `RUNNERS` and its comparison to
 `FAMILIES`. The R script stops if a cases file has no runner, and a parity test fails if it has
@@ -1134,6 +1135,26 @@ A case where `stock_sim` or `predict_mod` stops has its inputs and `error.txt` o
 | `fmvec.csv` | `misc$FMvecVPA`: each resample's mid-lengths and fishing mortality at length (`x,i,midLength,FM`) |
 | `summary.csv` | `what,name,value`: `maxDen`, `median`, `CI_lo` and `CI_up` of `N` and `B` |
 | `messages.txt` | What `VPA` prints for the resamples, when it prints (no case does) |
+
+### prodmod
+
+Each case calls `prod_mod(data, plot = FALSE)`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of `data`: a data set (`trawl_fishery_Java`), a data frame or a list of `year`, `Y`, and `f` or `CPUE` or both |
+
+Cases cover the example and `test-selectivity.R`'s two tests (the same call on
+`trawl_fishery_Java`), the data as a list, CPUE only, `f` and `CPUE` both given, a small data
+set, NA yield, effort and CPUE, zero and infinite effort, zero and negative CPUE, two years,
+one year, every effort alike, every yield NA, neither `f` nor `CPUE`, and fewer efforts than
+yields (Rust rejects).
+
+| File | Content |
+| --- | --- |
+| `input.csv` | The data passed (`name,value`; a column repeats its name, in the order `year`, `Y`, `f`, `CPUE`; a column the data lack has no row). The Rust test reads it |
+| `vectors.csv` | `year`, `Y`, `f`, `CPUE` and `ln_CPUE` of the result, a row per year |
+| `result.csv` | `name,value`: `Schaefer_a`, `Schaefer_b`, `Fox_a`, `Fox_b` (`Schaefer_lm` and `Fox_lm`), `Schaefer_MSY`, `Schaefer_fMSY`, `Schaefer_Bv`, `Fox_MSY`, `Fox_fMSY`, `Fox_Bv` |
 
 Numbers are written with `%.17g`, which round-trips every double exactly; missing values as `NA`,
 computed NaN as `NaN`, infinities as `Inf` and `-Inf`. The wide layout is a header of `length` and
