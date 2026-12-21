@@ -22,6 +22,8 @@
 //!   from the mean length or age.
 //! - `powellWetherall(data, options)` ([`mortality::powell_wetherall::powell_wetherall`]):
 //!   `powell_wetherall`, `Linf` and Z/K from the mean length above each length.
+//! - `zCpue(cohort, age, CPUE, options)` ([`mortality::z_cpue::z_cpue`]): `Z_CPUE`, total
+//!   mortality from catch per unit of effort by age.
 //! - `selectOgive(sList, Lt, Lc)` ([`selectivity::select_ogive`]): `select_ogive`, the
 //!   fraction of each length the gear retains.
 //! - `vpaAge(data, par, options)` and `vpaLength(data, par, options)` ([`vpa::vpa_age`],
@@ -60,6 +62,8 @@
 //!   resampled as the bootstrap does.
 //! - `catchCurveBoot(lfq, boot, options)` ([`mortality::boot::catch_curve_boot`]):
 //!   `catchCurve(boot = )`, the catch curve of each resample of a bootstrap.
+//! - `mStochThen(boot, options)` ([`mortality::stoch_then::m_stoch_then`]): `MstochThen`,
+//!   natural mortality of Then et al.'s growth-based model for each resample of a bootstrap.
 //! - `bootUniSummary(x, options)` ([`boot::boot_uni_summary`]): `bootUniSummary`, the
 //!   univariate summary of bootstrapped estimates.
 //!
@@ -950,6 +954,37 @@ export interface PowellWetherall {
   dfResidual: number;
 }
 
+/** Options of `zCpue`: the arguments of TropFishR's `Z_CPUE`, with its defaults. */
+export interface ZCpueOptions {
+  /** `method`: `"standard"` (the default), `"Heincke"` or `"RobsonChapman"`, case-sensitive as R's `switch()`. */
+  method?: "standard" | "Heincke" | "RobsonChapman";
+  /** `omit_age1`: leave out the first CPUE (Heincke's and Robson and Chapman's methods only). Default `false`. */
+  omitAge1?: boolean;
+}
+
+/** A column of `Z_mat`: its name, as R's data frame has it, and its values, a row per age group but the last. */
+export interface ZMatColumn {
+  /** `"cohort"`, or a cohort label. */
+  name: string;
+  /** The cohort labels of the rows (the column `cohort`), or Z, `NaN` below the diagonal. */
+  values: string[] | Float64Array;
+}
+
+/** What `zCpue` returns with the standard method: R's `Z_mat`. */
+export interface ZCpueMatrix {
+  /** R's data frame, its columns in R's order (an array: an object would put labels that are integers first): `cohort`, then Z per cohort from the second, named by its label. A label met twice overwrites its column, and a label `"cohort"` the cohort column (with Z), as in R. */
+  Z_mat: ZMatColumn[];
+}
+
+/** What `zCpue` returns with Heincke's or Robson and Chapman's method. */
+export interface ZCpueZ {
+  /** Total mortality, per year. */
+  Z: number;
+}
+
+/** What `zCpue` returns: `Z_mat` with the standard method, else `Z`. */
+export type ZCpue = ZCpueMatrix | ZCpueZ;
+
 /** A selection curve of `selectOgive`, by TropFishR's name (R: `s_list$selecType`). */
 export type SelectionCurve = "knife_edge" | "trawl_ogive" | "lognormal" | "normal_fixed";
 
@@ -1318,6 +1353,28 @@ export interface PredictModBoot {
   predType: "ypr" | "ThompBell";
   /** R's warnings, word for word and in R's order: `approx()`'s collapsed ties, the skipped resamples. */
   warnings: string[];
+}
+
+/** Options of `mStochThen`: the arguments of TropFishR's `MstochThen`, with its defaults. */
+export interface MStochThenOptions {
+  /** `resid`: multiply each M by `exp()` of a residual drawn from those of the fit. Default `false`. */
+  resid?: boolean;
+  /** `seed`: resample `x` (from 1) uses `set.seed(seed + x)`. Default `null` (R's `NULL`): the resamples' own seeds, `boot.seed`. */
+  seed?: number | null;
+  /** `CI`: the confidence level of the interval, in percent. Default 95. */
+  CI?: number;
+}
+
+/** What `mStochThen` returns: what TropFishR's `MstochThen` adds to the boot object. */
+export interface MStochThen {
+  /** `bootRaw$M_Then`: each resample's natural mortality; `NaN` where its `Linf` or `K` is. */
+  M_Then: Float64Array;
+  /** `maxDen` of `M_Then`: the mode of the kernel density. */
+  maxDen: Record<"M_Then", number>;
+  /** `median`. */
+  median: Record<"M_Then", number>;
+  /** `CI`: `[lo, up]`. */
+  CI: Record<"M_Then", [number, number]>;
 }
 
 /** Options of `elefanGaBoot`: the arguments of TropFishR's `ELEFAN_GA_boot`, with its defaults. */
@@ -1987,6 +2044,10 @@ export type PredictModThompBell = PredictModThompBellGrid | PredictModThompBellF
  */
 export type ParrotfishErrorKind =
   | "ApproxTooFewValues"
+  | "BootMissingColumns"
+  | "BootRawColumnLength"
+  | "BootSeedCount"
+  | "CpueLengthMismatch"
   | "InvalidArgument"
   | "Csv"
   | "EmptyData"
@@ -2129,7 +2190,9 @@ export type ParrotfishErrorKind =
   | "ThompBellNoFishingMortality"
   | "ThompBellSingleFirstCapture"
   | "ThompBellTooFewFishingMortalities"
+  | "TooFewCpueAgeGroups"
   | "TooFewLengthClasses"
+  | "UnknownZCpueMethod"
   | "UnknownAgeUnit"
   | "YprMissingParameter"
   | "YprNoReferencePoint"

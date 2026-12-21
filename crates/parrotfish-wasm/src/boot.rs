@@ -93,7 +93,24 @@ pub(crate) fn seeds(boot: &JsValue) -> Result<Vec<i32>, JsValue> {
             "boot must have seed, the seed of each resample",
         ));
     }
-    convert::f64_vec(&seed, "boot.seed", false)?
+    seed_values(&seed)
+}
+
+/// A boot object's `seed` as [`seeds`] reads it, but empty without one (or `null`, R's
+/// `NULL`), for a function that tells R's error from the count of seeds itself.
+pub(crate) fn seeds_or_empty(boot: &JsValue) -> Result<Vec<i32>, JsValue> {
+    convert::object(boot, "boot")?;
+    let seed = convert::get(boot, "seed", "boot")?;
+    if seed.is_undefined() || seed.is_null() {
+        Ok(Vec::new())
+    } else {
+        seed_values(&seed)
+    }
+}
+
+/// The seeds of `boot.seed`: whole numbers in R's integer range.
+fn seed_values(seed: &JsValue) -> Result<Vec<i32>, JsValue> {
+    convert::f64_vec(seed, "boot.seed", false)?
         .into_iter()
         .map(|s| {
             convert::to_integer(s).ok_or_else(|| {

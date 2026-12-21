@@ -28,6 +28,7 @@ import {
   lfqResample,
   lfqRestructure,
   mEmpirical,
+  mStochThen,
   powellWetherall,
   predictModBoot,
   predictModThompBell,
@@ -36,6 +37,7 @@ import {
   selectOgive,
   zBevertonHolt,
   zBevertonHoltAge,
+  zCpue,
   vbgf,
   version,
   vpaAge,
@@ -61,6 +63,8 @@ import {
   type GaBoot,
   type GaBootProgress,
   type CurveFit,
+  type MStochThen,
+  type MStochThenOptions,
   type PredictModBoot,
   type PredictModBootOptions,
   type PredictModBootSkip,
@@ -92,6 +96,9 @@ import {
   type Matrix,
   type ParrotfishError,
   type ParrotfishErrorKind,
+  type ZCpue,
+  type ZCpueOptions,
+  type ZMatColumn,
   type RestructureOptions,
   type Restructured,
   type RsaFit,
@@ -781,3 +788,34 @@ const pmBootKinds: ParrotfishErrorKind[] = ["PredictModBootNoFmChange", "Predict
 
 export { yprFmax, yprF05, yprLy, yprRel, yprCurrent, tbGridY, tbFmF04, tbSplineError, tbCurrF, predictKinds };
 export { pmBootSkip, pmBootSpr, pmBootF01Median, pmBootTotY, pmBootKinds };
+
+// Z_CPUE: Z_mat (an array of columns) with the standard method, Z with the others
+const zc: ZCpue = zCpue(["1983S", "1982A", "1982S"], [0.64, 1.14, 1.64], [182, 111, 67]);
+const zcColumns: ZMatColumn[] | undefined = "Z_mat" in zc ? zc.Z_mat : undefined;
+const zcValues: string[] | Float64Array | undefined = zcColumns?.[1].values;
+const zcOptions: ZCpueOptions = { method: "RobsonChapman", omitAge1: true };
+const zcZ: number | undefined = (z => ("Z" in z ? z.Z : undefined))(zCpue([], [], Float64Array.from([3, 2, 1]), zcOptions));
+zCpue(["a", "b"], ["1", "2+"], [3, null]);
+// @ts-expect-error: methods are R's, case-sensitive
+zCpue(["a", "b"], [1, 2], [3, 1], { method: "heincke" });
+// @ts-expect-error: cohort labels are strings
+zCpue([2001, 2002], [1, 2], [3, 1]);
+// MstochThen: the boot object of elefanGaBoot or elefanSaBoot
+const msOptions: MStochThenOptions = { resid: true, seed: null, CI: 90 };
+const ms: MStochThen = mStochThen(boot, msOptions);
+const msM: Float64Array = ms.M_Then;
+const msMedian: number = ms.median.M_Then;
+const msCi: [number, number] = ms.CI.M_Then;
+mStochThen({ bootRaw: { Linf: [10], K: [2] } }, { seed: 4 });
+// @ts-expect-error: resid is a boolean
+mStochThen(boot, { resid: 1 });
+const msKinds: ParrotfishErrorKind[] = [
+  "TooFewCpueAgeGroups",
+  "UnknownZCpueMethod",
+  "CpueLengthMismatch",
+  "BootMissingColumns",
+  "BootSeedCount",
+  "BootRawColumnLength",
+];
+
+export { zcValues, zcZ, msM, msMedian, msCi, msKinds };
