@@ -200,6 +200,19 @@
 #                  separated by blanks, empty for R's default NA)
 #   result.csv     Lmean and Lprime (or tmean and tprime) and Z (name,value)
 #
+# zcpue (Z_CPUE):
+#   cohort.csv     the cohort labels, as paste() writes them (cohort)
+#   ages.csv       the ages: a column age for numeric ages, or label for any other (as
+#                  as.character() writes them, e.g. 5+)
+#   cpue.csv       the CPUE (CPUE)
+#   param.csv      method (R's default standard when the case leaves it empty) and omit_age1
+#                  (TRUE or FALSE) (name,value)
+#   Z_mat.csv      method standard: the data frame Z_mat, with R's column names as its header
+#   columns.csv    method standard: each column of Z_mat (name) and its kind, Z (a name that
+#                  paste(cohort[-1]) gives, so Z_CPUE wrote it) or label (the cohort column)
+#   result.csv     methods Heincke and RobsonChapman: Z (name,value)
+#   null.txt       when Z_CPUE returns NULL (a method switch() does not know)
+#
 # powellwetherall (powell_wetherall, with reg_int; not the interactive identify() choice):
 #   midlengths.csv the mid-lengths
 #   catch.csv      the catch, as for zbevertonholt
@@ -1981,6 +1994,59 @@ run_zbevertonholt <- function(case) {
   cat(sprintf("%-26s Z %s\n", case$case, format(out$Z, digits = 8)))
 }
 
+# Z_CPUE: source is an R expression giving the param list (cohort, age, CPUE); method and
+# omit_age1 are Z_CPUE's arguments (empty: R's defaults, "standard" and FALSE).
+run_zcpue <- function(case) {
+  dir <- case_dir("zcpue", case$case)
+  param <- eval_r(case$source)
+  cohort <- paste(param$cohort)
+  stopifnot(!any(grepl(",", cohort)))
+  writeLines(c("cohort", cohort), file.path(dir, "cohort.csv"))
+  if (is.numeric(param$age)) {
+    writeLines(c("age", num(param$age)), file.path(dir, "ages.csv"))
+  } else {
+    labels <- as.character(param$age)
+    stopifnot(!anyNA(labels), !any(grepl(",", labels)))
+    writeLines(c("label", labels), file.path(dir, "ages.csv"))
+  }
+  stopifnot(is.numeric(param$CPUE))
+  writeLines(c("CPUE", num(param$CPUE)), file.path(dir, "cpue.csv"))
+  method <- if (nzchar(case$method)) case$method else "standard"
+  omit_age1 <- if (nzchar(case$omit_age1)) eval_r(case$omit_age1) else FALSE
+  writeLines(c("name,value", paste0("method,", method), paste0("omit_age1,", omit_age1)),
+             file.path(dir, "param.csv"))
+
+  res <- call_r(dir, case$case, function()
+    if (nzchar(case$method)) Z_CPUE(param, method = method, omit_age1 = omit_age1)
+    else if (nzchar(case$omit_age1)) Z_CPUE(param, omit_age1 = omit_age1)
+    else Z_CPUE(param))
+  if (inherits(res, "error")) return(invisible())
+  if (is.null(res)) {
+    # call_r returns NULL when R stops; error.txt says so
+    if (!file.exists(file.path(dir, "error.txt"))) {
+      writeLines("NULL", file.path(dir, "null.txt"))
+      cat(sprintf("%-26s NULL\n", case$case))
+    }
+    return(invisible())
+  }
+  if (method == "standard") {
+    zmat <- res$Z_mat
+    stopifnot(is.data.frame(zmat), !any(grepl(",", names(zmat))))
+    kind <- ifelse(names(zmat) %in% paste(param$cohort[-1]), "Z", "label")
+    cols <- lapply(seq_along(zmat), function(j)
+      if (kind[j] == "Z") num(zmat[[j]]) else ifelse(is.na(zmat[[j]]), "NA", as.character(zmat[[j]])))
+    rows <- vapply(seq_len(nrow(zmat)), function(i)
+      paste(vapply(cols, `[`, "", i), collapse = ","), "")
+    writeLines(c(paste(names(zmat), collapse = ","), rows), file.path(dir, "Z_mat.csv"))
+    writeLines(c("name,kind", paste(names(zmat), kind, sep = ",")), file.path(dir, "columns.csv"))
+    cat(sprintf("%-26s Z_mat %d x %d\n", case$case, nrow(zmat), ncol(zmat)))
+  } else {
+    stopifnot(length(res$Z) == 1)
+    writeLines(c("name,value", paste0("Z,", num(res$Z))), file.path(dir, "result.csv"))
+    cat(sprintf("%-26s Z %s\n", case$case, format(res$Z, digits = 8)))
+  }
+}
+
 # powell_wetherall: source is an R expression giving the param list (with midLengths);
 # catch_columns and reg_int are R expressions (catch_columns empty: R's default NA). The plot
 # goes to the null device; R stops in it where the points or the line cannot be drawn.
@@ -2820,6 +2886,7 @@ RUNNERS <- list(
   bootunisummary = run_bootunisummary,
   selectogive = run_selectogive,
   zbevertonholt = run_zbevertonholt,
+  zcpue = run_zcpue,
   powellwetherall = run_powellwetherall,
   vpa = run_vpa,
   predictmod_ypr = run_predictmod_ypr,
