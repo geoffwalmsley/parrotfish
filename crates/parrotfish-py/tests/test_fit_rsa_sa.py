@@ -333,29 +333,10 @@ def test_ctrl_c_stops_a_fit(alba: LfqData, fit, kwargs) -> None:
 @pytest.mark.parametrize(
     ("fit", "kwargs"),
     [
-        # few progress reports: each waits for the spinning thread to give up the GIL
         (fit_rsa, {"linf_range": np.linspace(10, 20, 4), "k_range": np.linspace(0.1, 2, 4)}),
         (fit_sa, {"maxit": 20, "sa_time": None}),
     ],
     ids=["rsa", "sa"],
 )
-def test_the_gil_is_released_during_a_fit(alba: LfqData, fit, kwargs) -> None:
-    count = 0
-    done = threading.Event()
-
-    def spin() -> None:
-        nonlocal count
-        while not done.is_set():
-            count += 1
-
-    thread = threading.Thread(target=spin)
-    thread.start()
-    try:
-        time.sleep(0.01)
-        before = count
-        fit(alba, ma=7, **kwargs)
-        during = count - before
-    finally:
-        done.set()
-        thread.join()
-    assert during > 1000
+def test_the_gil_is_released_during_a_fit(alba: LfqData, fit, kwargs, releases_the_gil) -> None:
+    assert releases_the_gil(lambda: fit(alba, ma=7, **kwargs))

@@ -282,23 +282,9 @@ def test_ctrl_c_stops_a_fit(alba: LfqData) -> None:
     assert time.perf_counter() - start < 10
 
 
-def test_the_gil_is_released_during_a_fit(alba: LfqData) -> None:
-    count = 0
-    done = threading.Event()
+def test_the_gil_is_released_during_a_fit(alba: LfqData, releases_the_gil) -> None:
+    assert releases_the_gil(lambda: fit_ga(alba, seed=1, pop_size=50, maxiter=40, run=40, ma=7))
 
-    def spin() -> None:
-        nonlocal count
-        while not done.is_set():
-            count += 1
 
-    thread = threading.Thread(target=spin)
-    thread.start()
-    try:
-        time.sleep(0.01)
-        before = count
-        fit_ga(alba, seed=1, pop_size=50, maxiter=40, run=40, ma=7)
-        during = count - before
-    finally:
-        done.set()
-        thread.join()
-    assert during > 1000
+def test_a_call_that_keeps_the_gil_is_told_apart(releases_the_gil) -> None:
+    assert not releases_the_gil(lambda: sum(range(10**5)), seconds=0.3)
