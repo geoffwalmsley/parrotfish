@@ -397,6 +397,20 @@
 #   lengths.csv    instead of the two, when the results are not one value per length class and
 #                  one per scalar (no meshSizes): the length of each (name,length)
 #
+# recruitment (recruitment; plot off):
+#   param.csv      Linf, K, t0, D, C and ts as the param list has them (name,value; several
+#                  values separated by blanks); no row for one it lacks
+#   midlengths.csv param$midLengths: a column length for numbers, or label for any other
+#   catch.csv      param$catch, as write_catch writes it (catch, catch1, ... or frame1, ...)
+#   tsample.csv    tsample (a column value)
+#   args.csv       catch_column (name,value; values separated by blanks); no row for R's NA
+#   shape.csv      vectors (TRUE when ti, tS_frac, cor_months and all_recruits are vectors, one
+#                  catch set) and months_abb (TRUE when the result has it) (name,value)
+#   ti.csv, ts_frac.csv, cor_months.csv  ti, tS_frac and cor_months: set1, set2, ..., a row per
+#                  catch (one column set1 for vectors)
+#   months.csv     a row per month: month, months_abb (when given), all1, all2, ... (all_recruits
+#                  of each set), mean_recruits and per_recruits
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -3040,6 +3054,66 @@ run_select <- function(case) {
   cat(sprintf("%-26s %s SF %s\n", case$case, param$type, format(out$SF, digits = 8)))
 }
 
+# recruitment: source is an R expression giving param, tsample one giving the sampling times,
+# catch_column one giving catch_column (empty for R's default NA).
+rec_dat <- function() list(midLengths = seq(2, 98, 4),
+  catch = c(0.6, 17.6, 93, 83.2, 12.6, 0.3, 0, 0, 0, 1, 17.1, 51.4, 26.1, 2.2, 0.2, 4.5, 21.6, 17.6,
+            3.7, 8.7, 10.6, 6.3, 5.6, 2.9, 0.8),
+  Linf = 100, K = 0.5, t0 = 0)
+# recruitment's second example: synLFQ4 with Linf 80, K 0.5 and t0 0.25
+rec_syn4 <- function() { p <- synLFQ4; p$Linf <- 80; p$K <- 0.5; p$t0 <- 0.25; p }
+# recruitment's example: the sampling times of an lfq object, as its day of the year / 365
+rec_yday <- function(lfq) as.POSIXlt(lfq$dates, format = "%d.%m.%Y")$yday / 365
+run_recruitment <- function(case) {
+  dir <- case_dir("recruitment", case$case)
+  param <- eval_r(case$source)
+  tsample <- eval_r(case$tsample)
+  catch_column <- if (nzchar(case$catch_column)) eval_r(case$catch_column) else NA
+  pars <- intersect(c("Linf", "K", "t0", "D", "C", "ts"), names(param))
+  stopifnot(all(vapply(pars, function(n) is.numeric(param[[n]]), TRUE)))
+  writeLines(c("name,value", vapply(pars, function(n)
+    paste0(n, ",", paste(num(param[[n]]), collapse = " ")), "")), file.path(dir, "param.csv"))
+  ml <- param$midLengths
+  if (is.numeric(ml)) {
+    writeLines(c("length", num(ml)), file.path(dir, "midlengths.csv"))
+  } else {
+    labels <- as.character(ml)
+    stopifnot(!anyNA(labels), !any(grepl(",", labels)))
+    writeLines(c("label", labels), file.path(dir, "midlengths.csv"))
+  }
+  write_catch(file.path(dir, "catch.csv"), param$catch)
+  writeLines(c("value", num(as.numeric(tsample))), file.path(dir, "tsample.csv"))
+  writeLines(c("name,value", if (!all(is.na(catch_column)))
+    paste0("catch_column,", paste(num(catch_column), collapse = " "))), file.path(dir, "args.csv"))
+  res <- call_r(dir, case$case, function()
+    recruitment(param, tsample = tsample, catch_column = catch_column, plot = FALSE))
+  if (is.null(res)) return(invisible())
+  vectors <- !is.matrix(res$ti)
+  stopifnot(vectors == !is.matrix(res$all_recruits), vectors == !is.matrix(res$cor_months))
+  has_abb <- "months_abb" %in% names(res)
+  writeLines(c("name,value", paste0("vectors,", vectors), paste0("months_abb,", has_abb)),
+             file.path(dir, "shape.csv"))
+  sets <- function(x) {
+    m <- if (is.matrix(x)) x else matrix(x, ncol = 1)
+    c(paste0("set", seq_len(ncol(m)), collapse = ","),
+      vapply(seq_len(nrow(m)), function(i) paste(num(m[i, ]), collapse = ","), ""))
+  }
+  writeLines(sets(res$ti), file.path(dir, "ti.csv"))
+  writeLines(sets(res$tS_frac), file.path(dir, "ts_frac.csv"))
+  writeLines(sets(res$cor_months), file.path(dir, "cor_months.csv"))
+  all <- if (vectors) matrix(res$all_recruits, ncol = 1) else res$all_recruits
+  stopifnot(identical(res$months, 1:12), nrow(all) == 12, length(res$mean_recruits) == 12,
+            length(res$per_recruits) == 12)
+  writeLines(c(paste(c("month", if (has_abb) "months_abb", paste0("all", seq_len(ncol(all))),
+                       "mean_recruits", "per_recruits"), collapse = ","),
+               vapply(1:12, function(m) paste(c(res$months[m], if (has_abb) res$months_abb[m],
+                                                num(all[m, ]), num(res$mean_recruits[m]),
+                                                num(res$per_recruits[m])), collapse = ","), "")),
+             file.path(dir, "months.csv"))
+  cat(sprintf("%-26s %d set(s), peak month %s\n", case$case, ncol(all),
+              paste(which(res$mean_recruits == max(res$mean_recruits)), collapse = " ")))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -3080,7 +3154,8 @@ RUNNERS <- list(
   predictmod_tb_fm = run_predictmod_tb_fm,
   predictmod_boot = run_predictmod_boot,
   prodmod = run_prodmod,
-  select = run_select
+  select = run_select,
+  recruitment = run_recruitment
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
