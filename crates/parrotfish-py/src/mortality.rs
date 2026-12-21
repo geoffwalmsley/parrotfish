@@ -1,7 +1,9 @@
 //! `parrotfish.mortality`: natural mortality from empirical formulas (`M_empirical`) and total
 //! mortality from the catch curve (`catchCurve`), for length and age data, from the mean length
-//! or age (`Z_BevertonHolt`, [`beverton_holt`]) and from the Powell-Wetherall plot
-//! (`powell_wetherall`, [`powell_wetherall`](mod@powell_wetherall))
+//! or age (`Z_BevertonHolt`, [`beverton_holt`]), from the Powell-Wetherall plot
+//! (`powell_wetherall`, [`powell_wetherall`](mod@powell_wetherall)) and from catch per unit of
+//! effort (`Z_CPUE`, [`z_cpue`](mod@z_cpue)), and natural mortality of each resample of a
+//! bootstrapped growth analysis (`MstochThen`, [`stoch_then`])
 //! (`parrotfish_core::mortality`).
 //!
 //! Each result is converted in one function ([`m_empirical_dict`], [`catch_curve_dict`] and the
@@ -27,6 +29,8 @@ use crate::{core_error, invalid};
 pub(crate) mod beverton_holt;
 pub(crate) mod boot;
 pub(crate) mod powell_wetherall;
+pub(crate) mod stoch_then;
+pub(crate) mod z_cpue;
 
 // ---- M_empirical ---------------------------------------------------------------------------
 

@@ -1,4 +1,5 @@
-"""The bootstrap: fit_ga_boot, boot_summary, boot_uni_summary, lfq_resample and catch_curve_boot.
+"""The bootstrap: fit_ga_boot, boot_summary, boot_uni_summary, lfq_resample, catch_curve_boot
+and m_stoch_then.
 
 Their arguments, defaults, results, errors, progress, cancelling, Ctrl-C and the GIL (R parity
 is in test_parity_boot.py).
@@ -18,7 +19,7 @@ import parrotfish
 from parrotfish import LfqData, ParrotfishError, lfq_resample
 from parrotfish.boot import boot_uni_summary
 from parrotfish.elefan import BootProgress, boot_summary, fit_ga_boot
-from parrotfish.mortality import catch_curve_boot
+from parrotfish.mortality import catch_curve_boot, m_stoch_then
 
 REFERENCE = Path(__file__).resolve().parents[3] / "reference"
 ALBA = REFERENCE / "output" / "elefan_ga_boot" / "boot_example" / "input.csv"
@@ -51,6 +52,7 @@ def test_names_are_in_their_modules() -> None:
     assert parrotfish.lfq.lfq_resample is lfq_resample
     assert parrotfish.lfq_resample is lfq_resample
     assert parrotfish.mortality.catch_curve_boot is catch_curve_boot
+    assert parrotfish.mortality.m_stoch_then is m_stoch_then
 
 
 # ---- fit_ga_boot ----------------------------------------------------------------------------
@@ -502,3 +504,24 @@ def test_catch_curve_boot_errors(
 ) -> None:
     with pytest.raises(ParrotfishError, match=message):
         catch_curve_boot(alba, boot, **kwargs)
+
+
+# ---- m_stoch_then ---------------------------------------------------------------------------
+
+
+def test_m_stoch_then_takes_fit_ga_boot_s_result(boot: dict[str, Any]) -> None:
+    m = m_stoch_then(boot)
+    assert m["M_Then"].dtype == np.float64
+    assert m["M_Then"].shape == (8,)
+    assert (m["M_Then"] > 0).all()
+    assert m["median"]["M_Then"] == np.median(m["M_Then"])
+    lo, up = m["ci"]["M_Then"]
+    assert lo <= m["median"]["M_Then"] <= up
+    # the boot_raw columns and seeds alone are the same boot object
+    alone = m_stoch_then({"boot_raw": boot["boot_raw"], "seed": boot["seed"]})
+    np.testing.assert_array_equal(alone["M_Then"], m["M_Then"])
+    # resid draws a residual after the coefficients: another M, the same coefficient set
+    resid = m_stoch_then(boot, resid=True)
+    assert not np.array_equal(resid["M_Then"], m["M_Then"])
+    with pytest.raises(TypeError):
+        m_stoch_then(boot, True)  # type: ignore[misc]

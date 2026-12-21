@@ -103,7 +103,21 @@ impl<'py> BootRaw<'py> {
 pub(crate) fn seeds(boot: &Bound<'_, PyMapping>) -> PyResult<Vec<i32>> {
     let seed = item(boot, "seed")?
         .ok_or_else(|| invalid("boot must have seed (R: seed), the seed of each resample"))?;
-    float_values("boot['seed']", &seed)?
+    seed_values(&seed)
+}
+
+/// A boot object's `seed` as [`seeds`] reads it, but empty without one or for `None` (R's
+/// `NULL`), for a function that tells R's error from the count of seeds itself.
+pub(crate) fn seeds_or_empty(boot: &Bound<'_, PyMapping>) -> PyResult<Vec<i32>> {
+    match item(boot, "seed")?.filter(|s| !s.is_none()) {
+        Some(seed) => seed_values(&seed),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The seeds of `boot['seed']`: whole numbers in R's integer range.
+fn seed_values(seed: &Bound<'_, PyAny>) -> PyResult<Vec<i32>> {
+    float_values("boot['seed']", seed)?
         .into_iter()
         .map(|s| {
             if s.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&s) {

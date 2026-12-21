@@ -6,8 +6,10 @@ length-converted catch curve (:func:`catch_curve`) and from the catch curve of a
 data (:func:`catch_curve_age`), both with the selection ogive; and ``catchCurve(boot = )``, the
 catch curve of each resample of a bootstrapped growth analysis (:func:`catch_curve_boot`);
 ``Z_BevertonHolt``, total mortality from the mean length (:func:`z_beverton_holt`) or age
-(:func:`z_beverton_holt_age`) of the catch; and ``powell_wetherall``, ``Linf`` and Z/K from the
-mean length above each length (:func:`powell_wetherall`).
+(:func:`z_beverton_holt_age`) of the catch; ``powell_wetherall``, ``Linf`` and Z/K from the
+mean length above each length (:func:`powell_wetherall`); ``Z_CPUE``, total mortality from catch
+per unit of effort by age (:func:`z_cpue`); and ``MstochThen``, natural mortality of Then et al.'s
+growth-based model for each resample of a bootstrapped growth analysis (:func:`m_stoch_then`).
 
 The life-history parameters keep TropFishR's names (``Linf``, ``K_l``, ``GSI``, ...), as do the
 mortality and selection symbols of the results (``M``, ``Z``, ``FM``, ``L50``, ``Sobs``, ...);
@@ -24,9 +26,11 @@ from parrotfish._core import (
     catch_curve_age,
     catch_curve_boot,
     m_empirical,
+    m_stoch_then,
     powell_wetherall,
     z_beverton_holt,
     z_beverton_holt_age,
+    z_cpue,
 )
 
 __all__ = [
@@ -34,6 +38,7 @@ __all__ = [
     "CatchCurveBoot",
     "CatchCurvePar",
     "MEstimates",
+    "MStochThen",
     "PowellWetherall",
     "Rebinned",
     "RegressionLine",
@@ -43,13 +48,18 @@ __all__ = [
     "ZBevertonHolt",
     "ZBevertonHoltAge",
     "ZBevertonHoltPar",
+    "ZCpue",
+    "ZCpueMatrix",
+    "ZCpueZ",
     "catch_curve",
     "catch_curve_age",
     "catch_curve_boot",
     "m_empirical",
+    "m_stoch_then",
     "powell_wetherall",
     "z_beverton_holt",
     "z_beverton_holt_age",
+    "z_cpue",
 ]
 
 
@@ -314,3 +324,40 @@ class PowellWetherall(TypedDict):
     """``summary(lm)$r.squared``."""
     df_residual: int
     """The residual degrees of freedom."""
+
+
+class ZCpueMatrix(TypedDict):
+    """What :func:`z_cpue` returns with the standard method: R's ``Z_mat``."""
+
+    Z_mat: dict[str, list[str] | npt.NDArray[np.float64]]
+    """R's data frame, its columns in R's order: ``cohort``, the labels of the rows (all but the
+    last cohort), then Z per cohort from the second, named by its label: row ``k`` of the column
+    of age group ``i`` is Z between age groups ``k`` and ``i``, NaN below the diagonal. A label
+    met twice overwrites its column, and a label ``"cohort"`` the cohort column (with Z), as in
+    R."""
+
+
+class ZCpueZ(TypedDict):
+    """What :func:`z_cpue` returns with Heincke's or Robson and Chapman's method."""
+
+    Z: float
+    """Total mortality, per year."""
+
+
+ZCpue = ZCpueMatrix | ZCpueZ
+"""What :func:`z_cpue` returns: ``Z_mat`` with the standard method, else ``Z``."""
+
+
+class MStochThen(TypedDict):
+    """What :func:`m_stoch_then` returns: what TropFishR's ``MstochThen`` adds to the boot
+    object."""
+
+    M_Then: npt.NDArray[np.float64]
+    """Each resample's natural mortality (``bootRaw$M_Then``); NaN where its ``Linf`` or ``K``
+    is."""
+    max_den: dict[Literal["M_Then"], float]
+    """R's ``maxDen`` of ``M_Then``: the mode of the kernel density."""
+    median: dict[Literal["M_Then"], float]
+    """R's ``median`` of ``M_Then``."""
+    ci: dict[Literal["M_Then"], tuple[float, float]]
+    """R's ``CI`` of ``M_Then``, ``(lo, up)``."""
