@@ -806,6 +806,22 @@ pub enum Error {
         cpue: usize,
     },
 
+    // ---- prod_mod -------------------------------------------------------------------------
+    /// `prod_mod` with `f` and `CPUE` of different lengths, or `Y` and the one given. R's
+    /// `lm()` stops ("variable lengths differ") when `f` and `CPUE` differ, but recycles `Y` in
+    /// `Y/f` or `Y/CPUE` (with a warning when the lengths are not multiples), which can still
+    /// give a result when `Y` has length 1; Rust rejects every case (TECHNICAL.md,
+    /// "Differences between Rust and R").
+    #[error("prod_mod's Y ({y}), f ({f}) and CPUE ({cpue}) values must be as many")]
+    ProdModLengthsDiffer {
+        /// The yields.
+        y: usize,
+        /// The efforts given (0 when not given).
+        f: usize,
+        /// The CPUE values given (0 when not given).
+        cpue: usize,
+    },
+
     /// `powell_wetherall`'s regression line has an intercept or a slope that is not finite
     /// (one point: the slope R reads by position is the intercept's NaN standard error). R's
     /// `abline()` stops with "'a' and 'b' must be finite".

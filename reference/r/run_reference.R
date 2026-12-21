@@ -378,6 +378,13 @@
 #                  the list's length, then the values of each element that is not NULL, by its
 #                  position in the list
 #
+# prodmod (prod_mod; plot off):
+#   input.csv      the data passed (name,value; a column repeats its name, in R's order of
+#                  year, Y, f and CPUE; a column the data lack has no row)
+#   vectors.csv    year, Y, f, CPUE and ln_CPUE of the result, a row per year
+#   result.csv     Schaefer_lm and Fox_lm (Schaefer_a, Schaefer_b, Fox_a, Fox_b), Schaefer_MSY,
+#                  Schaefer_fMSY, Schaefer_Bv, Fox_MSY, Fox_fMSY and Fox_Bv (name,value)
+#
 # Numbers are written with %.17g, which round-trips every double exactly, missing values as NA
 # and computed NaN as NaN.
 
@@ -2937,6 +2944,37 @@ run_predictmod_boot <- function(case) {
               paste(added, format(res$median[added], digits = 6), collapse = " ")))
 }
 
+# prod_mod: source is an R expression giving the data (a data frame or a list).
+run_prodmod <- function(case) {
+  dir <- case_dir("prodmod", case$case)
+  data <- eval_r(case$source)
+  cols <- intersect(c("year", "Y", "f", "CPUE"), names(data))
+  stopifnot(all(vapply(cols, function(n) is.numeric(data[[n]]), TRUE)))
+  writeLines(c("name,value", unlist(lapply(cols, function(n) paste(n, num(data[[n]]), sep = ",")))),
+             file.path(dir, "input.csv"))
+  res <- call_r(dir, case$case, function() prod_mod(data, plot = FALSE))
+  if (is.null(res)) return(invisible())
+  vec <- res[c("year", "Y", "f", "CPUE", "ln_CPUE")]
+  stopifnot(length(unique(lengths(vec))) == 1)
+  writeLines(c(paste(names(vec), collapse = ","),
+               vapply(seq_along(vec$year), function(i)
+                 paste(vapply(vec, function(v) num(v[i]), ""), collapse = ","), "")),
+             file.path(dir, "vectors.csv"))
+  stopifnot(length(res$Schaefer_lm) == 2, length(res$Fox_lm) == 2)
+  out <- c(Schaefer_a = res$Schaefer_lm[1], Schaefer_b = res$Schaefer_lm[2],
+           Fox_a = res$Fox_lm[1], Fox_b = res$Fox_lm[2],
+           Schaefer_MSY = res$Schaefer_MSY, Schaefer_fMSY = res$Schaefer_fMSY,
+           Schaefer_Bv = res$Schaefer_Bv, Fox_MSY = res$Fox_MSY, Fox_fMSY = res$Fox_fMSY,
+           Fox_Bv = res$Fox_Bv)
+  stopifnot(length(out) == 10)
+  writeLines(c("name,value", paste(c("Schaefer_a", "Schaefer_b", "Fox_a", "Fox_b", "Schaefer_MSY",
+                                     "Schaefer_fMSY", "Schaefer_Bv", "Fox_MSY", "Fox_fMSY", "Fox_Bv"),
+                                   num(unname(out)), sep = ",")),
+             file.path(dir, "result.csv"))
+  cat(sprintf("%-26s Schaefer MSY %s, Fox MSY %s\n", case$case,
+              format(res$Schaefer_MSY, digits = 8), format(res$Fox_MSY, digits = 8)))
+}
+
 # One runner per family, run in this order; each family has its cases file.
 RUNNERS <- list(
   restructure = run_restructure,
@@ -2975,7 +3013,8 @@ RUNNERS <- list(
   predictmod_tb_grid = run_predictmod_tb_grid,
   vpa_boot = run_vpa_boot,
   predictmod_tb_fm = run_predictmod_tb_fm,
-  predictmod_boot = run_predictmod_boot
+  predictmod_boot = run_predictmod_boot,
+  prodmod = run_prodmod
 )
 
 files <- sub("\\.csv$", "", list.files(file.path(REF, "cases"), pattern = "\\.csv$"))
