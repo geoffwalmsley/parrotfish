@@ -22,3 +22,28 @@ export const CSP_DIRECTIVES: Readonly<Record<string, readonly string[]>> = {
 export const CONTENT_SECURITY_POLICY = Object.entries(CSP_DIRECTIVES)
   .map(([directive, sources]) => `${directive} ${sources.join(" ")}`)
   .join("; ");
+
+/**
+ * The response headers of the static host (Cloudflare Pages' `_headers` file, which
+ * vite.config.ts writes into the build; #25). The policy goes in a header as well as the <meta>:
+ * only a header can set `frame-ancestors`, which stops another site framing the app.
+ */
+export const HOST_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy": `${CONTENT_SECURITY_POLICY}; frame-ancestors 'none'`,
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+};
+
+/** Cloudflare Pages' `_headers`: the headers on every path, and the hashed assets cached for a year. */
+export function hostHeadersFile(): string {
+  const all = Object.entries(HOST_HEADERS).map(([name, value]) => `  ${name}: ${value}`);
+  return [
+    "/*",
+    ...all,
+    "",
+    "/assets/*",
+    "  Cache-Control: public, max-age=31536000, immutable",
+    "",
+  ].join("\n");
+}

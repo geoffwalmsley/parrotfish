@@ -3,7 +3,12 @@
 
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { CONTENT_SECURITY_POLICY, CSP_DIRECTIVES } from "../src/csp.ts";
+import {
+  CONTENT_SECURITY_POLICY,
+  CSP_DIRECTIVES,
+  HOST_HEADERS,
+  hostHeadersFile,
+} from "../src/csp.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -42,4 +47,15 @@ test("index.html and the theme script name no other site", () => {
   for (const file of ["../index.html", "../public/theme-init.js"]) {
     expect(read(file), file).not.toMatch(/(https?:)?\/\/[a-z0-9.-]+\.[a-z]/i);
   }
+});
+
+test("the host's headers carry the same policy, and forbid framing", () => {
+  expect(HOST_HEADERS["Content-Security-Policy"]).toBe(
+    `${CONTENT_SECURITY_POLICY}; frame-ancestors 'none'`,
+  );
+  const file = hostHeadersFile();
+  expect(file.startsWith("/*\n")).toBe(true);
+  expect(file).toContain(`  Content-Security-Policy: ${HOST_HEADERS["Content-Security-Policy"]}\n`);
+  expect(file).toContain("  X-Content-Type-Options: nosniff\n");
+  expect(file).not.toMatch(/(https?:)?\/\/[a-z0-9.-]+\.[a-z]/i);
 });
