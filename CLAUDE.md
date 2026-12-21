@@ -52,10 +52,17 @@ for the architecture, the parity testing and every difference between the Rust a
   (`uvx maturin build`); never install packages globally.
 - Before saying work is done: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
   -- -D warnings` and `cargo test --workspace` pass. Report failures with their output.
-- CI (`.github/workflows/ci.yml`) is one Linux job, because the repository is private and the
-  user pays for Actions minutes. Add steps to it, never new jobs, matrices, or macOS and Windows
-  runners; expensive builds belong in the release workflow, on tags only. Don't re-run CI
-  without a reason, and open pull requests as drafts while they are still changing.
+- CI (`.github/workflows/ci.yml`) runs on GitHub's standard runners, which are free now that
+  the repository is public. Add a job, a matrix or a macOS or Windows runner where it checks
+  something the Linux job cannot, and keep CI fast; never use larger runners, which are billed.
+  Publishing and expensive builds belong in the release workflow, on tags only. Don't re-run CI
+  without a reason. Draft pull requests start no run: mark one ready when it needs CI.
+- The repository is public and locked down (`TECHNICAL.md`, "Repository security"). Keep it
+  so: workflows use `pull_request`, never `pull_request_target`; actions are pinned to commit
+  SHAs and on the repository's allow-list; secrets live only in the `production` environment
+  and are read only by the release workflow's deploy job. Never loosen a ruleset, an Actions
+  setting or the environment's protection, and never approve a deployment or a fork's workflow
+  run: those are the user's.
 - Doc comments on ported items name the R function and file; comments keep R's variable names
   and Gayanilo's step letters, so the Rust reads side by side with the R.
 - Changes go through pull requests from `<issue>-<slug>` branches; never commit to `main`.

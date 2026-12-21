@@ -1,0 +1,9 @@
+{
+  "name": "parrotfish-deploy",
+  "private": true,
+  "description": "Wrangler for the release workflow's deploy job, with every dependency pinned by package-lock.json (TECHNICAL.md, \"Releases\").",
+  "license": "GPL-3.0-only",
+  "devDependencies": {
+    "wrangler": "4.169.1"
+  }
+}

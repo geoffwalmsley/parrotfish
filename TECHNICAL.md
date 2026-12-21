@@ -277,6 +277,9 @@ crates/
     tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
     package.json              npm scripts for the builds and tests, and TypeScript (dev only)
 .github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
+.github/workflows/release.yml the release, on version tags: the web app to Cloudflare Pages (see "Releases")
+.github/deploy/               wrangler for the release's deploy job: package.json and its lock file
+SECURITY.md                   how to report a vulnerability (see "Repository security")
 reference/                    R reference setup and committed outputs (reference/README.md)
   cases/                      the reference cases, a file per TropFishR function
   TROPFISHR_COMMIT            the pinned TropFishR commit
@@ -7170,10 +7173,12 @@ is followed), and the decisions taken for the ports still to come.
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` is one job on `ubuntu-24.04` (#6). The repository is private, so
-Actions minutes are billed: Linux runners are the cheapest, and each job's time is rounded up to
-whole minutes, so one job with sequential steps costs least. Later checks (the web app) are added
-as steps of this job, not as new jobs.
+`.github/workflows/ci.yml` is one job on `ubuntu-24.04` (#6), whose steps share one build of
+the workspace. Until 2026-12-21 the repository was private and Actions minutes were billed,
+which is why everything is steps of one Linux job. It is public now, and GitHub's standard
+runners are free for public repositories (#168): a job, a matrix or a macOS or Windows runner
+may be added where it checks something this job cannot (parity on another platform, say).
+Larger runners are still billed, and are not used.
 
 | Step | Command |
 | --- | --- |
@@ -7208,23 +7213,79 @@ as steps of this job, not as new jobs.
 | By hand | `workflow_dispatch` |
 
 R and Docker never run in CI: the parity tests read the committed outputs in `reference/output/`.
-Actions are pinned to commit SHAs. If the check is ever made required by branch protection,
-docs-only pull requests would wait for it forever, because `paths-ignore` skips them.
+Actions are pinned to commit SHAs, which the repository requires (see "Repository security").
+The check is not required by `main`'s ruleset: if it ever is, docs-only pull requests would wait
+for it forever, because `paths-ignore` skips them.
+
+A pull request from a fork starts no run until the maintainer approves it. It then runs this
+job with a read-only token and no secrets (the workflow names none), and what it caches stays
+with that pull request: `rust-cache` and `setup-uv` save only from `main`, and GitHub keeps a
+pull request's caches out of reach of `main` and of the release, which restores none.
 
 ### Releases
 
 `.github/workflows/release.yml` runs on version tags (`v*`) and by hand, never on pull
-requests: what it builds is public, and its minutes are billed. One release runs at a time
-(`concurrency`, not cancelled). Today it has one job, the web app (#25); the PyPI wheels and the
-npm package (#19) will be jobs of the same workflow.
+requests: what it builds is public. One release runs at a time (`concurrency`, not cancelled).
+Today it deploys the web app (#25); the PyPI wheels and the npm package (#19) will be jobs of
+the same workflow.
 
-| Step | Command |
-| --- | --- |
-| Toolchain, wasm-pack, Node.js | As in CI (`rust-toolchain.toml`, wasm-pack 0.15.1, Node.js 24) |
-| Package for the web | In `crates/parrotfish-wasm`: `npm run build:web` (release profile) |
-| Web app | In `web/`: `npm ci`, `npm run lint`, `npm test`, `npm run build`; the build must contain `dist/_headers` |
-| Deploy | Wrangler 4.169.1 (`npx`, pinned): makes the Cloudflare Pages project `parrotfish` if it does not exist (production branch `main`), then `wrangler pages deploy dist --branch main`: every tag deploys to production, at `https://parrotfish.pages.dev` (the free subdomain, decided in #25; a custom domain can be added in Cloudflare later) |
+Building and deploying are separate jobs (#168), so the code of the repository and of its
+dependencies (build scripts, npm packages' install scripts, the tests) never runs where the
+deploy credentials are. No job restores a cache: a release is built from the checkout and the
+lock files alone. The workflow's token has no permissions but `contents: read` in each job.
 
-The deploy reads two repository secrets: `CLOUDFLARE_API_TOKEN` (a token with the account's
-"Cloudflare Pages: Edit" permission) and `CLOUDFLARE_ACCOUNT_ID`. The job runs in the GitHub
-environment `production`, which shows the site's address on the run.
+| Job | Step | Command |
+| --- | --- | --- |
+| `web-build` (no secrets) | Toolchain, wasm-pack, Node.js | As in CI (`rust-toolchain.toml`, wasm-pack 0.15.1, Node.js 24), without caches |
+| | Package for the web | In `crates/parrotfish-wasm`: `npm run build:web` (release profile) |
+| | Web app | In `web/`: `npm ci`, `npm run lint`, `npm test`, `npm run build`; the build must contain `dist/_headers` |
+| | Artifact | `actions/upload-artifact`: `web/dist` as `web-dist`, kept 7 days |
+| `web-deploy` (the `production` environment) | Checkout | `.github/deploy` only (a sparse checkout) |
+| | Artifact | `actions/download-artifact`: `web-dist` into `dist/` |
+| | Wrangler | In `.github/deploy`: `npm ci --ignore-scripts`. Wrangler 4.169.1 and its 77 dependencies at the versions and hashes of `package-lock.json`; no install script runs |
+| | Deploy | `wrangler pages deploy dist --project-name parrotfish --branch main`: every release deploys to the project's production branch, at `https://parrotfish.pages.dev` (the free subdomain, decided in #25; a custom domain can be added in Cloudflare later). The project was made by the first deploy |
+
+The `production` environment (see "Repository security") holds the two secrets the deploy
+reads, `CLOUDFLARE_API_TOKEN` (a token with the account's "Cloudflare Pages: Edit" permission
+only) and `CLOUDFLARE_ACCOUNT_ID`; lets only `main` and `v*` tags deploy; and waits for the
+maintainer to approve each deployment (on the run's page: "Review deployments").
+
+To move wrangler: change its version in `.github/deploy/package.json` to one at least two weeks
+old, run `npm install --package-lock-only --ignore-scripts` there, and read the lock file's
+diff.
+
+### Repository security
+
+The repository is public (since 2026-12-21), so anyone can fork it and open a pull request.
+These settings (#168) are GitHub's, not files: `gh api` reads them back, and the table gives
+the endpoint under `repos/geoffwalmsley/parrotfish`. Changing one is the maintainer's decision.
+
+| What | Setting | Endpoint |
+| --- | --- | --- |
+| Workflows from forks | Approval required for **all** outside contributors, every time: a fork's pull request starts no run until the maintainer approves it (`all_external_contributors`) | `actions/permissions/fork-pr-contributor-approval` |
+| Which actions may run | GitHub's own, and `Swatinem/rust-cache`, `astral-sh/setup-uv`, `taiki-e/install-action`; none else, and every one pinned to a full commit SHA (`sha_pinning_required`). A new action is added to the list before the workflow that uses it merges | `actions/permissions`, `actions/permissions/selected-actions` |
+| The workflow token | Read-only by default; cannot create or approve pull requests. Each workflow also sets `permissions` itself | `actions/permissions/workflow` |
+| `main` | Ruleset `main`: changes by pull request only, merged with a merge commit only (no squash, no rebase), no force push, no deletion; no one bypasses it, the admin included | `rulesets` |
+| Release tags | Ruleset `release tags`: only the repository's admin creates, moves or deletes a `v*` tag | `rulesets` |
+| Deploying | Environment `production`: only `main` and `v*` tags deploy, the maintainer approves each deployment, and the Cloudflare secrets are the environment's. The repository has no secrets of its own, so no other workflow, job or branch can read one | `environments/production`, `environments/production/deployment-branch-policies` |
+| Secrets pushed by mistake | Secret scanning, with push protection: GitHub refuses a push that contains a credential it recognises | `security_and_analysis` of the repository |
+| Vulnerable dependencies | Dependabot alerts (no automatic pull requests) | `vulnerability-alerts` |
+| Reports | Private vulnerability reporting (`SECURITY.md`) | `private-vulnerability-reporting` |
+
+What a pull request from a fork can do once its run is approved: run its code on a GitHub
+runner for at most 15 minutes, with a token that reads this public repository and nothing else.
+It reads no secret (pull requests from forks get none, and the repository has none), writes
+nothing to the repository, and cannot reach the caches `main` and the release use. So read a
+fork's changes to `.github/` and to build scripts (`build.rs`, `package.json` scripts, test
+set-up) before approving its run, and always before merging.
+
+The workflows are written for this: `pull_request`, never `pull_request_target` or
+`workflow_run` (which would run with secrets and a writing token on a fork's behalf); no
+`${{ }}` expression of a pull request's text inside a `run:` script; `persist-credentials:
+false` on every checkout. `uvx zizmor --pedantic .github/workflows` (zizmor 1.33.1, a static
+check of workflows for these mistakes) reports nothing; run it after changing a workflow.
+
+What these settings cannot do: protect against the maintainer's GitHub account being taken
+over (an admin can change every one of them), so that account needs two-factor authentication;
+or against a malicious release of a dependency that a lock file is then moved to, which is why
+lock-file changes are read like code.

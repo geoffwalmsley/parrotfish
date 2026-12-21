@@ -1,9 +1,15 @@
 name: CI
 
-# One job on the cheapest runner. The repository is private, so Actions minutes are billed,
-# and each job's time is rounded up to whole minutes: keep this to one Linux job, and add
-# steps to it rather than new jobs (#6, TECHNICAL.md, "Continuous integration").
+# One Linux job, whose steps share one build of the workspace (#6). The repository is public, so
+# standard runners are free: add a job, a matrix or a macOS or Windows runner where it checks
+# something this job cannot (#168, TECHNICAL.md, "Continuous integration"); never a larger
+# runner, which is billed.
 # R and Docker never run here: the parity tests read the committed R outputs.
+#
+# Security (TECHNICAL.md, "Repository security"): a pull request from a fork starts no run until
+# the maintainer approves it, and then runs with a read-only token and no secrets. Keep it so:
+# `pull_request` only (never `pull_request_target`), no secrets in this workflow, and actions
+# pinned to commit SHAs from the repository's allow-list.
 
 on:
   pull_request:
