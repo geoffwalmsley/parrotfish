@@ -18,6 +18,7 @@ results or behaviour.
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `Z_CPUE` | `parrotfish_core::mortality::z_cpue` | Ported (#151): the standard method (`Z_mat`), Heincke's and Robson and Chapman's, `omit_age1`; no Python or JavaScript binding yet | 44/44 reference cases (247 values); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
+| `MstochThen`, with `checkBoot`, `bootAddPars` and `bootUniSummary`; TropFishR's internal data `thenBoot` | `parrotfish_core::mortality::m_stoch_then`, `then_boot`; `parrotfish_core::boot::check_boot` | Ported (#153): `resid`, `seed`, `CI`, each resample's `M_Then` and its `maxDen`, median and `CI`; `thenBoot` embedded from R's output; no Python or JavaScript binding yet | 20/20 reference cases (7345 values, 6218 of them the embedded `thenBoot`); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
 | `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
@@ -94,6 +95,7 @@ rust-toolchain.toml           Rust 1.97.1 with rustfmt, clippy and the wasm32 ta
 crates/
   parrotfish-core/            pure Rust, compiles to wasm32; all the arithmetic lives here
     clippy.toml               forbids f64's own exp, ln, sin, powf, ... (C's maths functions go through rnum's c_*)
+    data/then_boot/           coef.csv and logres.csv: TropFishR's internal thenBoot as R writes it (reference/output/mstochthen/mstochthen_then_boot/), embedded by stoch_then.rs
     src/lfq.rs                LfqData (TropFishR's lfq object), date_to_year_decimal
     src/lfq/create.rs         lfq_create (lfqCreate.R), Measurements, CreateOptions
     src/lfq/modify.rs         lfq_modify (lfqModify.R), ModifyOptions, Aggregate
@@ -118,7 +120,7 @@ crates/
     src/rlinalg.rs            R's dense linear algebra on small matrices (%*%, var, chol, chol2inv, det, backsolve; eigen and svd by Jacobi)
     src/ks.rs                 ks 1.15.3's Hpi and kde (exact, and binned in 3 dimensions), and mvtnorm's dmvnorm, as bootSummary calls them; kde of a vector (binned), as bootUniSummary calls it
     src/kernsmooth.rs         KernSmooth 2.23-26's dpik, bkfe and linbin: the plug-in bandwidth of ks's univariate kde
-    src/boot.rs               boot_uni_summary, BootUniSummary, BootResample, kde_1d (lfqBoot_internal.R: bootLfq, bootGrowthPar, bootUniSummary)
+    src/boot.rs               boot_uni_summary, BootUniSummary, BootResample, check_boot, kde_1d (lfqBoot_internal.R: bootLfq, bootGrowthPar, bootUniSummary, checkBoot)
     src/gensa.rs              gensa, GenSaRun: GenSA 1.1.15's simulated annealing (Engine.cpp), whole or a step at a time, and its ran2
     src/gensa/lbfgsb.rs       L-BFGS-B as GenSA runs it (Utils.cpp's setulb), with LINPACK's dpofa and dtrsl
     src/rformat.rs            as_character, as_numeric: R's as.character() and as.numeric() of doubles
@@ -152,6 +154,7 @@ crates/
       beverton_holt.rs        z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt.R)
       powell_wetherall.rs     powell_wetherall (powell_wetherall.R)
       z_cpue.rs               z_cpue, ZCpueMethod, ZMat (Z_CPUE.R)
+      stoch_then.rs           m_stoch_then, MStochThenOptions, MStochThen, then_boot, ThenBoot (MstochThen.R; R/sysdata.rda's thenBoot, embedded from data/then_boot/)
       catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; uses bootLfq, BootResample and bootUniSummary from boot.rs)
     src/selectivity/          selection curves
@@ -181,6 +184,7 @@ crates/
     tests/parity/selectivity.rs  the selectogive family's comparison
     tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
     tests/parity/z_cpue.rs    the zcpue family's comparison
+    tests/parity/m_stoch_then.rs  the mstochthen family's comparison, and the embedded thenBoot against R's
     tests/parity/powell_wetherall.rs  the powellwetherall family's comparison
     tests/parity/vpa.rs       the vpa family's comparison
     tests/parity/lfqraise.rs  the lfqraise family's comparison, and the raising table of the vpa cases with landings
@@ -557,7 +561,8 @@ was 8 ulp off (`log`, near `t0`) and one interpolated age 2 ulp off (the VBGF's 
 `m_empirical(&EmpiricalInputs, &[EmpiricalMethod])` ports `M_empirical(Linf, Winf, K_l, K_w,
 temp, tmax, tm50, GSI, Wdry, Wwet, Bl, schooling, method)` (`R/M_empirical.R`, lines 121-264 at
 the pinned commit): natural mortality from empirical formulas. Not ported: `boot` (estimates
-for each bootstrap resample, lines 127-142; #30) and `MstochThen`.
+for each bootstrap resample, lines 127-142; #30). Its stochastic counterpart `MstochThen` is
+ported (#153; see "MstochThen").
 
 | R | Rust | Meaning |
 | --- | --- | --- |
@@ -4158,6 +4163,87 @@ column names, the kind of each column and the cohort labels are compared exactly
 are inputs Rust rejects (see "Input validation"); the comparison checks what R does with each:
 `NULL`, NA, a stop, or a result read past the end of a vector.
 
+## MstochThen
+
+`m_stoch_then(boot_raw, boot_seed, &MStochThenOptions)` (`parrotfish_core::mortality`) ports
+`MstochThen(boot, resid = FALSE, seed = NULL, CI = 95)` (`R/MstochThen.R`, lines 54-77 at the
+pinned commit): natural mortality M for each resample of a bootstrapped growth analysis
+(`ELEFAN_GA_boot`'s `lfqBoot`), with Then et al.'s (2015) growth-based model `M = a K^b
+Linf^c` (`M_empirical`'s `"Then_growth"`) and, per resample, coefficients drawn from 2000
+bootstrap refits of that model, optionally times a drawn residual.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `boot$bootRaw` | `boot_raw: &[(&str, &[f64])]` | Its columns by name; only `Linf` and `K` are used |
+| `boot$seed` | `boot_seed: &[i32]` (empty for `NULL`) | The resamples' seeds |
+| `resid` | `MStochThenOptions::resid` (default `false`) | |
+| `seed` | `MStochThenOptions::seed: Option<i32>` (default `None`, R's `NULL`) | Resample `x` uses `set.seed(seed + x)` |
+| `CI` | `MStochThenOptions::ci` (default 95) | |
+| `bootRaw$M_Then` | `MStochThen::m_then` | |
+| `maxDen`, `median`, `CI` of `M_Then` | `MStochThen::summary` (`BootUniSummary`) | `bootAddPars`, `bootUniSummary` |
+| `thenBoot$coef`, `thenBoot$logres` (internal data) | `then_boot()`: `ThenBoot { coef, logres }` | 2000 coefficient sets `a`, `b`, `c`; 218 residuals |
+
+The steps, with their lines in `MstochThen.R`:
+
+1. Line 56: `checkBoot(boot, c("Linf", "K"))` (`R/lfqBoot_internal.R`, lines 181-191), ported as
+   `boot::check_boot(columns, required)`: R's message for the missing columns, in the order
+   asked for. The bindings' own copies of the message (`parrotfish-py`'s and
+   `parrotfish-wasm`'s `boot.rs`) predate it.
+2. Lines 63-66: `n <- nrow(bootRaw)`; `seeds` are `boot$seed`, or `seed + seq_len(n)`
+   (`elefan::boot::resample_seed`); R stops if there are not `n` of them.
+3. Lines 68-74, for each resample: `set.seed(seeds[x])` (`RRng::set_seed`), `co <-
+   coefs[sample(nrow(coefs), 1), ]` (`sample_int(2000, 1)`), `Mx <- co[["a"]] *
+   bootRaw$K[x]^co[["b"]] * bootRaw$Linf[x]^co[["c"]]` (left to right, `rnum::pow` for `^`),
+   and with `resid` `Mx * exp(sample(logres, 1))`: a second draw, `sample.int(218, 1)`, and C's
+   `exp` (`c_exp`; byte-compiled code calls it for one value, and no residual is within
+   2^-26 of 0, where R's vector `exp` would differ: the smallest is 0.0087).
+4. Line 76: `bootAddPars(boot, list(M_Then = Ms), CI = CI)` (`R/lfqBoot_internal.R`, lines
+   291-313): `bootUniSummary` of `M_Then` (`boot_uni_summary`, below).
+
+### thenBoot
+
+`thenBoot` is in TropFishR's `R/sysdata.rda` (added in `2f60fce`, "boot mort and pred mod"):
+`coef` (a 2000 x 3 matrix, columns `a`, `b`, `c`), `coefFull` (the fit to all data, 4.118,
+0.730, -0.333), `logres` (218 residuals), `nobs` (218) and `reference`. The script that made it,
+`make_data/makedata_thenBoot.R`, is named in a comment of `MstochThen.R` but is not in the
+repository at the pinned commit, and the data of Then et al. are not in TropFishR, so the
+refits cannot be redone: the table is taken as R has it.
+
+The case `mstochthen_then_boot` (`run_mstochthen` in `reference/r/run_reference.R`) writes
+`coef`, `logres` and `coefFull`/`nobs` from the pinned package at `%.17g` to
+`reference/output/mstochthen/mstochthen_then_boot/`. `crates/parrotfish-core/data/then_boot/`
+holds copies of `coef.csv` and `logres.csv` (copied, never edited), which `stoch_then.rs`
+embeds with `include_str!` and parses once (`LazyLock`), so the table is in the library on every
+target, wasm32 included (about 120 kB). `%.17g` round-trips every double and Rust's `parse`
+rounds correctly, so the embedded values are R's bits; the parity case checks every one (6000
+coefficients, 218 residuals) against R's output, and that `nobs` is the number of residuals.
+After a move of `TROPFISHR_COMMIT` that changes `sysdata.rda`, copy the two files again.
+
+### R behaviour reproduced on purpose
+
+1. **Each resample draws from its own seed**, independent of the global seed and of the other
+   resamples (`mstochthen_example`); with `seed`, resample `x` uses `seed + x`, from 1
+   (`mstochthen_example_seed`, `mstochthen_negative_seed`), and `boot$seed` is neither used nor
+   checked (`mstochthen_seed_length_given`, `mstochthen_no_seed_given`).
+2. **The residual is drawn after the coefficients, from the same stream**, so `resid = TRUE`
+   keeps each resample's coefficient set (`mstochthen_example_resid`).
+3. **A missing `Linf` or `K` gives a missing `M_Then`**, which `bootUniSummary` drops; a `K` of 0
+   gives 0 (`mstochthen_na`, `mstochthen_na_resid`). The draws are made all the same.
+4. **No resamples give an empty `M_Then` and an NA summary** (`mstochthen_empty`); one gives
+   that M as `maxDen`, median and both limits (`mstochthen_one`).
+
+### Parity
+
+Measured on the 20 cases (7345 values: 6218 of `thenBoot`; each resample's `M_Then`, and
+`maxDen`, median and `CI` of each), all bit-identical on aarch64 macOS (2026-12-21, TropFishR
+f64e2c1). `M_Then`, the median and `CI` are compared at `CLOSE`, `maxDen` and `thenBoot`
+`EXACT`, bit for bit (`tests/parity/m_stoch_then.rs`), R's four stops (`mstochthen_no_k`,
+`mstochthen_no_linf_k`, `mstochthen_seed_length`, `mstochthen_seed_overflow`) by message. The R
+runner draws each resample's row and residual again from its seed and checks that they give R's
+`M_Then`, and writes them to `resamples.csv` (`row`, `res`). Evaluating `a * (K^b * Linf^c)`
+instead of R's left-to-right order leaves 6943 of the 7345 values identical (the rest within
+`CLOSE`), so the comparison sees the order.
+
 ## bootUniSummary
 
 `boot_uni_summary(x, ci)` (`parrotfish_core::boot`) ports TropFishR's internal
@@ -5626,7 +5712,7 @@ writes the outputs to `reference/output/`, which are committed (`reference/READM
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
 `catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`,
-`bootunisummary`, `selectogive`, `zbevertonholt`, `zcpue`, `powellwetherall`, `vpa`, `predictmod_ypr`,
+`bootunisummary`, `selectogive`, `zbevertonholt`, `zcpue`, `mstochthen`, `powellwetherall`, `vpa`, `predictmod_ypr`,
 `lfqraise`, `stocksim`, `predictmod_tb_grid`, `vpa_boot`, `predictmod_tb_fm`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles, `smoothspline` for R's `smooth.spline()` and
@@ -5675,8 +5761,8 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `Z_CPUE`'s column names and kinds of `Z_mat`, its cohort labels, and what R does with the inputs Rust rejects (`NULL`, NA, a stop); `VPA`'s warnings and printed messages, word for word and in order; `VPA(boot = )`'s skip reasons, plus-group flags, length-class counts, warnings (word for word and in order) and `maxDen` of N and B; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; with `FM_change` only, its `F01`, `Fmax`, `F05` and `F04` (among the 500 fishing mortalities of the splines), which of the totals and of `df_Es`'s columns R has, and where R keeps the error of the spline of the SPR; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `Z_CPUE`'s Z of `Z_mat` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); `VPA(boot = )`'s N, B, mid-lengths and fishing mortality at length of each resample, its medians and `CI`; every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; with `FM_change` only, its totals per fishing mortality (`totC`, `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`, `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `Z_CPUE`'s column names and kinds of `Z_mat`, its cohort labels, and what R does with the inputs Rust rejects (`NULL`, NA, a stop); `MstochThen`'s `maxDen` of `M_Then`, and every coefficient and residual of the embedded `thenBoot` against R's (bit for bit); `VPA`'s warnings and printed messages, word for word and in order; `VPA(boot = )`'s skip reasons, plus-group flags, length-class counts, warnings (word for word and in order) and `maxDen` of N and B; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; with `FM_change` only, its `F01`, `Fmax`, `F05` and `F04` (among the 500 fishing mortalities of the splines), which of the totals and of `df_Es`'s columns R has, and where R keeps the error of the spline of the SPR; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `Z_CPUE`'s Z of `Z_mat` and `Z`; `MstochThen`'s `M_Then` of each resample, its median and `CI`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); `VPA(boot = )`'s N, B, mid-lengths and fishing mortality at length of each resample, its medians and `CI`; every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; with `FM_change` only, its totals per fishing mortality (`totC`, `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`, `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -5972,6 +6058,7 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `bootUniSummary` | 9616/9701 | 9616/9701 | 9701/9701 | 64/64 (#80: the summaries) | 64/64 |
 | `Z_BevertonHolt` | (ported after) | 87/87 | 87/87 | 87/87 (#117) | 87/87 |
 | `Z_CPUE` | (ported after) | (ported after) | 247/247 (#151) | not bound | not bound |
+| `MstochThen` | (ported after) | (ported after) | 7345/7345 (#153) | not bound | not bound |
 | `powell_wetherall` | (ported after) | 1038/1038 | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) | 1038/1038 |
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
 | `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 13984/13984 (#111; #134: landings) |
@@ -6337,6 +6424,8 @@ nonsense from:
 | `VPA` with no ages or mid-lengths | Stops in `strsplit` or later | `EmptyData` |
 | `VPA(boot = )`'s `natMort` column name, `boot$bootRaw$FM` and non-`lfqBoot` `boot` | `checkBoot` stops if a column is missing or `boot` is not `lfqBoot` | `VpaBootOptions::nat_mort` and `fm` hold the values (`NatMortLength`, `BootFmLength` when their length differs from `boot.len()`) |
 | `predict_mod(boot = )`'s `natMort` column name, `bootRaw$FM`, `L50`, `L75`, `boot$misc$FMvecVPA`, `type`, `bootSel` | `checkBoot` and `predict_mod_boot` stop if a column is missing, `natMort` is `NULL`, or `type` or `bootSel` is unknown | `BootPredictOptions` holds the values (`nat_mort`, `BootSelection`) and the enums (`BootModel`); `PredictModBootColumnLength` when a column's length differs from `boot.len()`. `param` without `midLengths` is not representable (`LfqData`) |
+| `MstochThen`'s `boot`: an `lfqBoot` object (`bootRaw`, a data frame, and `seed`) | `checkBoot` stops if `boot` is not `lfqBoot`; `bootRaw`'s columns have one length | `m_stoch_then` takes `bootRaw`'s columns by name (`&[(&str, &[f64])]`) and `boot$seed` (`&[i32]`, empty for `NULL`): the class is not representable, and columns of different lengths are `BootRawColumnLength` (no case) |
+| `MstochThen`'s seeds (`boot$seed`, or `seed`) not whole, or NA | `set.seed` truncates a fraction (`as.integer`) and stops for NA | Not representable: `i32` (`mstochthen_seed_overflow` covers R's stop past 2^31 - 1) |
 | `VPA(boot = )` on age data (no `midLengths`) | Stops: "The bootstrapped VPA requires length-frequency data (midLengths)." | Not representable: `LfqData` always has `midLengths` |
 | `VPA(boot = )` with negative or infinite `catch_corFac`, or raised counts overflowing to infinity | Computes with negative or infinite counts | `InvalidCount` (from `LfqData::new` inside `boot_lfq`) |
 | `lfqRaise` of data already raised (`lfq$raising`), and so `VPA(landings = )` of it | Stops: "The catch in lfq has already been raised (lfq$raising)." | Not representable: the Rust input (`mid_lengths`, `dates`, `catch`) carries no raising table, so a raised catch passed again is raised again. `lfqResample`'s and `checkSampledLfq`'s checks of `lfq$raising` have no counterpart either (`LfqData` holds none) |
@@ -6447,6 +6536,9 @@ The ported functions fail where R stops, with reworded messages:
 | `lfqResample` (`hist`, `sample`) | "invalid number of 'breaks'", "incorrect number of probabilities" (one length class) | `ResampleSingleLengthClass` |
 | `ELEFAN_GA_boot`, `ELEFAN_SA_boot` (`set.seed`) | "supplied seed is not a valid integer" (`seed + x` above 2^31 - 1) | `SeedOutOfRange` |
 | `ELEFAN_GA_boot`, `ELEFAN_SA_boot` (`bootSummary`) | "undefined columns selected" (`nresamp = 0`) | `NoResamples` |
+| `MstochThen` (`checkBoot`) | "The boot object requires the column(s) Linf, K (in boot$bootRaw). Please run the corresponding step of the assessment first." (the missing ones of `Linf` and `K`) | `BootMissingColumns`, from `boot::check_boot`, with R's message |
+| `MstochThen` | "The boot object has to contain one seed per resample (boot$seed)." (no `seed`, and `boot$seed` of another length than `bootRaw`) | `BootSeedCount`, with R's message |
+| `MstochThen` (`set.seed`) | "supplied seed is not a valid integer" (`seed + x` above 2^31 - 1, after `as.integer`'s warning; a seed of -2^31) | `SeedOutOfRange`, `InvalidSeed` |
 | `catchCurve(boot = )` (`bootLfq`) | "The selected year(s) ... are not in the lfq data!" | `YearsNotInData` |
 | `catchCurve(boot = )` (`bootLfq`) | "The lfq data spans several years, please subset for one year (yearSel) at a time or use yearCombine = TRUE!" | `SeveralYears` |
 | `catchCurve(boot = )` (`lfqModify(vectorise_catch = TRUE)`) | "Catch is not of class matrix. To vectorise catch, it has to be a matrix." (`binSize` with one sample, or re-binned into one class) | `VectoriseCatchNotMatrix` |
@@ -6569,6 +6661,8 @@ stops at the step where R stops, with an empty subset rejected at once.
 probabilities, then the bins, as R does (one length class first). `elefan_ga_boot` stops at the
 first resample where R stops: its seed, then `lfqResample`, `lfqModify` and `ELEFAN_GA`;
 `elefan_sa_boot` likewise, with `lfqResample` and `ELEFAN_SA` (`sa_boot_zero_sample`).
+`m_stoch_then` stops in R's order: `checkBoot`, then the number of seeds, then `set.seed` at the
+first resample whose seed is not a valid integer (`mstochthen_seed_overflow`).
 `smooth_spline` stops in R's order: the lengths, the values that are not finite, `tol`, the
 number of unique `x`, `.Fortran`'s arguments in their order, the leverages, then the
 factorisation. Its messages are R's, with the value that caused the stop added, so that
