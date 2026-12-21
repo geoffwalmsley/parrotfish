@@ -17,6 +17,7 @@ results or behaviour.
 | `date2yeardec` (for `Date`) | `parrotfish_core::date_to_year_decimal` | Ported | 6/6 reference cases (1981 dates); every value bit-identical to R |
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
+| `Z_CPUE` | `parrotfish_core::mortality::z_cpue` | Ported (#151): the standard method (`Z_mat`), Heincke's and Robson and Chapman's, `omit_age1`; no Python or JavaScript binding yet | 44/44 reference cases (247 values); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
 | `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
@@ -150,6 +151,7 @@ crates/
       empirical.rs            m_empirical (M_empirical.R)
       beverton_holt.rs        z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt.R)
       powell_wetherall.rs     powell_wetherall (powell_wetherall.R)
+      z_cpue.rs               z_cpue, ZCpueMethod, ZMat (Z_CPUE.R)
       catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; uses bootLfq, BootResample and bootUniSummary from boot.rs)
     src/selectivity/          selection curves
@@ -178,6 +180,7 @@ crates/
     tests/parity/boot_uni_summary.rs  the bootunisummary family's comparison
     tests/parity/selectivity.rs  the selectogive family's comparison
     tests/parity/beverton_holt.rs  the zbevertonholt family's comparison
+    tests/parity/z_cpue.rs    the zcpue family's comparison
     tests/parity/powell_wetherall.rs  the powellwetherall family's comparison
     tests/parity/vpa.rs       the vpa family's comparison
     tests/parity/lfqraise.rs  the lfqraise family's comparison, and the raising table of the vpa cases with landings
@@ -4095,6 +4098,66 @@ stops. Reading the slope from `coef()` instead of by position fails `pw_equal_lp
 the `abline()` check fails `pw_one_point`; taking a reversed `reg_int` in increasing order
 lowers `pw_reversed` to 28/36 identical.
 
+## Z_CPUE
+
+`z_cpue(cohort, AgeClasses, cpue, ZCpueMethod, omit_age1)` ports
+`Z_CPUE(param, method = "standard", omit_age1 = FALSE)` (`R/Z_CPUE.R`, lines 52-108 at the
+pinned commit): total mortality from catch per unit of effort by age (Sparre and Venema 1998),
+with the standard method (Z between every pair of age groups), Heincke's or Robson and
+Chapman's.
+
+| R | Rust | Meaning |
+| --- | --- | --- |
+| `param$cohort` | `cohort: &[&str]` | The cohort labels, as `paste()` writes them (they name `Z_mat`'s columns) |
+| `param$age` | `AgeClasses::Numeric(&[f64])`, `AgeClasses::Labels(&[&str])` (as `catchCurve`) | The ages, read up to a `+` |
+| `param$CPUE` | `cpue: &[f64]` | |
+| `method` | `ZCpueMethod::{Standard, Heincke, RobsonChapman}` (`from_str` of R's names; `Standard` the default) | |
+| `omit_age1` | `omit_age1: bool` | Drops the first CPUE (Heincke and Robson and Chapman only) |
+| `Z_mat` (a data frame) | `ZCpue::ZMat(ZMat { columns })`, each a `ZMatColumn { name, values }` with `ZMatValues::Cohort` or `ZMatValues::Z` | The standard method |
+| `Z` | `ZCpue::Z(f64)` | Heincke's and Robson and Chapman's methods |
+
+The steps, with their lines in `Z_CPUE.R`:
+
+1. Lines 56-61: `classes.num`, `as.numeric` of `as.character(age)` up to a `+`
+   (`age_classes`, shared with `catchCurve` and `Z_BevertonHolt`). Only the standard method
+   uses it, so Rust reads the ages for it alone.
+2. Lines 66-78, the standard method: `df.HZ` starts with the column `cohort` (all cohorts but
+   the last); for each age group `i` from the second, a column of `n - 1` values, NA but for
+   `k < i`: `round((1 / (classes.num[i] - classes.num[k])) * (log(CPUE[k] / CPUE[i])), digits
+   = 2)` (`rnum::round`, glibc's `log`), named `paste(cohort[i+1])`.
+3. Lines 87-90, Heincke's: `-log(sum(CPUE[2:n]) / sum(CPUE[1:n]))`, after `omit_age1`
+   (`rnum::sum`).
+4. Lines 98-101, Robson and Chapman's: `T = sum(CPUE[2:n] * 1:(n - 1))`, and
+   `-log(T / (sum(CPUE) + T - 1))`, after `omit_age1`.
+
+### R behaviour reproduced on purpose
+
+1. **Each Z is rounded to two decimals with R's `round()`**, the nearer of the two doubles
+   rounded down and up: `test-mortality.R` needs `500 * exp(-0.6 * age)` to give 0.6 exactly
+   (`zcpue_test_standard`). Rounding to three decimals fails 18 of the 44 cases.
+2. **`df.HZ[[label]] <- Zi` overwrites a column already there, in its place**: a cohort label met
+   twice leaves one column, with the later age group's Z (`zcpue_duplicate_cohort`); the label
+   `cohort` replaces the cohort labels with Z (`zcpue_cohort_named_cohort`).
+3. **The ages are read as `catchCurve` reads them**: `5+` is 5 (`zcpue_plus_group`), blanks
+   around a number are read (`zcpue_age_labels_blank`), a label that is not a number (`x`, with
+   `as.numeric`'s warning) or a plus sign alone (`+`, whose text before the `+` is empty) is NA,
+   and the Z it enters are NA (`zcpue_nonnumeric_age`, `zcpue_plus_only_age`).
+4. **Zero, negative and NA CPUE go through `log()`**: a zero gives `Inf` or `-Inf`, a negative
+   ratio NaN (R warns "NaNs produced"), an NA the Z it enters (`zcpue_zero_cpue`,
+   `zcpue_negative_cpue`, `zcpue_na_cpue`); equal ages give `1/0` times the log ratio, `Inf` or
+   NaN (`zcpue_equal_ages`, `zcpue_equal_ages_cpue`); Robson and Chapman's denominator less 1
+   can be negative or `-0` (`zcpue_rc_below_one`, `zcpue_zero_rest_rc`: `-log(-0)` is `Inf`).
+5. **`omit_age1` is not used by the standard method** (`zcpue_standard_omit1`), and Heincke's
+   and Robson and Chapman's methods read neither the ages nor the cohorts.
+
+### Parity
+
+Measured on the 44 cases (247 values: every Z of `Z_mat`, and `Z`), all within `CLOSE`: every
+value bit-identical on aarch64 macOS (measured 2026-12-21 at TropFishR f64e2c1). `Z_mat`'s
+column names, the kind of each column and the cohort labels are compared exactly. Eight cases
+are inputs Rust rejects (see "Input validation"); the comparison checks what R does with each:
+`NULL`, NA, a stop, or a result read past the end of a vector.
+
 ## bootUniSummary
 
 `boot_uni_summary(x, ci)` (`parrotfish_core::boot`) ports TropFishR's internal
@@ -5563,7 +5626,7 @@ writes the outputs to `reference/output/`, which are committed (`reference/READM
 come in families, one per TropFishR function (`restructure`, `vbgf`, `date2yeardec`,
 `mempirical`, `fitcurves`, `lfqcreate`, `lfqmodify`, `elefan_ga`, `elefan`, `ageatlength`,
 `catchcurve`, `elefansa`, `lfqresample`, `elefan_ga_boot`, `elefan_sa_boot`, `bootsummary`, `catchcurve_boot`,
-`bootunisummary`, `selectogive`, `zbevertonholt`, `powellwetherall`, `vpa`, `predictmod_ypr`,
+`bootunisummary`, `selectogive`, `zbevertonholt`, `zcpue`, `powellwetherall`, `vpa`, `predictmod_ypr`,
 `lfqraise`, `stocksim`, `predictmod_tb_grid`, `vpa_boot`, `predictmod_tb_fm`; `gensa` for GenSA's `GenSA()`, `tdist` for R's `pt()`, `qt()` and `pbeta()`, `rrandom` for R's
 random numbers and `GA::ga()`'s draws, `optimise` for R's `optimize()`, `ascharacter` for R's
 `as.character()` and `as.numeric()` of doubles, `smoothspline` for R's `smooth.spline()` and
@@ -5612,8 +5675,8 @@ reference case and records here what changed.
 
 | Tier | Applies to | Pass condition |
 | --- | --- | --- |
-| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `VPA`'s warnings and printed messages, word for word and in order; `VPA(boot = )`'s skip reasons, plus-group flags, length-class counts, warnings (word for word and in order) and `maxDen` of N and B; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; with `FM_change` only, its `F01`, `Fmax`, `F05` and `F04` (among the 500 fishing mortalities of the splines), which of the totals and of `df_Es`'s columns R has, and where R keeps the error of the spline of the SPR; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
-| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); `VPA(boot = )`'s N, B, mid-lengths and fishing mortality at length of each resample, its medians and `CI`; every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; with `FM_change` only, its totals per fishing mortality (`totC`, `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`, `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
+| `EXACT` | `peaks_mat`; which scores are positive, negative and zero; `date2yeardec`; `M_empirical`'s row names, which estimates are NA, and Gislason's `Bl`; `lfqFitCurves`'s `agemax`, `ncohort`, number of curve points, curve times and cohorts, and the cells hit; `lfqCreate`'s and `lfqModify`'s mid-lengths, dates and catch; every value of `rrandom` (draws, samples, the GA's populations, fitness and solutions, and the generator's state after each call); `ELEFAN_GA`'s estimates (`par`), bounds, `ncohort`, `agemax`, generations, solutions, last population and the generator's state after the run; every value of `optimise` (the points evaluated, the result) and `ascharacter` (the strings, the numbers read back); `ELEFAN`'s `Linf`, `K` and `agemax` of each fit (except `K` of the default grid), the names of `score_mat`, and the estimates' `Linf`, `K`, `ncohort` and `agemax`; `catchCurve`'s regression points and residual degrees of freedom, whether it has a selection ogive, whether the ogive has `L50` to `L95`, R's names of its values, and whether it warns that the ogive could not be estimated; `lfqResample`'s counts and the generator's state after it; `ELEFAN_GA_boot`'s seed, `Linf`, `K`, `t_anchor`, `C`, `ts` and `agemax` of each resample, and with `parallel = FALSE` its data, generations, `ncohort` and the generator's state after its `ELEFAN_GA`; `ELEFAN_SA_boot`'s seed and `agemax` of each resample, and with `parallel = FALSE` its data, `ncohort`, number of evaluations and the generator's state after its `ELEFAN_SA`; `bootSummary`'s (and `ELEFAN_GA_boot`'s summary's) rounded `Rn_max`, `maxDen` and `multiCI` but their `phiL`, the unwrapped `t_anchor` and `ts`, and its warning, word for word; `catchCurve(boot = )`'s regression points of each resample (`ccAutoRegInt`'s or `reg_int`), the reason a resample is skipped, knife-edge selection, the number of points of each regression and of failed ogives, and `maxDen` of its summaries; `bootUniSummary`'s `maxDen` and R's message where `ks::kde()` stops; `select_ogive`'s knife-edge selection (0 or 1); `Z_CPUE`'s column names and kinds of `Z_mat`, its cohort labels, and what R does with the inputs Rust rejects (`NULL`, NA, a stop); `VPA`'s warnings and printed messages, word for word and in order; `VPA(boot = )`'s skip reasons, plus-group flags, length-class counts, warnings (word for word and in order) and `maxDen` of N and B; `smooth.spline`'s number of observations, of unique `x` and of coefficients (`nk`), LINPACK's `info` where R warns, and whether it warns; which of `stock_sim`'s vectors and totals R has, and their lengths; `predict_mod(type = "ThompBell")`'s reference points `F01`, `Fmax` and `F05`, the shape of its matrices, and whether it has `Lc_change`, `tc_change` and `currents`; with `FM_change` only, its `F01`, `Fmax`, `F05` and `F04` (among the 500 fishing mortalities of the splines), which of the totals and of `df_Es`'s columns R has, and where R keeps the error of the spline of the SPR; every value of `gensa` and `elefansa`, and `ELEFAN_SA_boot`'s estimates, `phiL`, `Rn_max` and first resample's scores, on x86_64 Linux (else `PATH`); whether R stops, and why | identical (`rrandom`, `ELEFAN_GA`, `optimise`, `ascharacter`, `lfqResample`, `ELEFAN_GA_boot`, `gensa`, `elefansa`, `ELEFAN_SA_boot`: bit for bit, -0 apart from 0) |
+| `CLOSE` | `rcounts`, `ASP`, the VBGF's lengths, `M_empirical`'s estimates; `lfqFitCurves`'s lengths, relative ages, `ESP`, `fASP` and `fESP`; `ELEFAN_GA`'s `Rn_max`, `phiL`, the best and mean fitness of each generation and the last generation's fitness; `ELEFAN`'s `t_anchor` and `ESP` of each fit, `K` of the default grid (from `exp()`), `score_mat`, and the estimates' `t_anchor`, `phiL`, `Rn_max` and `ASP`; the VBGF's ages at length; `catchCurve`'s re-binned mid-lengths and catch (`binSize`), points, each line's coefficients, `r.squared`, `Z`, `se`, confidence interval and `FM`, and the ogive's `T1`, `T2`, `Sobs`, `ln_1_S_1`, `Sest`, `t50` to `t95` and `L50` to `L95`; `ELEFAN_GA_boot`'s `phiL` and `Rn_max` of each resample; `bootSummary`'s `median` and `CI`, and `phiL` of `maxDen` and `multiCI`; `catchCurve(boot = )`'s Z, FM, `L50`, `L75`, intercept and points of each resample, its medians, `CI` and `regint`; `bootUniSummary`'s `median` and `CI`, and its `ks::kde()`'s bandwidth `h` and grid; `Z_BevertonHolt`'s `Lmean`, `tmean`, `Lprime`, `tprime` and `Z`; `Z_CPUE`'s Z of `Z_mat` and `Z`; `select_ogive`'s trawl ogive and gillnet curves; `powell_wetherall`'s `Lprime`, `Lmean_Lprime`, `Linf_est`, `ZK`, their standard errors and confidence intervals; every output of `VPA` (`classes.num`, `catch.cohort`, `catch_numbers`, `FM_calc`, `Z`, the survivors, `annualMeanNr`, `natLoss`, the mean body weight, biomass and yield); `VPA(boot = )`'s N, B, mid-lengths and fishing mortality at length of each resample, its medians and `CI`; every value of `predict_mod(type = "ypr")` (`FM_change`, `Lc`, `tc`, the runs, `df_Es`, `currents`) and which columns it has; every value of `stock_sim` (`dt`, `N`, `dead`, `C`, `Y`, `B`, `SSB`, `V` and the totals); `predict_mod(type = "ThompBell")`'s `FM_change`, `E_change`, `Lc_change`, `tc_change`, `Lt`, `sel`, six matrices and `currents`, and `df_Es`'s `Lc`, `tc`, `E01`, `Emax` and `E05`; with `FM_change` only, its totals per fishing mortality (`totC`, `totY`, `totV`, `meanB`, `meanSSB`, `SPR`, `FM_change`, `E_change`), `df_Es`'s `Lc`, `tc`, `E*`, `YPR_F*`, `BPR_F*` and `SPR_F*`, and `currents`; every value of `tdist` (`pt`, `qt`, `pbeta`; the summary gives the largest difference in units in the last place); `smooth.spline`'s unique `x`, weights, `yin`, fitted values and leverages, `tol`, `df`, `lambda`, `ratio`, `spar`, `cv.crit`, `pen.crit`, `crit`, knots, coefficients, `min` and `range`, and `predict()`'s values for `deriv` 0 to 4 | `abs(rust - r) <= 1e-12 * abs(r) + 1e-12` |
 | `KDE` | `bootSummary`'s kernel density: the bandwidth matrix `H` of `ks::Hpi` and the density `ks::kde` gives at each resample; `bootUniSummary`'s: the density on `ks::kde()`'s grid | Densities `abs(rust - r) <= 1e-9 * abs(r)`; `H[i, j]` `abs(rust - r) <= 1e-9 * sqrt(H[i, i] * H[j, j])`; `bootUniSummary`'s alike |
 | `PATH` | `gensa`, `elefansa` and `elefan_sa_boot` on platforms other than x86_64 Linux (on x86_64 Linux, the platform R ran on, they are `EXACT`, bit for bit): every point and score evaluated; `value` and `par`; `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max` (of each resample) | The evaluations identical up to the first that differs, if any (the summary says where); the number of evaluations, `ncohort` and `agemax` identical; the results within `abs(rust - r) <= 1e-6 * abs(r) + 1e-12` |
 
@@ -5908,6 +5971,7 @@ nothing changed with #68 or #103: every value of every family is bit-identical t
 | `pt`, `qt`, `pbeta` | 19080/19175 | 19080/19175 | 19175/19175 | not bound | not bound |
 | `bootUniSummary` | 9616/9701 | 9616/9701 | 9701/9701 | 64/64 (#80: the summaries) | 64/64 |
 | `Z_BevertonHolt` | (ported after) | 87/87 | 87/87 | 87/87 (#117) | 87/87 |
+| `Z_CPUE` | (ported after) | (ported after) | 247/247 (#151) | not bound | not bound |
 | `powell_wetherall` | (ported after) | 1038/1038 | 1038/1038 | 1032/1038 (#117; `qt`, at most 7.1e-15) | 1038/1038 |
 | `select_ogive` | (ported after) | 18657/18657 | 18657/18657 | 18657/18657 (#117) | 18657/18657 |
 | `VPA` | (ported after) | 5602/5602 | 13984/13984 (#109: landings) | (bound after) | 13984/13984 (#111; #134: landings) |
@@ -6255,6 +6319,10 @@ nonsense from:
 | GenSA's `control$seed` | Ignored: always 100377 | `ElefanSaOptions::seed`, `GenSaControl::seed`, honoured (default 100377, R's) |
 | GenSA's options `ELEFAN_SA` cannot reach (`threshold.stop`, `smooth = FALSE`, `high.dim = FALSE`, `simple.function`, a constraint function) | As GenSA | Not ported |
 | A parameter of the curve missing from `select_ogive`'s `s_list` (`L50` or `Lc`, `L75`, `select_p1`, `select_p2`, `meshSizes`) | Computes with `NULL`: an empty selection (`numeric(0)`), or all zeros for the knife edge | `MissingSelectivityParameter` (8 `selectogive_*_missing_*` cases) |
+| `Z_CPUE` with one age group (the standard method), or one CPUE left (Heincke and Robson and Chapman, also after `omit_age1`) | `2:length(...)` counts down: the standard method stops ("attempt to select less than one element in OneIndex <real>"), the others give NA | `TooFewCpueAgeGroups` (`zcpue_one_group`, `zcpue_one_group_heincke`, `zcpue_one_group_rc`, `zcpue_omit1_two_groups_heincke`, `zcpue_omit1_two_groups_rc`) |
+| `Z_CPUE` with a `method` other than `"standard"`, `"Heincke"` and `"RobsonChapman"` (`"heincke"`) | `switch()` has no default branch: returns `NULL` | `ZCpueMethod::from_str`: `UnknownZCpueMethod` (`zcpue_unknown_method`) |
+| `Z_CPUE`'s standard method with cohorts, ages and CPUE of different lengths | Fewer CPUE: NA past the end, so NA Z (`zcpue_cpue_short`); fewer cohorts: `[[<-.data.frame` stops ("replacement has 3 rows, data has 2", `zcpue_cohort_short`), or recycles | `CpueLengthMismatch` |
+| `Z_CPUE`'s standard method with an empty age label (`""`) | `rbind()` drops it, as for `catchCurve` | `EmptyAgeLabel` (no case) |
 | `Z_BevertonHolt`'s catch of integers (`synLFQ5`'s) | `inherits(catch, 'numeric')` is false, so R does not check its length against the classes, and recycles a shorter one | The catch is `f64`: the length is always checked (`CatchLengthMismatch`) |
 | `Z_BevertonHolt` without `Linf`, `K` (length data) or `Lprime_tprime` | `NULL` gives `Z = numeric(0)`; a missing `Lprime_tprime` stops ("argument ... is missing, with no default") | Not representable: `f64` arguments. The bindings (#117) raise `ParrotfishError` or throw `InvalidArgument` ("par needs Linf and K") for a `Linf` or `K` left out or `None`/`null`, and require `Lprime_tprime` (`LprimeTprime`) |
 | An unknown name in `Z_BevertonHolt`'s `param` or `select_ogive`'s `s_list` (a typo such as `l50`) | Ignored | Not representable (`f64` arguments, `SelectivityParams`); the bindings (#117) raise or throw `InvalidArgument`, and ignore what R does not read but a caller may pass: `t0`, `C`, `ts`, `t_anchor` (`tAnchor`) and `phiL` of an ELEFAN fit's `par`, and `s_list`'s `tc` |

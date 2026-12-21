@@ -66,6 +66,7 @@ column (why the case exists: the example, test or R behaviour it exercises).
 | `bootunisummary` | [`cases/bootunisummary.csv`](cases/bootunisummary.csv) | TropFishR's internal `bootUniSummary` (ks 1.15.3's univariate `kde`, KernSmooth 2.23-26's `dpik`) on given vectors | `parrotfish_core::boot::boot_uni_summary`, `kde_1d` |
 | `selectogive` | [`cases/selectogive.csv`](cases/selectogive.csv) | `select_ogive` | `parrotfish_core::selectivity::select_ogive` |
 | `zbevertonholt` | [`cases/zbevertonholt.csv`](cases/zbevertonholt.csv) | `Z_BevertonHolt` (length-frequency and age data) | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` |
+| `zcpue` | [`cases/zcpue.csv`](cases/zcpue.csv) | `Z_CPUE` (standard, Heincke, Robson and Chapman) | `parrotfish_core::mortality::z_cpue` |
 | `powellwetherall` | [`cases/powellwetherall.csv`](cases/powellwetherall.csv) | `powell_wetherall` (with `reg_int`) | `parrotfish_core::mortality::powell_wetherall` |
 | `vpa` | [`cases/vpa.csv`](cases/vpa.csv) | `VPA` (age and length data, with and without `landings`; without `boot`) | `parrotfish_core::vpa::vpa_age`, `vpa_length` |
 | `predictmod_ypr` | [`cases/predictmod_ypr.csv`](cases/predictmod_ypr.csv) | `predict_mod(type = "ypr")` (with `ypr` and `ypr_sel`) | `parrotfish_core::prediction::predict_mod_ypr` |
@@ -554,6 +555,24 @@ mid-lengths and catches, `1e+05`, unsorted classes, a single class, NA growth pa
 labels with a plus group (`whiting`), the choice of `age` over `midAge` and of the length
 branch over ages, and each way R stops.
 
+### zcpue
+
+Each case calls `Z_CPUE(param, method, omit_age1)`.
+
+| Column | Meaning |
+| --- | --- |
+| `source` | An R expression of `param`: a data set (`synCPUE`) or a list of `cohort`, `age` and `CPUE` |
+| `method` | `standard`, `Heincke`, `RobsonChapman` or another name; an empty cell leaves R's default (`"standard"`) |
+| `omit_age1` | An R expression; an empty cell leaves R's default (`FALSE`) |
+
+Cases cover the three `@examples` (`synCPUE`), the default arguments, each method with and
+without `omit_age1`, `test-mortality.R`'s two tests (`500 * exp(-0.6 * age)`, whose matrix
+rounds to 0.6 exactly), two age groups, ages with a plus group, at unequal steps, out of order,
+equal, with blanks, not a number and a plus sign alone, duplicate cohort labels, a cohort
+labelled `cohort`, numeric cohorts, zero, negative, small and NA CPUE, and the inputs Rust
+rejects: one age group, one CPUE left after `omit_age1`, an unknown method (R returns `NULL`),
+and fewer CPUE or cohorts than ages.
+
 ### powellwetherall
 
 Each case calls `powell_wetherall(param, catch_columns, reg_int = reg_int)`, with the plot on a
@@ -957,6 +976,19 @@ raised (`param$raising`).
 | `catch.csv` | The catch, as in `catchcurve`. The Rust test reads it |
 | `param.csv` | `Linf` and `K` (length data), `Lprime_tprime` and `catch_columns` (`name,value`; the columns separated by blanks, `NA` for R's default, empty for `numeric(0)`). The Rust test reads it |
 | `result.csv` | `Lmean`, `Lprime` and `Z` (or `tmean`, `tprime` and `Z`) as `name,value` |
+
+`output/zcpue/<case>/`:
+
+| File | Content |
+| --- | --- |
+| `cohort.csv` | The cohort labels, as `paste()` writes them. The Rust test reads them |
+| `ages.csv` | The ages: `age`, numeric, or `label`, text as `as.character()` writes it (`5+`). The Rust test reads them |
+| `cpue.csv` | The CPUE. The Rust test reads them |
+| `param.csv` | `method` (R's default `standard` for an empty cell) and `omit_age1` (`TRUE` or `FALSE`) as `name,value`. The Rust test reads it |
+| `Z_mat.csv` | Method `standard`: the data frame `Z_mat`, with R's column names as the header |
+| `columns.csv` | Method `standard`: each column of `Z_mat` (`name`) and its `kind`: `Z` (a label of `paste(cohort[-1])`, so a column of Z) or `label` (the cohort column) |
+| `result.csv` | Methods `Heincke` and `RobsonChapman`: `Z` as `name,value` |
+| `null.txt` | When `Z_CPUE` returns `NULL` (a method `switch()` does not know) |
 
 `output/powellwetherall/<case>/`:
 

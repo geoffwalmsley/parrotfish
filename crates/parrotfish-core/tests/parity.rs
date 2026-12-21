@@ -43,6 +43,8 @@
 //!   curves' selection `CLOSE`.
 //! - `Z_BevertonHolt` (`parity/beverton_holt.rs`): `Lmean` or `tmean`, `Lprime` or `tprime`,
 //!   and `Z` `CLOSE`.
+//! - `Z_CPUE` (`parity/z_cpue.rs`): `Z_mat`'s column names and kinds, the cohort labels and
+//!   what R does with the inputs Rust rejects `EXACT`; every Z `CLOSE`.
 //! - `powell_wetherall` (`parity/powell_wetherall.rs`): `Lprime`, `Lmean_Lprime`, `Linf`,
 //!   `Z/K`, their standard errors and confidence intervals `CLOSE`.
 //! - `VPA` (`parity/vpa.rs`): R's warnings, printed messages and errors `EXACT`, word for word
@@ -145,6 +147,8 @@ mod thomp_bell;
 mod vpa;
 #[path = "parity/vpa_boot.rs"]
 mod vpa_boot;
+#[path = "parity/z_cpue.rs"]
+mod z_cpue;
 
 const CLOSE_REL: f64 = 1e-12;
 const CLOSE_ABS: f64 = 1e-12;
@@ -209,7 +213,7 @@ fn full_parity() -> bool {
     std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
-const FAMILIES: [Family; 35] = [
+const FAMILIES: [Family; 36] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -334,6 +338,11 @@ const FAMILIES: [Family; 35] = [
         name: "zbevertonholt",
         r_function: "Z_BevertonHolt",
         check: beverton_holt::check_zbevertonholt,
+    },
+    Family {
+        name: "zcpue",
+        r_function: "Z_CPUE",
+        check: z_cpue::check_zcpue,
     },
     Family {
         name: "powellwetherall",
