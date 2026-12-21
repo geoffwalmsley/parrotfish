@@ -186,6 +186,22 @@
 #                  the grid (eval.points) and the density on it (estimate), as what,index,value;
 #                  kde_error.txt instead when it stops (its message)
 #
+# mstochthen (MstochThen; its coefficients and residuals are TropFishR's internal thenBoot):
+#   the case with an empty boot (mstochthen_then_boot) writes thenBoot instead:
+#   coef.csv       thenBoot$coef: the 2000 bootstrapped coefficient sets (a,b,c), in order
+#   logres.csv     thenBoot$logres: the residuals of the fit to all data, on the log scale
+#   info.csv       thenBoot$coefFull (coefFull_a, coefFull_b, coefFull_c) and nobs (name,value)
+#   reference.txt  thenBoot$reference
+# every other case:
+#   bootraw.csv    boot$bootRaw: its columns, with R's names as the header, a row per resample
+#   seed.csv       boot$seed (seed; no rows when NULL)
+#   args.csv       resid (TRUE or FALSE), seed (empty for R's default NULL) and CI (name,value)
+#   resamples.csv  a row per resample: x, seed (set.seed's), row (the row of thenBoot$coef
+#                  drawn), res (the element of thenBoot$logres drawn, NA without resid), and
+#                  M_Then (bootRaw's new column); row and res are drawn again from the seed, and
+#                  checked to give M_Then
+#   summary.csv    what,value: maxDen, median, CI_lo and CI_up of M_Then
+#
 # selectogive (select_ogive):
 #   s_list.csv     the parameter list passed (name,value; a vector's values separated by blanks,
 #                  selecType as text); an element missing from the list has no row
@@ -2047,6 +2063,68 @@ run_zcpue <- function(case) {
   }
 }
 
+# mstochthen: MstochThen(boot, resid, seed, CI). boot is an R expression giving the lfqBoot
+# object (cc_boot above helps), resid, seed and CI are MstochThen's arguments (empty: R's
+# defaults). The case with an empty boot writes TropFishR's internal thenBoot instead.
+run_mstochthen <- function(case) {
+  dir <- case_dir("mstochthen", case$case)
+  tb <- TropFishR:::thenBoot
+  if (!nzchar(case$boot)) {
+    stopifnot(is.matrix(tb$coef), identical(colnames(tb$coef), c("a", "b", "c")))
+    writeLines(c("a,b,c", vapply(seq_len(nrow(tb$coef)), function(i)
+      paste(num(tb$coef[i, ]), collapse = ","), "")), file.path(dir, "coef.csv"))
+    writeLines(c("logres", num(tb$logres)), file.path(dir, "logres.csv"))
+    writeLines(c("name,value", paste0("coefFull_", names(tb$coefFull), ",", num(tb$coefFull)),
+                 paste0("nobs,", tb$nobs)), file.path(dir, "info.csv"))
+    writeLines(tb$reference, file.path(dir, "reference.txt"))
+    cat(sprintf("%-26s thenBoot: %d coefficient sets, %d residuals\n", case$case,
+                nrow(tb$coef), length(tb$logres)))
+    return(invisible())
+  }
+  boot <- eval_r(case$boot)
+  br <- boot$bootRaw
+  stopifnot(!any(grepl(",", names(br))))
+  writeLines(c(paste(names(br), collapse = ","), if (ncol(br) > 0)
+    vapply(seq_len(nrow(br)), function(i) paste(num(unlist(br[i, ])), collapse = ","), "")),
+    file.path(dir, "bootraw.csv"))
+  writeLines(c("seed", num(as.numeric(boot$seed))), file.path(dir, "seed.csv"))
+  args <- list()
+  if (nzchar(case$resid)) args$resid <- as.logical(case$resid)
+  if (nzchar(case$seed)) args$seed <- eval_r(case$seed)
+  if (nzchar(case$CI)) args$CI <- eval_r(case$CI)
+  resid <- if (is.null(args$resid)) FALSE else args$resid
+  writeLines(c("name,value", paste0("resid,", toupper(resid)),
+               paste0("seed,", if (is.null(args$seed)) "" else num(args$seed)),
+               paste0("CI,", num(if (is.null(args$CI)) 95 else args$CI))),
+             file.path(dir, "args.csv"))
+
+  res <- call_r(dir, case$case, function() do.call(MstochThen, c(list(boot = boot), args)))
+  if (is.null(res)) return(invisible())
+
+  # the draws again, from each resample's seed, as MstochThen makes them
+  n <- nrow(br)
+  seeds <- if (is.null(args$seed)) boot$seed else args$seed + seq_len(n)
+  m <- res$bootRaw$M_Then
+  rows <- vapply(seq_len(n), function(x) {
+    set.seed(seeds[x])
+    i <- sample(nrow(tb$coef), 1)
+    j <- if (resid) sample(length(tb$logres), 1) else NA_integer_
+    co <- tb$coef[i, ]
+    mx <- co[["a"]] * br$K[x]^co[["b"]] * br$Linf[x]^co[["c"]]
+    if (resid) mx <- mx * exp(tb$logres[j])
+    stopifnot(identical(mx, m[x]))
+    paste(x, num(seeds[x]), i, if (is.na(j)) "NA" else j, num(m[x]), sep = ",")
+  }, "")
+  writeLines(c("x,seed,row,res,M_Then", rows), file.path(dir, "resamples.csv"))
+  writeLines(c("what,value", paste0("maxDen,", num(res$maxDen[["M_Then"]])),
+               paste0("median,", num(res$median[["M_Then"]])),
+               paste0("CI_lo,", num(res$CI["lo", "M_Then"])),
+               paste0("CI_up,", num(res$CI["up", "M_Then"]))),
+             file.path(dir, "summary.csv"))
+  cat(sprintf("%-26s %d resamples, median M_Then %s\n", case$case, n,
+              format(res$median[["M_Then"]], digits = 8)))
+}
+
 # powell_wetherall: source is an R expression giving the param list (with midLengths);
 # catch_columns and reg_int are R expressions (catch_columns empty: R's default NA). The plot
 # goes to the null device; R stops in it where the points or the line cannot be drawn.
@@ -2887,6 +2965,7 @@ RUNNERS <- list(
   selectogive = run_selectogive,
   zbevertonholt = run_zbevertonholt,
   zcpue = run_zcpue,
+  mstochthen = run_mstochthen,
   powellwetherall = run_powellwetherall,
   vpa = run_vpa,
   predictmod_ypr = run_predictmod_ypr,
