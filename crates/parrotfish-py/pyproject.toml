@@ -5,16 +5,29 @@ build-backend = "maturin"
 [project]
 name = "parrotfish"
 description = "Length-based fish stock assessment (ELEFAN and more), a Rust port of the R package TropFishR"
+readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
+# LICENSE is the repository's (the release workflow checks it is); tools/third_party_licenses.py
+# writes the other.
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.txt"]
+keywords = ["fisheries", "stock assessment", "length-frequency", "ELEFAN", "TropFishR", "growth"]
 dynamic = ["version"]
 dependencies = ["numpy>=1.24"]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
 ]
+
+[project.urls]
+Homepage = "https://parrotfish.pages.dev"
+Repository = "https://github.com/geoffwalmsley/parrotfish"
+Issues = "https://github.com/geoffwalmsley/parrotfish/issues"
+Changelog = "https://github.com/geoffwalmsley/parrotfish/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # Only for LfqData.from_pandas, which takes a DataFrame the caller already has.
@@ -22,6 +35,8 @@ pandas = ["pandas>=2.0"]
 
 [dependency-groups]
 dev = ["maturin>=1.16,<2", "mypy>=1.18", "pandas>=2.0", "pytest>=8", "ruff>=0.14"]
+# The release workflow's Linux wheels: maturin links them with zig against an old glibc.
+zig = ["ziglang==0.16.0"]
 
 [tool.maturin]
 python-source = "python"

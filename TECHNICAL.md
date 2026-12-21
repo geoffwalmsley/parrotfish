@@ -277,8 +277,9 @@ crates/
     tests/node/               Node tests (node:test) and the type check (types.ts, tsc)
     package.json              npm scripts for the builds and tests, and TypeScript (dev only)
 .github/workflows/ci.yml      CI: one Linux job (see "Continuous integration")
-.github/workflows/release.yml the release, on version tags: the web app to Cloudflare Pages (see "Releases")
+.github/workflows/release.yml the release, on version tags: the Python package to PyPI, the web app to Cloudflare Pages (see "Releases")
 .github/deploy/               wrangler for the release's deploy job: package.json and its lock file
+CHANGELOG.md                  what each version has; the release checks it names the version
 SECURITY.md                   how to report a vulnerability (see "Repository security")
 reference/                    R reference setup and committed outputs (reference/README.md)
   cases/                      the reference cases, a file per TropFishR function
@@ -7226,16 +7227,31 @@ pull request's caches out of reach of `main` and of the release, which restores 
 
 `.github/workflows/release.yml` runs on version tags (`v*`) and by hand, never on pull
 requests: what it builds is public. One release runs at a time (`concurrency`, not cancelled).
-Today it deploys the web app (#25); the PyPI wheels and the npm package (#19) will be jobs of
-the same workflow.
+A tag publishes the Python package to PyPI (#19) and deploys the web app (#25). By hand, its
+`target` chooses a part: `build` (build and test everything, publish nothing), `testpypi` (the
+Python package to TestPyPI, the rehearsal) or `web` (the web app). There is no npm package and
+no crate on crates.io: the web app bundles its own WebAssembly build, and `parrotfish-core`'s
+API is not promised stable (decided in #19).
 
-Building and deploying are separate jobs (#168), so the code of the repository and of its
-dependencies (build scripts, npm packages' install scripts, the tests) never runs where the
-deploy credentials are. No job restores a cache: a release is built from the checkout and the
-lock files alone. The workflow's token has no permissions but `contents: read` in each job.
+Building and publishing are separate jobs (#168), so the code of the repository and of its
+dependencies (build scripts, npm packages' install scripts, the tests) never runs where
+something can be published. No job restores a cache: a release is built from the checkout and
+the lock files alone. The workflow's token has no permissions but `contents: read` in the jobs
+that check out, and `id-token: write` alone in the two that publish to (Test)PyPI.
+
+To release: set `version` under `[workspace.package]` in `Cargo.toml` (and run `cargo check`, for
+`Cargo.lock`), describe it in `CHANGELOG.md` under `## X.Y.Z`, merge; run the workflow by hand
+with `target: testpypi` on `main` and try the package from there; then tag `main` `vX.Y.Z`.
+A version can be uploaded only once to each index, even if it is deleted.
 
 | Job | Step | Command |
 | --- | --- | --- |
+| `check` | Version | A tag must be `v` and the workspace's version, and `CHANGELOG.md` must have a section for it |
+| | Licences | `crates/parrotfish-py/LICENSE` is the repository's, and `THIRD_PARTY_LICENSES.txt` is current (`tools/third_party_licenses.py --check`; run it without arguments after a change of `Cargo.lock`): the notices of the Rust crates compiled into the wheels |
+| `wheels` | Build | maturin, locked by `crates/parrotfish-py/uv.lock`, in the release profile. One abi3 wheel per platform, for every Python from 3.10: Linux x86_64 and aarch64 (`manylinux2014`, glibc 2.17, linked with zig 0.16.0 from the `zig` dependency group), macOS (`universal2`) and Windows x86_64, each on its own runner |
+| | Test | The wheel installed: the whole of pytest on Python 3.10, R parity included, on that platform; then installed with its newest dependencies on Python 3.14, the README's example (`tests/test_readme.py`) |
+| `sdist` | Build, test | `maturin sdist`; compiled and installed from the archive, the README's example |
+| `testpypi`, `pypi` (an environment each) | Upload | Downloads the wheels and the sdist and runs `uv publish --trusted-publishing always`, nothing else. No token is stored: the index trusts this repository's `release.yml` in that environment (OIDC). `testpypi` by hand only, `pypi` on tags only |
 | `web-build` (no secrets) | Toolchain, wasm-pack, Node.js | As in CI (`rust-toolchain.toml`, wasm-pack 0.15.1, Node.js 24), without caches |
 | | Package for the web | In `crates/parrotfish-wasm`: `npm run build:web` (release profile) |
 | | Web app | In `web/`: `npm ci`, `npm run lint`, `npm test`, `npm run build`; the build must contain `dist/_headers` |
@@ -7245,7 +7261,7 @@ lock files alone. The workflow's token has no permissions but `contents: read` i
 | | Wrangler | In `.github/deploy`: `npm ci --ignore-scripts`. Wrangler 4.169.1 and its 77 dependencies at the versions and hashes of `package-lock.json`; no install script runs |
 | | Deploy | `wrangler pages deploy dist --project-name parrotfish --branch main`: every release deploys to the project's production branch, at `https://parrotfish.pages.dev` (the free subdomain, decided in #25; a custom domain can be added in Cloudflare later). The project was made by the first deploy |
 
-The `production` environment (see "Repository security") holds the two secrets the deploy
+The `production` environment (see "Repository security") holds the two secrets the web deploy
 reads, `CLOUDFLARE_API_TOKEN` (a token with the account's "Cloudflare Pages: Edit" permission
 only) and `CLOUDFLARE_ACCOUNT_ID`; lets only `main` and `v*` tags deploy; and waits for the
 maintainer to approve each deployment (on the run's page: "Review deployments").
@@ -7268,6 +7284,7 @@ the endpoint under `repos/geoffwalmsley/parrotfish`. Changing one is the maintai
 | `main` | Ruleset `main`: changes by pull request only, merged with a merge commit only (no squash, no rebase), no force push, no deletion; no one bypasses it, the admin included | `rulesets` |
 | Release tags | Ruleset `release tags`: only the repository's admin creates, moves or deletes a `v*` tag | `rulesets` |
 | Deploying | Environment `production`: only `main` and `v*` tags deploy, the maintainer approves each deployment, and the Cloudflare secrets are the environment's. The repository has no secrets of its own, so no other workflow, job or branch can read one | `environments/production`, `environments/production/deployment-branch-policies` |
+| Publishing to PyPI | Environments `pypi` (`v*` tags only) and `testpypi` (`main` only), each waiting for the maintainer's approval and holding no secret. On each index the project's trusted publisher names this repository, `release.yml` and that environment, so nothing else can upload | `environments/pypi`, `environments/testpypi` |
 | Secrets pushed by mistake | Secret scanning, with push protection: GitHub refuses a push that contains a credential it recognises | `security_and_analysis` of the repository |
 | Vulnerable dependencies | Dependabot alerts (no automatic pull requests) | `vulnerability-alerts` |
 | Reports | Private vulnerability reporting (`SECURITY.md`) | `private-vulnerability-reporting` |

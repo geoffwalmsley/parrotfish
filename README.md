@@ -16,6 +16,12 @@ the results are identical to the last bit.
 The R package's output at a pinned commit is kept in `reference/`; `TECHNICAL.md` describes the
 code and lists every difference from R.
 
+## Install
+
+The Python package: `pip install parrotfish` (Python 3.10 or later, on Linux, macOS and Windows).
+The web app needs no installing: <https://parrotfish.pages.dev>. `CHANGELOG.md` says what each
+version has.
+
 ## Status
 
 | Phase | Scope | State |

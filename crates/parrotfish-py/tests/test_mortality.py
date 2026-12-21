@@ -4,6 +4,7 @@ R parity is in test_parity_mortality.py; these test the conversions.
 """
 
 import math
+import sys
 
 import numpy as np
 import pytest
@@ -380,7 +381,9 @@ def test_catch_curve_age_stops_as_r() -> None:
         catch_curve_age([1, 2, 3], reg_int=(2, 6))  # type: ignore[arg-type]
     with pytest.raises(ParrotfishError, match="age must be a number or have 1 dimension"):
         catch_curve_age({**AGES, "age": [[1, 2], [3, 4]]}, reg_int=(1, 2))
-    with pytest.raises(TypeError, match="M"):
+    # PyO3 names the argument in a note, which exceptions have from Python 3.11
+    message = "'M'" if sys.version_info >= (3, 11) else "must be real number"
+    with pytest.raises(TypeError, match=message):
         catch_curve_age(AGES, reg_int=(2, 6), M="high")  # type: ignore[arg-type]
 
 
