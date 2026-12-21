@@ -1,32 +1,262 @@
 name: Release
 
-# Runs on version tags only (and by hand), never on pull requests: what it builds and publishes
-# is public (TECHNICAL.md, "Releases" and "Repository security"). Today it deploys the web app to
-# Cloudflare Pages (#25); the PyPI wheels and the npm package come with #19.
+# Runs on version tags, and by hand for the parts (`target`), never on pull requests: what it
+# builds and publishes is public (TECHNICAL.md, "Releases" and "Repository security"). A tag
+# publishes the Python package to PyPI (#19) and deploys the web app to Cloudflare Pages (#25).
 #
-# Building and deploying are separate jobs, so code from the repository and its dependencies
-# (build scripts, npm packages, tests) never runs where the deploy credentials are:
-#   web-build   no secrets, no environment: builds and tests the app, uploads dist/ as an artifact
-#   web-deploy  the `production` environment (its secrets, the maintainer's approval, `main` and
-#               `v*` tags only): downloads dist/ and runs a lock-file-pinned wrangler, nothing else
-# No job restores a cache: a release is built from the checkout and the lock files alone.
+# Building and publishing are separate jobs, so code from the repository and its dependencies
+# (build scripts, npm packages, tests) never runs where something can be published:
+#   check, wheels, sdist, web-build   no secrets, no environment, a read-only token
+#   testpypi, pypi   an environment each; upload the built files with uv, and nothing else. No
+#                    token is stored: (Test)PyPI trusts this workflow in that environment (OIDC)
+#   web-deploy       the `production` environment and its secrets; runs a lock-file-pinned
+#                    wrangler on dist/, and nothing else
+# Every environment waits for the maintainer's approval. No job restores a cache: a release is
+# built from the checkout and the lock files alone.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      target:
+        description: "build: build and test everything, publish nothing"
+        type: choice
+        options: [build, testpypi, web]
+        default: build
 
 # Each job asks for what it needs.
 permissions: {}
 
-# One release at a time; a second tag waits rather than cancelling a deploy half done.
+# One release at a time; a second tag waits rather than cancelling a release half done.
 concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
+  check:
+    name: Version and licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      # A tag vX.Y.Z releases version X.Y.Z of the workspace, which CHANGELOG.md describes.
+      - name: The tag is the version
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "parrotfish-py") | .version')
+          echo "version $version"
+          grep -qxF "## $version" CHANGELOG.md
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+
+      - name: The package's licence files are up to date
+        run: |
+          cmp LICENSE crates/parrotfish-py/LICENSE
+          python3 crates/parrotfish-py/tools/third_party_licenses.py --check
+
+  wheels:
+    name: Wheel (${{ matrix.name }})
+    needs: check
+    if: github.event_name == 'push' || inputs.target != 'web'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # One abi3 wheel per platform covers every Python from 3.10. On Linux zig links against
+      # the glibc of manylinux2014 (2.17), older than the runner's.
+      matrix:
+        include:
+          - name: Linux x86_64
+            runner: ubuntu-24.04
+            artifact: linux-x86_64
+            args: --group zig maturin build --zig --compatibility manylinux2014
+          - name: Linux aarch64
+            runner: ubuntu-24.04-arm
+            artifact: linux-aarch64
+            args: --group zig maturin build --zig --compatibility manylinux2014
+          - name: macOS universal2
+            runner: macos-26
+            artifact: macos-universal2
+            args: maturin build --target universal2-apple-darwin
+          - name: Windows x86_64
+            runner: windows-2025
+            artifact: windows-x86_64
+            args: maturin build
+    defaults:
+      run:
+        shell: bash
+        working-directory: crates/parrotfish-py
+    env:
+      # The oldest Python the wheel is for; the smoke test takes the newest.
+      UV_PYTHON: "3.10"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          if [ "$RUNNER_OS" = macOS ]; then
+            rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          fi
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: false
+
+      - name: Build
+        env:
+          MATURIN_ARGS: ${{ matrix.args }}
+        # The arguments are the matrix's own, split into words on purpose.
+        # shellcheck disable=SC2086
+        run: uv run --locked $MATURIN_ARGS --release --locked --out dist
+
+      # The wheel itself, installed: every Python test, R parity included, on this platform.
+      - name: Test the wheel (Python 3.10)
+        run: |
+          uv sync --locked
+          uv pip install --no-deps --force-reinstall dist/*.whl
+          uv run --no-sync python -c "import parrotfish; print(parrotfish.__file__)"
+          uv run --no-sync pytest
+
+      - name: Install the wheel with its dependencies (Python 3.14)
+        run: |
+          uv venv --python 3.14 "$RUNNER_TEMP/smoke"
+          VIRTUAL_ENV="$RUNNER_TEMP/smoke" uv pip install dist/*.whl pytest
+          VIRTUAL_ENV="$RUNNER_TEMP/smoke" uv run --active --no-project --no-sync \
+            pytest tests/test_readme.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: python-${{ matrix.artifact }}
+          path: crates/parrotfish-py/dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  sdist:
+    name: Source distribution
+    needs: check
+    if: github.event_name == 'push' || inputs.target != 'web'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: crates/parrotfish-py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: false
+
+      - name: Build
+        run: uv run --locked maturin sdist --out dist
+
+      # As pip does where there is no wheel: compiles the crates in the archive.
+      - name: Install it and run the README's example
+        run: |
+          uv venv "$RUNNER_TEMP/smoke"
+          VIRTUAL_ENV="$RUNNER_TEMP/smoke" uv pip install dist/*.tar.gz pytest
+          VIRTUAL_ENV="$RUNNER_TEMP/smoke" uv run --active --no-project --no-sync \
+            pytest tests/test_readme.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: python-sdist
+          path: crates/parrotfish-py/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The rehearsal, by hand. An uploaded version cannot be uploaded again, even if deleted.
+  testpypi:
+    name: Publish to TestPyPI
+    needs: [wheels, sdist]
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write  # the OIDC token TestPyPI's trusted publishing takes
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/parrotfish/
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: python-*
+          merge-multiple: true
+          path: dist
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: false
+          ignore-empty-workdir: true
+
+      - name: Upload
+        run: |
+          ls -l dist
+          uv publish --trusted-publishing always \
+            --publish-url https://test.pypi.org/legacy/ \
+            --check-url https://test.pypi.org/simple/ dist/*
+
+  pypi:
+    name: Publish to PyPI
+    needs: [wheels, sdist, web-build]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write  # the OIDC token PyPI's trusted publishing takes
+    environment:
+      name: pypi
+      url: https://pypi.org/project/parrotfish/
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: python-*
+          merge-multiple: true
+          path: dist
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: false
+          ignore-empty-workdir: true
+
+      - name: Upload
+        run: |
+          ls -l dist
+          uv publish --trusted-publishing always \
+            --check-url https://pypi.org/simple/ dist/*
+
   web-build:
     name: Web app (build and test)
+    needs: check
+    if: github.event_name == 'push' || inputs.target != 'testpypi'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -76,6 +306,7 @@ jobs:
   web-deploy:
     name: Web app to Cloudflare Pages
     needs: web-build
+    if: github.event_name == 'push' || inputs.target == 'web'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
