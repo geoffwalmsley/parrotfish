@@ -3345,6 +3345,7 @@ the R and Python calls, and this session's runs; #107 added `ELEFAN_SA` to the s
 | Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes, with hover and click events and its element for the exports; it loads the bundle on first use. `lfqTraces.ts`: `plot.lfq` as traces (below), drawn by `LfqPlot` on both pages. `surfaceFigure.ts`: `ELEFAN`'s score surface and K-scan as traces (see "The fit in the app"), drawn by `SurfacePlot` |
 | Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`), `Segmented`, `Checkbox`, `RField`, `OddStepper`, `RailSection`, `Readout`, `LfqPlot`, `BoundsTable`, `GridTable`, `SurfacePlot`, `FitProgress`, `Estimates`, `ExportPanel`, `RunList` and the icons (`DESIGN.md`, Components) |
 | Policy | `src/csp.ts`, `vite.config.ts` | The Content-Security-Policy the build puts first in `index.html`'s `<head>`: `default-src`, `connect-src`, `worker-src`, `font-src` `'self'`; `script-src 'self' 'wasm-unsafe-eval'` (the module is compiled from this origin); `style-src 'self' 'unsafe-inline'` (Plotly's styles); `img-src 'self' data: blob:` (the exports); `object-src`, `base-uri` and `form-action` `'none'`. Not in the dev server, whose React refresh is an inline script |
+| Host headers | `src/csp.ts` (`HOST_HEADERS`, `hostHeadersFile`), `vite.config.ts` | The build writes `dist/_headers`, Cloudflare Pages' response headers (#25): on every path the same Content-Security-Policy plus `frame-ancestors 'none'` (which only a header can set: no other site can frame the app), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Permissions-Policy` turning off the camera, microphone and location; on `/assets/*`, whose file names carry a hash of their content (the scripts, styles and the `.wasm`), `Cache-Control: public, max-age=31536000, immutable`. Pages serves `.wasm` as `application/wasm` itself. `tests/csp.test.ts` checks the header's policy is the page's |
 
 How it is put together:
 
@@ -7209,3 +7210,21 @@ as steps of this job, not as new jobs.
 R and Docker never run in CI: the parity tests read the committed outputs in `reference/output/`.
 Actions are pinned to commit SHAs. If the check is ever made required by branch protection,
 docs-only pull requests would wait for it forever, because `paths-ignore` skips them.
+
+### Releases
+
+`.github/workflows/release.yml` runs on version tags (`v*`) and by hand, never on pull
+requests: what it builds is public, and its minutes are billed. One release runs at a time
+(`concurrency`, not cancelled). Today it has one job, the web app (#25); the PyPI wheels and the
+npm package (#19) will be jobs of the same workflow.
+
+| Step | Command |
+| --- | --- |
+| Toolchain, wasm-pack, Node.js | As in CI (`rust-toolchain.toml`, wasm-pack 0.15.1, Node.js 24) |
+| Package for the web | In `crates/parrotfish-wasm`: `npm run build:web` (release profile) |
+| Web app | In `web/`: `npm ci`, `npm run lint`, `npm test`, `npm run build`; the build must contain `dist/_headers` |
+| Deploy | Wrangler 4.169.1 (`npx`, pinned): makes the Cloudflare Pages project `parrotfish` if it does not exist (production branch `main`), then `wrangler pages deploy dist --branch main`: every tag deploys to production, at `https://parrotfish.pages.dev` (the free subdomain, decided in #25; a custom domain can be added in Cloudflare later) |
+
+The deploy reads two repository secrets: `CLOUDFLARE_API_TOKEN` (a token with the account's
+"Cloudflare Pages: Edit" permission) and `CLOUDFLARE_ACCOUNT_ID`. The job runs in the GitHub
+environment `production`, which shows the site's address on the run.
