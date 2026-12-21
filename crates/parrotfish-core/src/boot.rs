@@ -4,6 +4,8 @@
 //! ([`crate::vpa::vpa_boot()`]) call for each resample of an `lfqBoot` object, and
 //! `M_empirical(boot = )` and `predict_mod(boot = )` when they are ported.
 //!
+//! - [`check_boot`]: `checkBoot(boot, required)` (lines 181-191), R's message for the columns of
+//!   `boot$bootRaw` a function needs and the boot object lacks.
 //! - [`BootResample`]: a row of `boot$bootRaw` with its seed (`bootGrowthPar`, lines 251-259).
 //! - `bootLfq` (lines 198-247, `boot_lfq`, crate-private): the resampled data set of a resample,
 //!   made again from its seed and prepared for the analysis of one year.
@@ -23,6 +25,29 @@ use crate::rnum;
 use crate::rrandom::RRng;
 use crate::rstats::quantile::{median, quantile7};
 use crate::vpa::{RaiseOptions, RaisedCatch, lfq_raise};
+
+/// `checkBoot(boot, required)` (`R/lfqBoot_internal.R`, lines 181-191): that `boot$bootRaw`,
+/// whose column names are `columns`, has every column `required` names.
+///
+/// R also stops for a `boot` that is not of class `lfqBoot`, which Rust's types rule out.
+///
+/// # Errors
+/// [`Error::BootMissingColumns`], with R's message: `setdiff(required, names(boot$bootRaw))`,
+/// the missing columns in the order of `required`, each once.
+pub fn check_boot(columns: &[&str], required: &[&str]) -> Result<()> {
+    // missing <- setdiff(required, names(boot$bootRaw))
+    let mut missing: Vec<String> = Vec::new();
+    for &name in required {
+        if !columns.contains(&name) && !missing.iter().any(|m| m == name) {
+            missing.push(name.to_owned());
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::BootMissingColumns(missing))
+    }
+}
 
 /// One resample of a bootstrapped growth analysis: a row of an `lfqBoot` object's `bootRaw`,
 /// with its `seed`.
@@ -289,6 +314,21 @@ fn which_max(v: &[f64]) -> Option<usize> {
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_boot_names_the_missing_columns_as_r() {
+        assert_eq!(check_boot(&["K", "phiL", "Linf"], &["Linf", "K"]), Ok(()));
+        let error = check_boot(&["phiL"], &["Linf", "K", "Linf"]).unwrap_err();
+        assert_eq!(
+            error,
+            Error::BootMissingColumns(vec!["Linf".into(), "K".into()])
+        );
+        assert_eq!(
+            error.to_string(),
+            "The boot object requires the column(s) Linf, K (in boot$bootRaw). Please run the \
+             corresponding step of the assessment first."
+        );
+    }
 
     #[test]
     fn constant_values_give_the_value() {
