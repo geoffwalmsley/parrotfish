@@ -75,6 +75,9 @@
 //!   mortality, `SPR`, reference points and their ratios, `misc$FM_change`, the yield and
 //!   biomass curves, the medians and the confidence intervals `CLOSE`; `maxDen` `EXACT`, bit
 //!   for bit.
+//! - `prod_mod` (`parity/prod_mod.rs`): R's errors, and its stop where Rust rejects input,
+//!   `EXACT`; the vectors, the regressions' coefficients, MSY, fMSY and the virgin biomass
+//!   of both models `CLOSE`.
 //!
 //! The cases in [`SLOW_CASES`] run only with `PARROTFISH_FULL_PARITY=1` (the summary lists them
 //! as skipped otherwise, and CI skips them).
@@ -138,6 +141,8 @@ mod powell_wetherall;
 mod predict_mod_boot;
 #[path = "parity/prediction.rs"]
 mod prediction;
+#[path = "parity/prod_mod.rs"]
+mod prod_mod;
 #[path = "parity/rrandom.rs"]
 mod rrandom;
 #[path = "parity/sa_boot.rs"]
@@ -218,7 +223,7 @@ fn full_parity() -> bool {
     std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
-const FAMILIES: [Family; 37] = [
+const FAMILIES: [Family; 38] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -403,6 +408,11 @@ const FAMILIES: [Family; 37] = [
         name: "predictmod_boot",
         r_function: "predict_mod(boot = )",
         check: predict_mod_boot::check_predictmod_boot,
+    },
+    Family {
+        name: "prodmod",
+        r_function: "prod_mod",
+        check: prod_mod::check_prodmod,
     },
 ];
 
