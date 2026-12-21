@@ -24,7 +24,7 @@ code and lists every difference from R.
 | 2 | Seasonal VBGF, `lfqFitCurves` score, GA/SA optimisation | VBGF, `lfqFitCurves`, `ELEFAN_GA`, `ELEFAN` and `ELEFAN_SA` done, matching R on every reference case (`ELEFAN_SA` also by outcome over 60 R runs) |
 | 3 | Python and WebAssembly APIs | Python and JavaScript: `LfqData`, `lfqCreate`, `lfqModify`, `VBGF`, `lfqRestructure`, `lfqFitCurves`, `ELEFAN`, `ELEFAN_GA`, `ELEFAN_SA`, `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA`, `lfqRaise` and `predict_mod` (`ypr` and `ThompBell`), and the bootstrap (`lfqResample`, `ELEFAN_GA_boot`, `ELEFAN_SA_boot`, `bootSummary`, `catchCurve(boot = )`, `VPA(boot = )`, `predict_mod(boot = )`), matching R on their reference cases; in JavaScript with a Web Worker for fitting |
 | 4 | Web app (Vite, React, Plotly) | The scaffold (#21): the themes and design tokens, the app bar, the workspace's frame, the WebAssembly package and its worker, the Plotly theme; the load page (#22): CSV upload with drag and drop, the examples, the data check; the workspace's plot of the restructured data with entered growth curves (#23); the `ELEFAN_GA` fit in the browser, with its progress, Stop, estimates, exports and the R and Python calls that give the same estimates (#24); `ELEFAN_SA` in the same section, with its progress per temperature step, Stop and calls (#107); `ELEFAN` there too, with its grid, the score surface and the K-scan, their table and exports (#108) |
-| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (with `boot` too), `lfqRaise`, `predict_mod(type = "ypr")` and the Thompson and Bell model (`predict_mod(type = "ThompBell")`, with `Lc_change` or `tc_change` and with `FM_change` alone, on R's `smooth.spline()`), with `boot` too, in Rust, Python and JavaScript; `stock_sim`, `Z_CPUE` and `MstochThen` in Rust; the rest not started |
+| Later | More of TropFishR: mortality, selectivity, VPA, yield per recruit | `M_empirical`, `catchCurve`, `Z_BevertonHolt`, `powell_wetherall`, `select_ogive`, `VPA` (with `boot` too), `lfqRaise`, `predict_mod(type = "ypr")` and the Thompson and Bell model (`predict_mod(type = "ThompBell")`, with `Lc_change` or `tc_change` and with `FM_change` alone, on R's `smooth.spline()`), with `boot` too, `Z_CPUE` and `MstochThen`, in Rust, Python and JavaScript; `stock_sim` in Rust; the rest not started |
 
 ## Setup
 
@@ -145,12 +145,12 @@ print(cc["lines"][0]["Z"], cc["ogive"]["L50"])   # 0.9847515290181467 14.6095249
 # estimated (its parameters are then NaN), else None
 ```
 
-Total mortality from the mean length (`Z_BevertonHolt`), `Linf` and Z/K from the
-Powell-Wetherall plot (`powell_wetherall`), and the gear's selection curves (`select_ogive`, in
-`parrotfish.selectivity`):
+Total mortality from the mean length (`Z_BevertonHolt`) and from catch per unit of effort by
+age (`Z_CPUE`), `Linf` and Z/K from the Powell-Wetherall plot (`powell_wetherall`), and the
+gear's selection curves (`select_ogive`, in `parrotfish.selectivity`):
 
 ```python
-from parrotfish.mortality import powell_wetherall, z_beverton_holt
+from parrotfish.mortality import powell_wetherall, z_beverton_holt, z_cpue
 from parrotfish.selectivity import select_ogive
 
 # synLFQ2, as Z_BevertonHolt's example (catch_columns=2: the second sample)
@@ -161,6 +161,11 @@ print(z_beverton_holt(data2, {"Linf": 100, "K": 0.3}, Lprime_tprime=47.5, catch_
 # {'Lmean': 58.89799635701275, 'Lprime': 45.0, 'Z': 0.887221494102228}, as TropFishR
 pw = powell_wetherall(data, reg_int=(10, 28))   # synLFQ3, as above
 print(pw["Linf_est"], pw["ZK"])   # 49.34457589781735 3.1825744780784366, as TropFishR
+# synCPUE, as Z_CPUE's example: cohorts, ages and CPUE
+cohort = ["1983S", "1982A", "1982S", "1981A", "1981S", "1980A"]
+age, cpue = [0.64, 1.14, 1.64, 2.14, 2.64, 3.14], [182, 111, 67, 40, 24, 15]
+print(z_cpue(cohort, age, cpue)["Z_mat"]["1982A"])   # [0.99  nan  nan  nan  nan], R's Z_mat column
+print(z_cpue(cohort, age, cpue, method="Heincke"))   # {'Z': 0.5354233281799516}, as TropFishR
 print(select_ogive({"selec_type": "trawl_ogive", "L50": 30, "L75": 35}, [25, 30, 35]))   # [0.25 0.5  0.75]
 ```
 
@@ -265,12 +270,12 @@ The bootstrap, as `ELEFAN_GA_boot`'s example (alba, 20 resamples): `fit_ga_boot`
 `ELEFAN_GA` to each resample (`lfq_resample`), `boot_summary` summarises the fits (R's
 `bootSummary` without the plot), `catch_curve_boot` runs `catchCurve` on each resample with
 its fit, `vpa_boot` the length-based VPA, with each resample's natural and fishing mortality,
-and `predict_mod_boot` Thompson and Bell's model (or the yield per recruit) with each resample's
-selection:
+`predict_mod_boot` Thompson and Bell's model (or the yield per recruit) with each resample's
+selection, and `m_stoch_then` each resample's natural mortality (`MstochThen`):
 
 ```python
 from parrotfish.elefan import boot_summary, fit_ga_boot, fit_sa_boot
-from parrotfish.mortality import catch_curve_boot
+from parrotfish.mortality import catch_curve_boot, m_stoch_then
 from parrotfish.prediction import predict_mod_boot
 from parrotfish.vpa import vpa_boot
 
@@ -279,6 +284,7 @@ boot = fit_ga_boot(alba, low_par={"Linf": 8, "K": 0.1, "t_anchor": 0},
                    pop_size=30, maxiter=20, run=10, ma=7, nresamp=20, seed=1)
 boot["boot_raw"]   # R's bootRaw: Linf, K, t_anchor, phiL and agemax, a value per resample
 print(boot_summary(boot)["max_den"])   # {'Linf': 10.272612177936754, 'K': 2.356582170971924, ...}
+print(m_stoch_then(boot)["median"])   # {'M_Then': 3.687980878810362}; resid=True adds the scatter
 cc = catch_curve_boot(alba, boot, year_combine=True, calc_ogive=True)
 print(cc["max_den"])   # {'Z': 2.0216087450431814, 'L50': 3.2982681623996726, 'L75': 3.92973052317401}
 boot["boot_raw"]["M"] = np.full(20, 1.5)   # R's natMort column (M_empirical(boot = ) is not bound)
@@ -302,7 +308,7 @@ import init, {
   ElefanGaRun, LfqData, elefanGa, elefanRsa, elefanSa, lfqCreate, lfqFitCurves, lfqModify,
   catchCurve, lfqRaise, mEmpirical, powellWetherall, predictModThompBell, predictModYpr, readMeasurementsCsv, selectOgive, vbgf, vpaAge, vpaLength,
   zBevertonHolt, bootSummary, catchCurveBoot, elefanGaBoot, elefanSaBoot, lfqResample, vpaBoot,
-  predictModBoot,
+  predictModBoot, mStochThen,
 } from "parrotfish-wasm";
 import { ElefanWorker } from "parrotfish-wasm/elefan-client.js";
 
@@ -372,6 +378,7 @@ const alba = LfqData.fromCsv(albaCsvText);   // reference/output/elefan/elefan_e
 const boot = elefanGaBoot(alba, { lowPar: { Linf: 8, K: 0.1, tAnchor: 0 }, upPar: { Linf: 15, K: 5, tAnchor: 1 },
   popSize: 30, maxiter: 20, run: 10, ma: 7, nresamp: 20, seed: 1 });
 console.log(bootSummary(boot).maxDen.Linf);   // 10.272612177936754
+console.log(mStochThen(boot).median.M_Then);   // 3.687980878810362 (MstochThen)
 const ccBoot = catchCurveBoot(alba, boot, { yearCombine: true, calcOgive: true });   // ccBoot.maxDen.Z, ...
 const M = new Float64Array(20).fill(1.5);   // natMort a bootRaw column's name, or the values
 const vBoot = vpaBoot(alba, boot, { natMort: M, FM: catchCurveBoot(alba, boot, { yearCombine: true, natMort: M }).FM,
