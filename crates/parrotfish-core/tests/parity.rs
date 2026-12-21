@@ -78,6 +78,9 @@
 //! - `prod_mod` (`parity/prod_mod.rs`): R's errors, and its stop where Rust rejects input,
 //!   `EXACT`; the vectors, the regressions' coefficients, MSY, fMSY and the virgin biomass
 //!   of both models `CLOSE`.
+//! - `select` (`parity/select.rs`): R's errors, and what R does with the inputs Rust rejects,
+//!   `EXACT`; every vector, the regression's coefficients and every scalar of the gillnet and
+//!   trawl experiments `CLOSE`.
 //!
 //! The cases in [`SLOW_CASES`] run only with `PARROTFISH_FULL_PARITY=1` (the summary lists them
 //! as skipped otherwise, and CI skips them).
@@ -147,6 +150,8 @@ mod prod_mod;
 mod rrandom;
 #[path = "parity/sa_boot.rs"]
 mod sa_boot;
+#[path = "parity/select.rs"]
+mod select;
 #[path = "parity/selectivity.rs"]
 mod selectivity;
 #[path = "parity/smoothspline.rs"]
@@ -223,7 +228,7 @@ fn full_parity() -> bool {
     std::env::var("PARROTFISH_FULL_PARITY").is_ok_and(|v| v == "1")
 }
 
-const FAMILIES: [Family; 38] = [
+const FAMILIES: [Family; 39] = [
     Family {
         name: "restructure",
         r_function: "lfqRestructure",
@@ -414,6 +419,11 @@ const FAMILIES: [Family; 38] = [
         r_function: "prod_mod",
         check: prod_mod::check_prodmod,
     },
+    Family {
+        name: "select",
+        r_function: "select",
+        check: select::check_select,
+    },
 ];
 
 /// A case that matches R: its summary line, and how many of its values are bit-identical.
@@ -603,6 +613,16 @@ fn same_error(rust: &Error, r_message: &str) -> bool {
         },
         Error::LookupTableUnsorted => {
             r_message.contains("'vec' must be sorted non-decreasingly and not contain NAs")
+        }
+        Error::SelectMissingMidLengths => r_message
+            .contains("The method requires midpoints of length classes (midLengths)."),
+        Error::SelectMissingType => r_message.contains(
+            "Please indicate if a gillnet or trawl selectivity experiment was peroformed",
+        ),
+        Error::UnknownSelectType(_) => r_message.contains("object 'res2' not found"),
+        Error::SelectTooFewNets { .. } => r_message.contains("subscript out of bounds"),
+        Error::SelectLengthsDiffer { .. } => {
+            r_message.contains("variable lengths differ (found for 'classes.num')")
         }
         Error::RegressionNoCases => r_message.contains("0 (non-NA) cases"),
         Error::RegressionNotFinite { variable } => {

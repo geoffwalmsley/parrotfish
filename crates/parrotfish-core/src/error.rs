@@ -755,6 +755,47 @@ pub enum Error {
         parameter: &'static str,
     },
 
+    // ---- select ---------------------------------------------------------------------------
+    /// `select` without `param$midLengths`. R: "The method requires midpoints of length
+    /// classes (midLengths)."
+    #[error("The method requires midpoints of length classes (midLengths).")]
+    SelectMissingMidLengths,
+
+    /// `select` without `param$type`. R: "Please indicate if a gillnet or trawl selectivity
+    /// experiment was peroformed (see 'param$type')."
+    #[error(
+        "Please indicate if a gillnet or trawl selectivity experiment was performed (see 'param$type')."
+    )]
+    SelectMissingType,
+
+    /// `select` with a `type` other than `"gillnet"` and `"trawl_net"` (case-sensitive).
+    /// Neither branch runs, and R's `c(res, res2)` stops: "object 'res2' not found".
+    #[error("select's type must be \"gillnet\" or \"trawl_net\", got \"{0}\"")]
+    UnknownSelectType(String),
+
+    /// `select`'s `CatchPerNet_mat` with fewer than two columns. R's `CatchPerNet_mat[,2]`:
+    /// "subscript out of bounds".
+    #[error("CatchPerNet_mat needs a column per net, two, got {columns}")]
+    SelectTooFewNets {
+        /// The columns of the catch matrix.
+        columns: usize,
+    },
+
+    /// `select` with as many length classes as rows of `CatchPerNet_mat`. R's `lm()`:
+    /// "variable lengths differ (found for 'classes.num')".
+    #[error("{classes} length classes and {rows} rows of CatchPerNet_mat; they must be as many")]
+    SelectLengthsDiffer {
+        /// The length classes.
+        classes: usize,
+        /// The rows of the catch matrix.
+        rows: usize,
+    },
+
+    /// `select` without `param$meshSizes` (or with none). R computes with `NULL` and returns
+    /// results of length 0; Rust rejects it (TECHNICAL.md, "Input validation").
+    #[error("select needs the mesh sizes (meshSizes)")]
+    SelectNoMeshSizes,
+
     /// `Z_BevertonHolt` with a catch matrix and no `catch_columns`. R: "Please provide numbers
     /// indicating which column of the catch matrix should be analysed!" `powell_wetherall`
     /// with a catch matrix of several columns, or a data frame of more columns than rows, and
