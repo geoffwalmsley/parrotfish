@@ -182,9 +182,9 @@ def test_fit_sa_stops(alba: LfqData) -> None:
         "nb_stop_improvement",
         "maxit",
     )
-    # a time limit, on the system's clock
+    # a time limit, on the system's clock: far below the 0.05 s the whole search can take
     start = time.perf_counter()
-    fit = fit_sa(alba, sa_time=0.05, ma=7)
+    fit = fit_sa(alba, sa_time=0.001, ma=7)
     assert fit["stop"] == "sa_time"
     assert time.perf_counter() - start < 10
 
