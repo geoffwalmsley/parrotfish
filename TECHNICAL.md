@@ -18,7 +18,7 @@ results or behaviour.
 | `M_empirical` (without `boot`) | `parrotfish_core::mortality::m_empirical` | Ported: every method | 33/33 reference cases; every estimate bit-identical to R |
 | `Z_BevertonHolt` | `parrotfish_core::mortality::z_beverton_holt`, `z_beverton_holt_age` | Ported: length and age data, `catch_columns` | 39/39 reference cases (87 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | `Z_CPUE` | `parrotfish_core::mortality::z_cpue` | Ported (#151): the standard method (`Z_mat`), Heincke's and Robson and Chapman's, `omit_age1` (#155: Python `parrotfish.mortality.z_cpue`, JavaScript `zCpue`) | 44/44 reference cases (247 values); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
-| `MstochThen`, with `checkBoot`, `bootAddPars` and `bootUniSummary`; TropFishR's internal data `thenBoot` | `parrotfish_core::mortality::m_stoch_then`, `then_boot`; `parrotfish_core::boot::check_boot` | Ported (#153): `resid`, `seed`, `CI`, each resample's `M_Then` and its `maxDen`, median and `CI`; `thenBoot` embedded from R's output (#155: Python `parrotfish.mortality.m_stoch_then`, JavaScript `mStochThen`) | 20/20 reference cases (7345 values, 6218 of them the embedded `thenBoot`); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
+| `MstochThen`, with `checkBoot`, `bootAddPars` and `bootUniSummary`; TropFishR's internal data `thenBoot` | `parrotfish_core::mortality::m_stoch_then`, `then_boot`; `parrotfish_core::boot::check_boot` | Ported (#153): `resid`, `seed`, `CI`, each resample's `M_Then` and its `maxDen`, median and `CI`; `thenBoot` embedded from R's output, as doubles (#166; #155: Python `parrotfish.mortality.m_stoch_then`, JavaScript `mStochThen`) | 20/20 reference cases (7345 values, 6218 of them the embedded `thenBoot`); every value bit-identical to R (aarch64 macOS; x86_64 Linux in CI) |
 | `powell_wetherall` | `parrotfish_core::mortality::powell_wetherall` | Ported with `reg_int` and `catch_columns` (not the interactive `identify()` choice, nor the plot) | 38/38 reference cases (1038 values); every value bit-identical to R (x86_64 Linux, aarch64 macOS, wasm32) |
 | R's generator: `set.seed`, `runif`, `rnorm`'s draws, `sample`; Rcpp's `sample` | `parrotfish_core::rrandom::RRng` | Ported (Mersenne-Twister, Inversion, Rejection) | 51/51 reference cases, with GA's operators and four whole `GA::ga()` runs (through `parrotfish_core::ga`); every value and generator state bit-identical to R |
 | `lfq` object | `parrotfish_core::LfqData` | Ported (`midLengths`, `dates`, `catch`) | Read from each case's `input.csv` |
@@ -101,8 +101,9 @@ Cargo.toml                    workspace: parrotfish-core, parrotfish-py, parrotf
 rust-toolchain.toml           Rust 1.97.1 with rustfmt, clippy and the wasm32 target
 crates/
   parrotfish-core/            pure Rust, compiles to wasm32; all the arithmetic lives here
+    build.rs                  data/then_boot/ as a table of doubles, for stoch_then.rs (#166)
     clippy.toml               forbids f64's own exp, ln, sin, powf, ... (C's maths functions go through rnum's c_*)
-    data/then_boot/           coef.csv and logres.csv: TropFishR's internal thenBoot as R writes it (reference/output/mstochthen/mstochthen_then_boot/), embedded by stoch_then.rs
+    data/then_boot/           coef.csv and logres.csv: TropFishR's internal thenBoot as R writes it (reference/output/mstochthen/mstochthen_then_boot/), made a table by build.rs
     src/lfq.rs                LfqData (TropFishR's lfq object), date_to_year_decimal
     src/lfq/create.rs         lfq_create (lfqCreate.R), Measurements, CreateOptions
     src/lfq/modify.rs         lfq_modify (lfqModify.R), ModifyOptions, Aggregate
@@ -162,7 +163,7 @@ crates/
       beverton_holt.rs        z_beverton_holt, z_beverton_holt_age (Z_BevertonHolt.R)
       powell_wetherall.rs     powell_wetherall (powell_wetherall.R)
       z_cpue.rs               z_cpue, ZCpueMethod, ZMat (Z_CPUE.R)
-      stoch_then.rs           m_stoch_then, MStochThenOptions, MStochThen, then_boot, ThenBoot (MstochThen.R; R/sysdata.rda's thenBoot, embedded from data/then_boot/)
+      stoch_then.rs           m_stoch_then, MStochThenOptions, MStochThen, then_boot, ThenBoot (MstochThen.R; R/sysdata.rda's thenBoot, embedded from data/then_boot/ by build.rs)
       catch_curve.rs          catch_curve, catch_curve_age (catchCurve.R): Z, the selection ogive, binSize (rebinCatch)
       catch_curve_boot.rs     catch_curve_boot, cc_auto_reg_int (catchCurve_boot.R; uses bootLfq, BootResample and bootUniSummary from boot.rs)
     src/selectivity/          selection curves
@@ -3320,6 +3321,9 @@ embedded `thenBoot` (`coef.csv` and `logres.csv`, 124 KB of text, parsed on firs
 `prodMod` and `select` (#161) add 16 KB (6 KB gzipped), `prod_mod`, `select` and the parts of
 `lm()` they link: 1,302,084 bytes, 544,805 gzipped (`gzip -9`), up from 1,286,460 and 538,997
 on `main` after #160 (measured 2026-12-21 with wasm-pack 0.12.1 on both).
+`thenBoot` as a table of doubles instead of text (#166) takes 78 KB off (14 KB gzipped):
+1,224,637 bytes, 531,348 gzipped (`gzip -9`), down from 1,302,947 and 545,171 on `main` after
+#173 (measured 2026-12-22 on both).
 
 ## Web app
 
@@ -4356,11 +4360,14 @@ refits cannot be redone: the table is taken as R has it.
 The case `mstochthen_then_boot` (`run_mstochthen` in `reference/r/run_reference.R`) writes
 `coef`, `logres` and `coefFull`/`nobs` from the pinned package at `%.17g` to
 `reference/output/mstochthen/mstochthen_then_boot/`. `crates/parrotfish-core/data/then_boot/`
-holds copies of `coef.csv` and `logres.csv` (copied, never edited), which `stoch_then.rs`
-embeds with `include_str!` and parses once (`LazyLock`), so the table is in the library on every
-target, wasm32 included (about 120 kB). `%.17g` round-trips every double and Rust's `parse`
-rounds correctly, so the embedded values are R's bits; the parity case checks every one (6000
-coefficients, 218 residuals) against R's output, and that `nobs` is the number of residuals.
+holds copies of `coef.csv` and `logres.csv` (copied, never edited). The crate's build script
+(`crates/parrotfish-core/build.rs`, #166) parses them at compile time and writes a Rust file with
+two static arrays, each value as its bits (`f64::from_bits`), which `stoch_then.rs` includes. So
+the library has the 6218 doubles (50 kB) on every target, wasm32 included, without the text
+(124 kB), its parser or a parse at run time; until #166 it embedded the text. `%.17g` round-trips
+every double and Rust's `parse` rounds correctly, so the embedded values are R's bits; the parity
+case checks every one (6000 coefficients, 218 residuals) against R's output, and that `nobs` is
+the number of residuals.
 After a move of `TROPFISHR_COMMIT` that changes `sysdata.rda`, copy the two files again.
 
 ### R behaviour reproduced on purpose

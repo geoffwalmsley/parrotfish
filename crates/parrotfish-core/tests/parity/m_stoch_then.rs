@@ -151,7 +151,7 @@ fn check_then_boot(dir: &Path) -> Result<Checked, String> {
             coef.len()
         ));
     }
-    for (i, (row, rust)) in coef.iter().zip(&tb.coef).enumerate() {
+    for (i, (row, rust)) in coef.iter().zip(tb.coef).enumerate() {
         if row.len() != 3 {
             return Err(format!("coef.csv: {row:?}"));
         }
@@ -169,7 +169,7 @@ fn check_then_boot(dir: &Path) -> Result<Checked, String> {
     if logres.len() != tb.logres.len() {
         return Err(format!("{} residuals, R {}", tb.logres.len(), logres.len()));
     }
-    for (i, (&r, &v)) in logres.iter().zip(&tb.logres).enumerate() {
+    for (i, (&r, &v)) in logres.iter().zip(tb.logres).enumerate() {
         exact(format!("logres[{}]", i + 1), v, r, &mut problems);
     }
     for (name, value) in read_name_values(&dir.join("info.csv"))? {
