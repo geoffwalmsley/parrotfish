@@ -92,11 +92,19 @@ export function Plot({
     };
   }, [data, layout, theme]);
 
+  const mounted = useRef(false);
   useEffect(() => {
     const element = ref.current;
+    mounted.current = true;
     return () => {
+      mounted.current = false;
       handlers.current.onDrawn?.(null);
-      if (element) void import("./plotly").then(({ default: Plotly }) => Plotly.purge(element));
+      if (!element) return;
+      void import("./plotly").then(({ default: Plotly }) => {
+        // Not when it is mounted again: React's strict mode (the dev server) unmounts and mounts
+        // once at the start, and a purge that came after the second mount's plot would wipe it.
+        if (!mounted.current) Plotly.purge(element);
+      });
     };
   }, []);
 

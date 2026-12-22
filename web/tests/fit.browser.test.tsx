@@ -210,6 +210,28 @@ test("Stop keeps the run so far: the run with maxiter set to that generation; Ke
   expect(text()).toContain("Stopped");
 });
 
+test("with Help open, Escape closes Help and the fit goes on (#85)", async () => {
+  await open();
+  await userEvent.click(page.getByRole("button", { name: /Set up the fit/ }));
+  await longSettings("1");
+  await userEvent.click(runButton());
+  const iter = () => {
+    const p = useFitStore.getState().phase;
+    return p.phase === "running" && p.method !== "ELEFAN" ? (p.last?.iter ?? 0) : 0;
+  };
+  await until(() => iter() >= 1);
+  await userEvent.click(page.getByRole("button", { name: "Help" }));
+  // The focus on nothing: the key goes to the window, as after a click on the panel's text.
+  (document.activeElement as HTMLElement).blur();
+  await userEvent.keyboard("{Escape}");
+  await until(() => !document.querySelector("dialog"));
+  const then = iter();
+  expect(then).toBeGreaterThan(0);
+  await until(() => iter() >= then + 2);
+  await userEvent.keyboard("{Escape}");
+  await until(() => lastRun());
+});
+
 test("Escape stops the fit too; Discard drops the stopped run", async () => {
   await open();
   await userEvent.click(page.getByRole("button", { name: /Set up the fit/ }));

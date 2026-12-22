@@ -106,6 +106,14 @@ export function ChevronRightIcon(props: IconProps) {
   );
 }
 
+export function CloseIcon(props: IconProps) {
+  return (
+    <SvgIcon strokeWidth={1.8} {...props}>
+      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+    </SvgIcon>
+  );
+}
+
 export function CopyIcon(props: IconProps) {
   return (
     <SvgIcon strokeWidth={1.5} {...props}>

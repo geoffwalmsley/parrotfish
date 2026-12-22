@@ -1,8 +1,8 @@
 // Plotly's partial bundle draws the three traces the app needs (bar, heatmap, scatter) in the
 // theme built from the tokens, and redraws when the theme changes (DESIGN.md, "Plots").
 
-import { act } from "react";
-import { expect, test } from "vitest";
+import { act, StrictMode } from "react";
+import { expect, test, vi } from "vitest";
 import { Plot } from "../src/plot/Plot";
 import type { Data } from "../src/plot/plotly";
 import { chooseTheme } from "../src/theme/theme";
@@ -46,4 +46,22 @@ test("bar, heatmap and scatter draw, in each theme's colours", async () => {
 
   await act(async () => chooseTheme("dark"));
   await until(() => plot._fullLayout?.paper_bgcolor === "#151a20");
+});
+
+test("React's strict mode, which mounts twice, never purges the plot; leaving the page does", async () => {
+  const { default: Plotly } = await import("../src/plot/plotly");
+  const purge = vi.spyOn(Plotly, "purge");
+  try {
+    const root = await render(
+      <StrictMode>
+        <Plot data={DATA} label="Three traces" className="h-[300px] w-[600px]" />
+      </StrictMode>,
+    );
+    const plot = root.querySelector("[role='img']") as PlotElement;
+    await until(() => plot._fullData);
+    expect(purge).not.toHaveBeenCalled();
+    await render(null);
+  } finally {
+    purge.mockRestore();
+  }
 });
