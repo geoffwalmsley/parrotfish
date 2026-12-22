@@ -23,6 +23,7 @@ middle column with their table and exports, and its estimates, exports and calls
 "Data and curves" draws. #85 added Help, over every screen (no board: its look is described under
 `HelpPanel` in [Components](#components)). #180 added Home, the page the app opens on (no board:
 it is described in [The flow and the screens](#the-flow-and-the-screens) and [Layout](#layout)).
+#182 added Documentation, static HTML pages at `/docs/` built from `web/src/docs/`.
 The other screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
@@ -123,9 +124,17 @@ Three pages, no wizard:
   to try, and "Open <name>", which opens it in the workspace in one click (with the settings as
   they are: TropFishR's defaults on a first visit); **What you can do**, the users' five questions
   ([Who it is for](#who-it-is-for)) in order, each with two short paragraphs and a picture of the
-  app; that the results are R's; the privacy note and the footer of the load page. The pictures
-  are screenshots of the app as built, in the theme in use. Home is one click from Load, and
-  `#/load` can be bookmarked: it explains, it never stands between an expert and the data.
+  app; that the results are R's; the privacy note; a **Documentation** link grid to `/docs/`; and
+  the footer of the load page. The pictures are screenshots of the app as built, in the theme in
+  use. Home is one click from Load, and `#/load` can be bookmarked: it explains, it never stands
+  between an expert and the data.
+- **Documentation** (#182; no board): eleven crawlable static HTML pages at `/docs/` and
+  `/docs/<slug>/`, rendered at build time from `web/src/docs/` using the same tokens, 48px bar,
+  system fonts, and light/dark screenshots. Plain-English guides for non-experts and developers
+  covering getting started, CSV preparation, restructuring, VBGF growth curves, fitting methods,
+  interpreting results, reproducibility and exports, Python/WASM/Rust APIs, glossary, and FAQ.
+  Reached from `Docs` in the app bar (opens in a new tab when workspace data is in memory), the
+  footer, and Home.
 - **Load** (`load.html`, built by #22): a drop zone (a file dropped anywhere on the page is
   read), a file picker and example data; then the check of the file read (summary, checks, a
   plot of the counts, the table, "Lengths in"); or the error, with its line. "Continue to
@@ -194,7 +203,7 @@ estimates) with the same content and order; phones are not designed for but must
 
 | Region | Size | Content |
 | --- | --- | --- |
-| App bar | 48px high | Logo; the data in use (file name in mono, length classes, samples, date range, "Change data"); "Runs in your browser. Nothing is uploaded."; Help; theme |
+| App bar | 48px high | Logo; the data in use (file name in mono, length classes, samples, date range, "Change data"); "Runs in your browser. Nothing is uploaded."; Docs; Help; theme |
 | Settings rail | 304px | Sections 1 Data, 2 Restructure, 3 Growth curves, 4 Fit. The open section shows its fields; the others fold to a one-line summary (`MA 11 · addl.sqrt off · ASP 113.04`). The rail scrolls on its own |
 | Plot | the rest (≥ 640px) | A toolbar (Show: Scores \| Counts; Style: Bars \| Heatmap; Shading; PNG, SVG, Table), the plot, its legend and caption; while fitting and after, the progress panel |
 | Estimates | 320px | Empty state; during a fit, a running status; after, the estimates, exports, the R code, this session's runs |
@@ -205,6 +214,11 @@ and the two actions; the workspace's picture across the column; the demos, three
 text on the left (a third) and its picture on the right (two thirds), separated by hairlines, the
 picture under the text below 1024px. A picture is never drawn larger than the screen it shows,
 has a hairline border and the panel radius, and no shadow.
+
+**Documentation** (#182) uses a sticky 48px top bar and a three-column reading grid (up to
+1320px wide): a 248px left navigation sidebar (collapsible behind a menu button below 1024px), the
+article column (up to 760px), and a 220px sticky "On this page" table of contents (shown at 1280px
+and wider; collapsed into a `<details>` block below 1280px).
 
 Spacing is on a 4px grid (4, 8, 12, 16, 20, 24). Radii: 6px for controls, 8px for panels,
 10px for the drop zone, round for badges. Shadow only on overlays (tooltips, menus, dialogs).
@@ -479,7 +493,7 @@ first ticket whose board needs it, and added here.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
-| `AppBar` | Logo (it leads Home), the data in use, the privacy line, Help, theme | without data (Home, and Load's start); on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). below 1024px it wraps onto more lines, with the same content |
+| `AppBar` | Logo (it leads Home), the data in use, the privacy line, Docs (`./docs/`, new tab when data is in memory), Help, theme | without data (Home, and Load's start); on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). below 1024px it wraps onto more lines, with the same content |
 | `HelpPanel` | Help (#85), opened by the app bar's Help on every screen: a modal panel, 520px wide and the full height, over the right of the page, on the panel colour with a hairline and the overlay shadow, the page dimmed behind it. "Help" and × stay in place; the text scrolls. Its sections: The data file (`FormatExample` and `FormatRules`, the load page's own text), The steps (the rail's four, with the same numbers and titles, and R's names in mono), Before you trust a fit, How the results match R, TropFishR's documentation. Escape, × and a click beside it close it, and the focus goes back to Help. It links to nothing: other sites are named as text | below 520px it takes the whole width |
 | `Button` | An action, with a verb | primary (accent), secondary (bordered), ghost; lg 40px, md 32px, sm 28px; disabled; with icon |
 | `Segmented` | A choice of two to four views (Scores \| Counts) | `aria-pressed` on the current |
@@ -500,7 +514,7 @@ first ticket whose board needs it, and added here.
 | `DataCheck` | Summary line and checks (passed, worth a look), the samples left out with "Put it back" | — |
 | `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
 | `FileError` | The core's message verbatim, the app's help, the file's lines around it with the cell marked | error; `FileWarning`, a warning with an action ("Leave out <date>") |
-| `Footer`, `PrivacyNote` | Under Home and the load page's start (#180; the load page's since #22): the version, the TropFishR commit, the source and "How it matches R"; and the note "Your data stays on this computer", in the same words on both | — |
+| `Footer`, `PrivacyNote` | Under Home and the load page's start (#180; the load page's since #22): the version, the TropFishR commit, Documentation (`./docs/`), the source and "How it matches R"; and the note "Your data stays on this computer", in the same words on both | — |
 | `Badge` | A state in words (Running, Finished, Stopped) | success, warning, danger, accent, neutral |
 | `Tooltip` | Hover details on plots. On `LfqPlot`, Plotly's hover label in the theme | — |
 

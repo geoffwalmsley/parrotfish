@@ -406,6 +406,40 @@ export function LandingPage({ onLoadOwn }: LandingPageProps) {
 
         <PrivacyNote className="mt-8" />
 
+        <section aria-labelledby="docs-title" className="mt-12">
+          <h2 id="docs-title" className="m-0 text-xl">
+            Documentation
+          </h2>
+          <p className="m-0 mt-1.5 max-w-[44rem] text-base text-text-muted">
+            Plain-English guides cover preparing CSV files, choosing <Name>MA</Name> and search
+            bounds, checking whether a fit is reliable, and repeating runs in R or Python.{" "}
+            <a className="underline hover:text-accent-hover" href="./docs/">
+              Browse all docs
+            </a>
+          </p>
+          <ul className="m-0 mt-4 grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { href: "./docs/getting-started/", label: "Getting started" },
+              { href: "./docs/data-format/", label: "Data format & CSV prep" },
+              { href: "./docs/fitting-methods/", label: "Fitting methods" },
+              { href: "./docs/interpreting-results/", label: "Interpreting results" },
+              { href: "./docs/python-and-api/", label: "Python, WASM & Rust APIs" },
+              { href: "./docs/reproducibility-and-exports/", label: "Reproducibility & exports" },
+              { href: "./docs/glossary/", label: "Glossary" },
+              { href: "./docs/faq/", label: "FAQ" },
+            ].map((item) => (
+              <li key={item.href}>
+                <a
+                  href={item.href}
+                  className="flex h-full items-center rounded-panel border border-border bg-surface px-3.5 py-2.5 text-sm font-medium text-text no-underline hover:bg-surface-sunken hover:text-accent"
+                >
+                  {item.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section aria-labelledby="start-title" className="mt-12">
           <h2 id="start-title" className="m-0 text-xl">
             Try it now

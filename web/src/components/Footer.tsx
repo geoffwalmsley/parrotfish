@@ -31,6 +31,9 @@ export function Footer() {
       <span>
         TropFishR <span className="font-mono">{TROPFISHR_COMMIT}</span>
       </span>
+      <a className="text-text-muted no-underline hover:underline" href="./docs/">
+        Documentation
+      </a>
       <a className="text-text-muted no-underline hover:underline" href={REPOSITORY}>
         Source and licence (GPL-3)
       </a>
