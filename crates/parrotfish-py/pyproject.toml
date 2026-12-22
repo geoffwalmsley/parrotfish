@@ -25,7 +25,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://parrotfish.pages.dev"
+Homepage = "https://parrotfish.app"
 Repository = "https://github.com/geoffwalmsley/parrotfish"
 Issues = "https://github.com/geoffwalmsley/parrotfish/issues"
 Changelog = "https://github.com/geoffwalmsley/parrotfish/blob/main/CHANGELOG.md"

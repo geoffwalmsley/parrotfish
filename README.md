@@ -19,7 +19,7 @@ code and lists every difference from R.
 ## Install
 
 The Python package: `pip install parrotfish` (Python 3.10 or later, on Linux, macOS and Windows).
-The web app needs no installing: <https://parrotfish.pages.dev>. `CHANGELOG.md` says what each
+The web app needs no installing: <https://parrotfish.app>. `CHANGELOG.md` says what each
 version has.
 
 ## Status

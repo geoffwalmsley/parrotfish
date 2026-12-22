@@ -7284,7 +7284,7 @@ A version can be uploaded only once to each index, even if it is deleted.
 | `web-deploy` (the `production` environment) | Checkout | `.github/deploy` only (a sparse checkout) |
 | | Artifact | `actions/download-artifact`: `web-dist` into `dist/` |
 | | Wrangler | In `.github/deploy`: `npm ci --ignore-scripts`. Wrangler 4.169.1 and its 77 dependencies at the versions and hashes of `package-lock.json`; no install script runs |
-| | Deploy | `wrangler pages deploy dist --project-name parrotfish --branch main`: every release deploys to the project's production branch, at `https://parrotfish.pages.dev` (the free subdomain, decided in #25; a custom domain can be added in Cloudflare later). The project was made by the first deploy |
+| | Deploy | `wrangler pages deploy dist --project-name parrotfish --branch main`: every release deploys to the project's production branch, at `https://parrotfish.app`, the project's custom domain, set in Cloudflare (#178), not in the workflow. The project's own address, `https://parrotfish.pages.dev`, serves the same site and stays: parrotfish 0.1.0's page on PyPI links to it. The project was made by the first deploy |
 
 The `production` environment (see "Repository security") holds the two secrets the web deploy
 reads, `CLOUDFLARE_API_TOKEN` (a token with the account's "Cloudflare Pages: Edit" permission

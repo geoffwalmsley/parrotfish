@@ -372,9 +372,9 @@ jobs:
     # waits for the maintainer's approval.
     environment:
       name: production
-      url: https://parrotfish.pages.dev
+      url: https://parrotfish.app
     env:
-      # The Cloudflare Pages project, served at https://<project>.pages.dev.
+      # The Cloudflare Pages project. Its custom domain, parrotfish.app, is set in Cloudflare.
       PAGES_PROJECT: parrotfish
       WRANGLER_SEND_METRICS: "false"
     steps:

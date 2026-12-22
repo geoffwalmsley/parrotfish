@@ -14,7 +14,7 @@ pip install parrotfish
 ```
 
 Wheels are for Python 3.10 and later on Linux, macOS and Windows. To fit growth curves without
-installing anything, use the [web app](https://parrotfish.pages.dev), which runs in your browser
+installing anything, use the [web app](https://parrotfish.app), which runs in your browser
 and uploads nothing.
 
 ## Example
