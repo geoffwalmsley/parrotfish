@@ -2027,7 +2027,7 @@ R behaviour reproduced on purpose in the binned path:
    (`P = 2^ceiling(log2(31 + 47))`) take about 70 s of a debug build, against 21 s for every
    other parity case together (64 s on wasm32 in Node.js, also at its tiers), so it runs only
    with `PARROTFISH_FULL_PARITY=1` (Rust and Node.js) and `pytest -m slow` (Python), not in CI
-   (see "Parity testing").
+   but in every release (#145; see "Parity testing").
 4. **`Binning grid may be too coarse ...`**, the warning `kdde.binned.nd` gives for `min(L) <=
    1`, is not reproduced (the estimate is): it needs a bandwidth below a sixteenth of a grid
    step (`kde`) or an eighth (`Hpi`), and would reach the user only through R's warnings, not
@@ -6121,7 +6121,9 @@ case.
 
 The cases in `SLOW_CASES` (`parity.rs`) run only with `PARROTFISH_FULL_PARITY=1`; otherwise
 the summary lists each as `skip` and its family's line counts it as skipped (`13/13 reference
-cases match R, 0 failing, 1 skipped`). CI does not set it. The one slow case is
+cases match R, 0 failing, 1 skipped`). CI does not set it; the release workflow does (#145, the
+`parity` job of "Releases"), with Python's and Node.js's slow cases, and publishes nothing if one
+fails. The one slow case is
 `bootsummary_binned3_blocks` (#95; see "Kernel density (ks)"): about 70 s of a debug build,
 which would more than double CI's test step. Optimising `parrotfish-core` in the dev profile
 (`[profile.dev.package.parrotfish-core] opt-level = 2`) was measured instead and left out: it
@@ -7255,6 +7257,7 @@ A version can be uploaded only once to each index, even if it is deleted.
 | --- | --- | --- |
 | `check` | Version | A tag must be `v` and the workspace's version, and `CHANGELOG.md` must have a section for it |
 | | Licences | `crates/parrotfish-py/LICENSE` is the repository's, and `THIRD_PARTY_LICENSES.txt` is current (`tools/third_party_licenses.py --check`; run it without arguments after a change of `Cargo.lock`): the notices of the Rust crates compiled into the wheels |
+| `parity` | Rust, Python, JavaScript | Every R parity case on x86_64 Linux, the slow ones CI leaves out included (#145): `PARROTFISH_FULL_PARITY=1 cargo test --workspace --locked` (its parity summary goes to the run's summary page), `uv run --locked pytest -m ""` on a debug build, `npm run test:full` on `npm run build:node`. `testpypi`, `pypi` and `web-deploy` need it, so a case that fails stops the release. 7.6 minutes (measured 2026-12-22; standard runners are free for a public repository), beside the wheels rather than after them |
 | `wheels` | Build | maturin, locked by `crates/parrotfish-py/uv.lock`, in the release profile. One abi3 wheel per platform, for every Python from 3.10: Linux x86_64 and aarch64 (`manylinux2014`, glibc 2.17, linked with zig 0.16.0 from the `zig` dependency group), macOS (`universal2`) and Windows x86_64, each on its own runner |
 | | Test | The wheel installed: the whole of pytest on Python 3.10, R parity included, on that platform; then installed with its newest dependencies on Python 3.14, the README's example (`tests/test_readme.py`) |
 | `sdist` | Build, test | `maturin sdist`; compiled and installed from the archive, the README's example |
