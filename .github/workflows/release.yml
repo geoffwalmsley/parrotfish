@@ -6,7 +6,7 @@ name: Release
 #
 # Building and publishing are separate jobs, so code from the repository and its dependencies
 # (build scripts, npm packages, tests) never runs where something can be published:
-#   check, wheels, sdist, web-build   no secrets, no environment, a read-only token
+#   check, parity, wheels, sdist, web-build   no secrets, no environment, a read-only token
 #   testpypi, pypi   an environment each; upload the built files with uv, and nothing else. No
 #                    token is stored: (Test)PyPI trusts this workflow in that environment (OIDC)
 #   web-deploy       the `production` environment and its secrets; runs a lock-file-pinned
@@ -64,6 +64,63 @@ jobs:
         run: |
           cmp LICENSE crates/parrotfish-py/LICENSE
           python3 crates/parrotfish-py/tools/third_party_licenses.py --check
+
+  # Every R parity case, the slow ones CI leaves out included (#145), through Rust, Python and
+  # JavaScript on R's platform. Nothing is published unless it passes.
+  parity:
+    name: Every R parity case
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The toolchain rust-toolchain.toml pins (with the wasm32 target).
+      - name: Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - name: Rust
+        env:
+          PARROTFISH_FULL_PARITY: "1"
+        run: cargo test --workspace --locked
+
+      - name: Parity summary
+        if: success() || failure()
+        run: |
+          if [ -f .parity-summary.txt ]; then
+            { echo '```'; cat .parity-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.8"
+          enable-cache: false
+
+      - name: Python
+        working-directory: crates/parrotfish-py
+        run: |
+          uv run --locked maturin develop --locked
+          uv run --locked pytest -m ""
+
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347  # v2.90.17
+        with:
+          tool: wasm-pack@0.15.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: JavaScript (WebAssembly)
+        working-directory: crates/parrotfish-wasm
+        run: |
+          npm run build:node
+          npm run test:full
 
   wheels:
     name: Wheel (${{ matrix.name }})
@@ -194,7 +251,7 @@ jobs:
   # The rehearsal, by hand. An uploaded version cannot be uploaded again, even if deleted.
   testpypi:
     name: Publish to TestPyPI
-    needs: [wheels, sdist]
+    needs: [parity, wheels, sdist]
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -225,7 +282,7 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    needs: [wheels, sdist, web-build]
+    needs: [parity, wheels, sdist, web-build]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -305,7 +362,7 @@ jobs:
 
   web-deploy:
     name: Web app to Cloudflare Pages
-    needs: web-build
+    needs: [parity, web-build]
     if: github.event_name == 'push' || inputs.target == 'web'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
