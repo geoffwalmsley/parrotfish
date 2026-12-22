@@ -1,0 +1,26 @@
+{
+  "check": {
+    "width": 900,
+    "height": 811
+  },
+  "restructure": {
+    "width": 960,
+    "height": 812
+  },
+  "workspace": {
+    "width": 1280,
+    "height": 800
+  },
+  "fit": {
+    "width": 616,
+    "height": 291
+  },
+  "report": {
+    "width": 320,
+    "height": 419
+  },
+  "surface": {
+    "width": 656,
+    "height": 718
+  }
+}

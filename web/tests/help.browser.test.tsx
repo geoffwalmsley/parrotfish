@@ -14,12 +14,12 @@ import { render } from "./browser/render";
 import { synLFQ4 } from "./browser/synLFQ4";
 
 const THEMES = ["light", "dark"] as const;
-const SCREENS = ["load", "check", "workspace"] as const;
+const SCREENS = ["home", "load", "check", "workspace"] as const;
 const DATA = await synLFQ4();
 
 async function show(screen: (typeof SCREENS)[number]) {
-  if (screen !== "load") useAppStore.getState().setData(DATA);
-  navigate(screen === "workspace" ? "workspace" : "load");
+  if (screen === "check" || screen === "workspace") useAppStore.getState().setData(DATA);
+  navigate(screen === "check" ? "load" : screen);
   await new Promise((resolve) => setTimeout(resolve, 0)); // hashchange
   return render(<App />);
 }

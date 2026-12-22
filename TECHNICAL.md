@@ -301,7 +301,10 @@ web/                          the web app (see "Web app"): Vite, React, TypeScri
                               lfqTraces.ts (plot.lfq as Plotly traces, for both pages),
                               surfaceFigure.ts (ELEFAN's score surface and K-scan)
   src/components/             the components of DESIGN.md (AppBar, DropZone, LfqPlot, ...)
-  src/pages/                  LoadPage.tsx, WorkspacePage.tsx, workspace/Rail.tsx and FitSection.tsx
+  src/pages/                  LandingPage.tsx (Home) and landingShots.ts (its screenshots),
+                              LoadPage.tsx, WorkspacePage.tsx, workspace/Rail.tsx and FitSection.tsx
+  src/assets/landing/         Home's screenshots (WebP, light and dark) and shots.json, their sizes
+  scripts/screenshots.mjs     makes them again from the running app (npm run screenshots)
   src/hooks/, src/dev/        useDebounced, useParrotfish, useYearDecimals; the dev server's example data
   src/theme/theme.ts          light and dark, the toggle, localStorage
   src/styles/tokens.css       DESIGN.md's colour tokens, light and dark
@@ -3336,13 +3339,14 @@ of #22 (Load), #23 (the plot) and #24 (the fit) fill in; #22 built the load page
 workspace's rail sections 1 to 3, the plot and the estimates' empty state; #24 built section 4
 Fit, `ELEFAN_GA` in the worker with its progress and Stop, the estimates with their exports and
 the R and Python calls, and this session's runs; #107 added `ELEFAN_SA` to the same section, and
-#108 `ELEFAN` with its score surface and K-scan (see "The fit in the app").
+#108 `ELEFAN` with its score surface and K-scan (see "The fit in the app"); #180 added Home,
+the page the app opens on (see "Home").
 
 | Part | Where | What |
 | --- | --- | --- |
 | The package | `src/wasm/parrotfish.ts` | `loadParrotfish()`: `init()` once, then the module; `main.tsx` starts it at load, so the first file reads at once |
 | The worker | `src/wasm/elefanWorker.ts` | `elefanWorker()`: one `ElefanWorker` per page, made at the first fit, on the package's `elefan-worker.js` (see "Fitting in a Web Worker") |
-| Pages | `src/app/routes.ts`, `App.tsx` | Load (`#/`) and the workspace (`#/analysis`), in the URL's hash, so Back and Forward work on any static host (#25) without a server rewriting paths; anything else is Load. The workspace without data (a bookmark, a reload) shows Load, and `history.replaceState` makes the URL `#/` |
+| Pages | `src/app/routes.ts`, `App.tsx` | Home (`#/`, #180), Load (`#/load`) and the workspace (`#/analysis`), in the URL's hash, so Back and Forward work on any static host (#25) without a server rewriting paths; anything else is Home. The workspace without data (a bookmark, a reload) shows Load, and `history.replaceState` makes the URL `#/load`. The logo leads Home on every page |
 | State | `src/app/store.ts`, `src/app/workspace.ts`, `src/app/fit.ts` | Zustand stores, in memory only. `fit.ts`: section 4's settings as typed, the fit's phase and this session's runs (see "The fit in the app"). `store.ts`: the data in use (see "The data in the store"), which the load page fills and the workspace reads through `useLoadedData()`. `workspace.ts`: the workspace's settings as typed (`MA`, `addl.sqrt`, the curves' source and the entered parameters, Show, Style, Shading, Table), TropFishR's defaults first (`MA = 5`, `addl.sqrt = FALSE`) |
 | Data | `src/data/` | The load page's reading (`read.ts`: the package's `LfqData.fromCsv`, and the SHA-256 of the bytes with Web Crypto), its checks (`check.ts`), the help and excerpt of an error (`fileError.ts`) and the example data sets (`examples.ts`) |
 | The workspace's numbers | `src/app/analysis.ts` | `analyse()`: from the package, on the main thread, `LfqData.fromArrays` (once per data), `yearDecimals()`, `lfqRestructure` and, with curves entered, `lfqFitCurves` (its `fESP` is the `Rn` shown) and the curves as R draws them (below). An error of the core is shown verbatim: at the `MA` field for `InvalidMovingAverage` and `InvalidArgument`, under the plot otherwise (an empty sample). Restructuring and scoring synLFQ4 take about 1 ms, so they do not go through the worker. The page recomputes 150 ms after the last change (`useDebounced`) |
@@ -3351,7 +3355,7 @@ the R and Python calls, and this session's runs; #107 added `ELEFAN_SA` to the s
 | Theme | `src/theme/theme.ts`, `public/theme-init.js` | The system's theme until the toggle picks one, which sets `data-theme` on `<html>` and is kept in `localStorage` (`parrotfish-theme`), the only thing the app stores; `theme-init.js` applies it before the first paint |
 | Tokens | `src/styles/tokens.css`, `src/index.css` | `DESIGN.md`'s colour tokens as custom properties: light under `:root` and `[data-theme="light"]`, dark under `[data-theme="dark"]` and, unless light is chosen, `prefers-color-scheme: dark`. Tailwind's theme names the same variables (`--color-page: var(--color-page)`, in its `theme` layer, which the unlayered tokens override), so its colour utilities (`bg-surface`, `text-text-muted`, `border-border-strong`) are the tokens and nothing else: its default palette is removed. The type scale (`--text-2xl` to `--text-xs`, with line height and weight), the system font stacks, the radii and the overlay shadow are Tailwind theme values; numbers use tabular figures everywhere |
 | Plots | `src/plot/` | `plotly.ts`: `plotly.js/lib/core` with `bar`, `heatmap` and `scatter` registered, the only import of Plotly. `plotTheme.ts`: `DESIGN.md`'s layout and config from the tokens (`getComputedStyle`), and `themedLayout` to merge a plot's own layout over it. `Plot.tsx`: a plot with an `aria-label`, redrawn with `Plotly.react` when the theme changes, with hover and click events and its element for the exports; it loads the bundle on first use. `lfqTraces.ts`: `plot.lfq` as traces (below), drawn by `LfqPlot` on both pages. `surfaceFigure.ts`: `ELEFAN`'s score surface and K-scan as traces (see "The fit in the app"), drawn by `SurfacePlot` |
-| Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`), `Segmented`, `Checkbox`, `RField`, `OddStepper`, `RailSection`, `Readout`, `LfqPlot`, `BoundsTable`, `GridTable`, `SurfacePlot`, `FitProgress`, `Estimates`, `ExportPanel`, `RunList`, `HelpPanel`, `FormatNotes.tsx`'s `FormatExample` and `FormatRules` (the CSV layout in words, on the load page and in Help) and the icons (`DESIGN.md`, Components) |
+| Components | `src/components/` | `AppBar`, `Button`, `Badge`, `DropZone`, `DataCheck`, `DataTable`, `FileError` (and `FileWarning`), `Segmented`, `Checkbox`, `RField`, `OddStepper`, `RailSection`, `Readout`, `LfqPlot`, `BoundsTable`, `GridTable`, `SurfacePlot`, `FitProgress`, `Estimates`, `ExportPanel`, `RunList`, `HelpPanel`, `FormatNotes.tsx`'s `FormatExample` and `FormatRules` (the CSV layout in words, on the load page and in Help), `Footer.tsx`'s `Footer` and `PrivacyNote` (on Home and the load page's start) and the icons (`DESIGN.md`, Components) |
 | Policy | `src/csp.ts`, `vite.config.ts` | The Content-Security-Policy the build puts first in `index.html`'s `<head>`: `default-src`, `connect-src`, `worker-src`, `font-src` `'self'`; `script-src 'self' 'wasm-unsafe-eval'` (the module is compiled from this origin); `style-src 'self' 'unsafe-inline'` (Plotly's styles); `img-src 'self' data: blob:` (the exports); `object-src`, `base-uri` and `form-action` `'none'`. Not in the dev server, whose React refresh is an inline script |
 | Host headers | `src/csp.ts` (`HOST_HEADERS`, `hostHeadersFile`), `vite.config.ts` | The build writes `dist/_headers`, Cloudflare Pages' response headers (#25): on every path the same Content-Security-Policy plus `frame-ancestors 'none'` (which only a header can set: no other site can frame the app), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Permissions-Policy` turning off the camera, microphone and location; on `/assets/*`, whose file names carry a hash of their content (the scripts, styles and the `.wasm`), `Cache-Control: public, max-age=31536000, immutable`. Pages serves `.wasm` as `application/wasm` itself. `tests/csp.test.ts` checks the header's policy is the page's |
 
@@ -3392,7 +3396,7 @@ load page's example as its button does (`readExample`) and opens the workspace, 
 `window.parrotfishDev` holds the stores (the fit's too) and the theme, for scripted screenshots
 (`src/dev/devData.ts`; `import.meta.env.DEV`, so none of it is in the build). `main.tsx` reads
 the URL's hash before the first render and passes it on: `App` sends a workspace without data
-to `#/` at once, before the example has been read.
+to `#/load` at once, before the example has been read.
 
 ### Help
 
@@ -3406,9 +3410,48 @@ each setting is TropFishR's documentation (`R/lfqRestructure.R`, `R/lfqFitCurves
 limitations), and what it says about R is this file's: **a change of a default, of a method's
 seed or of what is bit-identical on wasm32 changes Help too.**
 
+### Home
+
+`src/pages/LandingPage.tsx` (#180) is the page at `#/`: what the app does, with pictures of it,
+and the example data sets as demos. It has no board; `DESIGN.md` describes it ("The flow and the
+screens", Layout).
+
+- **The demos.** "Open the synLFQ4 demo" (the page's primary button) and "Open <name>" on each
+  of the three cards read the example as the load page does (`readExample`, so the store holds
+  the package's `LfqData.fromCsv(text).toArrays()` and the SHA-256 of the CSV text), then open
+  `#/analysis`. The settings are not changed: a demo opens with what the fields hold, TropFishR's
+  defaults on a first visit. Each card's three things to try are written in the page (`DEMOS`);
+  what they say of the data is the pinned TropFishR's (`R/synLFQ4.R`: `Linf` 80, `K` 0.5;
+  `R/synLFQ7.R`: `Linf` 123, `K` 0.2; `R/alba.R`) and of the settings `R/ELEFAN_GA.R`'s example
+  (`MA = 11`, `seasonalised`). The cards list `examples.ts`'s `EXAMPLES`, synLFQ4 first.
+- **"Load your own data"** is a link to `#/load`. `App` remembers that it was followed
+  (`loadStart`) and gives `LoadPage` `start`, so the load page opens on its drop zone even while
+  data is in use; reached any other way (the workspace's "Change data", Back) it opens on the
+  check of that data, as before.
+- **The screenshots** are files in `src/assets/landing/` (WebP, twice their size in CSS pixels,
+  from 26 to 237 kB), six pictures in light and dark, imported by `src/pages/landingShots.ts`,
+  so the build gives them hashed names under `assets/` (cached for a year, `_headers`) and the
+  Content-Security-Policy's `img-src 'self'` covers them. `Screenshot` draws the one of the theme
+  in use (`useTheme`), so the other theme's file is not requested; each has `alt` text, and the
+  `width` and `height` of `shots.json`, so the page does not move as they load; all but the first
+  are `loading="lazy"`.
+- **`npm run screenshots`** (`scripts/screenshots.mjs`) makes them again: it starts the dev
+  server, drives the Chrome installed on the machine through Playwright (the browser tests'
+  browser) at 1280 x 800 and 2x, and writes the WebP files (encoded by Chrome, on a canvas) and
+  `shots.json`. It works the app as a user would, with R's own settings: the load page's check
+  of synLFQ4 (in a 900px window, where the table is under the counts); synLFQ4 restructured with
+  `MA = 11` and the curves the data were made with entered; `?ELEFAN_GA`'s example run
+  (`elefan_ga/elefan_ga_example`: the whole workspace, the progress panel, the exports with "Run
+  it in R"); and the ELEFAN vignette's surface on alba (`elefan/elefan_vignette_cross`). Each
+  crop is cut on whole CSS pixels. **Run it again when a screen it shows changes**; the numbers
+  in the pictures are the package's, and the `alt` texts in `LandingPage.tsx` quote some of them
+  (`Linf` 75.54, `K` 0.589, `Rn` 0.417 and 0.453).
+- What the page says about R ("The same results as R") is Help's "How the results match R", and
+  changes with it. The privacy note and the footer are the load page's (`Footer.tsx`).
+
 ### The load page
 
-`src/pages/LoadPage.tsx` (#22) is `docs/design/load.html`, in three states:
+`src/pages/LoadPage.tsx` (#22) is `docs/design/load.html`, at `#/load`, in three states:
 
 - **Nothing loaded:** the drop zone with "Choose a file" (a hidden `<input type="file">`), the
   format and "More about the format", the three examples, the privacy note and the footer
@@ -3756,15 +3799,15 @@ app's stopped estimates to the last digit.
 `npm test` runs Vitest's two projects (`vite.config.ts`): **unit**, in Node.js
 (`tests/*.test.ts`), and **browser**, in Chrome through Playwright (`tests/*.browser.test.tsx`),
 headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`channel:
-"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 209 tests, in about
-10 seconds. The browser tests read synLFQ4 with the package from R's copy
+"chrome"`; GitHub's Ubuntu runners have it), so no browser is downloaded. 269 tests, in about
+12 seconds. The browser tests read synLFQ4 with the package from R's copy
 (`tests/browser/synLFQ4.ts`, as `loadedData`).
 
 | File | Tests |
 | --- | --- |
 | `tokens.test.ts` | `tokens.css` has `DESIGN.md`'s 34 tokens, light and dark, the same dark values under `prefers-color-scheme`, and the boards' values (`build_boards.py`'s `TOKENS`); each of `DESIGN.md`'s 29 contrast pairs reaches its minimum in both themes with the CSS's values, and the ratio `DESIGN.md` prints is the one they give, to 2 decimals. This is the contrast check `build_boards.py` makes, moved into the app's tests (#21) so CI runs it; the script still makes its own |
 | `csp.test.ts` | `connect-src` is `'self'`; no directive names another origin; scripts are not inline or `eval`ed; `index.html` and `theme-init.js` name no other site |
-| `app.test.ts`, `plotTheme.test.ts` | The routes, the app bar's summary (dates in any order), the theme's storage key in both files; the Plotly theme's colours are the tokens, and a plot's axes merge over the theme's |
+| `app.test.ts`, `plotTheme.test.ts` | The routes (`#/` and anything unknown is Home, `#/load`, `#/analysis`), the app bar's summary (dates in any order), the theme's storage key in both files; the Plotly theme's colours are the tokens, and a plot's axes merge over the theme's |
 | `load.test.ts` | The checks (totals without missing counts, steps compared as printed, dates out of order and repeated, missing counts, empty samples, the smallest sample); leaving samples out and putting them back in the store; the help for each common message and none for the rest; the excerpt's lines and marked cell (lines 1 to 4, the line before and after, CRLF, a quoted cell, the mid-length, no cell for a ragged row, no excerpt without a line). The counts plot's tests are `lfq.test.ts`'s (#91) |
 | `load.browser.test.tsx` | A file chosen is read by the package (the store holds `fromCsv(text).toArrays()` and the file's SHA-256, checked against `shasum`) and checked: synLFQ4's summary line, its five checks, the table's 72 rows, 25 dates and totals, and one Plotly bar per non-zero count, with no toolbar, the check's one-line legend and no caption (#91); a file dropped is read; each example has the size and years the page prints, and opens; a bad date, an `n/a` count and a bad cell after a blank line in a CRLF file show the package's message verbatim, the help, the lines (the CRLF file's line 4 marked) and the marked cell, with the focus on the error; "Show the format" opens it; R's `zero_sample` case gives the warning for R's sample, "Leave out" and "Put it back" change `leftOut` and the data in use (which `lfqRestructure` then accepts), and "Continue to analysis" opens the workspace; the workspace without data shows Load; the unit reaches the plot's axis; axe on the check, the warning, the error and the format in light and dark; no sideways scroll at 400px |
 | `lfq.test.ts` | The number formats (U+2212, signs, grouping, every digit in exports, `t_anchor` as a day); `MA`'s odd steps; `plot.lfq`'s layout: R's bin edges (one class too), the samples' order and shortest gap, bar lengths and sides, the counts as the load page draws them (left of each date, the longest half the shortest gap, a missing count no bar and left out of the scale), colours, the tooltip, shading only behind the scores' bars, the heatmap's seven steps, the curves' halo; the axis's months against R's `date2yeardec` (every day of `date2yeardec/date2yeardec_2023_2024`, bit for bit); the entered curves read from the fields; the curves' drawing grid (`seq(tAs[ct], max(t.ct) + tincr, by = tincr)`); the table's CSV |
@@ -3778,10 +3821,12 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `surfaceCell.test.ts` | A cell chosen on the surface (#129): which cells can be drawn (scored, inside the grid, `K` at least `MIN_DRAWN_K`), the shown run's choice (null for nothing chosen, the best cell, another run's cell, a cell not scored, a run with no surface), `cellPar` (the grid's `Linf` and `K`, the cell's `t_anchor`, the run's `C` and `ts`), and the store: a choice and one step back to the best cell, the run untouched, a choice kept with its run while another is shown, a new run on its best cell, gone with a discarded run or other data |
 | `fitRsa.browser.test.tsx` | Section 4 driven as a user would, `ELEFAN` in the worker, on alba at `MA = 5`: R's example through a bin (`elefan/elefan_example_cross`) and with `optimise` (`elefan/elefan_example_optimise`) give R's `score_mat` (200 cells each, `CLOSE`), its row and column names, `Linf`, `K`, `ncohort` and `agemax` (`EXACT`), and `t_anchor`, `phiL` and `Rn_max` (`CLOSE`); the surface with its title, legend, caption and `aria-label`, the estimates, the R call, the run list, the table of every score with the best marked, "Data and curves" with the best cell's curves and back, "Run again" (the same scores). A K-scan (`Linf_fix = 10`, 50 values of `K`) equals `elefanRsa` on the main thread, bit for bit, and draws a line. Stop once 50 of 80,000 cells are scored: the run kept (after cell *k*, *k* cells scored) equals `elefanRsa` on the main thread stopped by `progress` at cell *k*, bit for bit; Keep. The checks at their fields and the count on the button, `cross.max` in place of the bin, the limit of a million cells. axe finds nothing on the settings, with errors, the surface, its table, the data with curves, a K-scan, a running and a stopped run, in light and dark |
 | `surfaceCell.browser.test.tsx` | A cell's curves (#129) on R's vignette surface (`elefan/elefan_vignette_cross`, alba, `MA = 7`, 30 × 30 cells, through a bin): for every cell, `lfqFitCurves` at `cellPar` gives the run's `espMat` bit for bit and an `Rn` within R's rounding of R's `score_mat`; a click on a cell marks it, says its parameters and `Rn` in the legend, the `aria-label`, section 3 and the data's legend, while the estimates, the run and the R call stay R's; "Back to the best cell", a click on the best cell, and None in section 3 go back; a double click chooses the cell and keeps the axes (no autorange relayout); by keyboard, the table's one Tab stop, the arrow keys, Home and End (stepping over the edges) and Enter or Space; a K-scan's point; axe finds nothing on the surface, its table, the data and a K-scan with a cell chosen, in light and dark |
-| `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Load, the workspace without data (which shows Load) and the workspace with synLFQ4, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
+| `landing.test.ts` | Home's screenshots (#180): each of the six is there in light and dark, a WebP file of exactly twice the size `shots.json` gives the page, under 300 kB |
+| `landing.browser.test.tsx` | Home (#180): an empty or unknown hash shows it, with the privacy line; each demo's card has the example's size and three things to try, and opens the workspace with the package's reading of the example (`fromCsv(text).toArrays()`); the page's one primary button opens synLFQ4; the logo leads Home with the data kept, "Load your own data" then opens the load page on its drop zone, and Load reached from the workspace checks the data in use; the six screenshots are the theme's files (and the other theme's after the toggle), of this origin, with `alt`, `width` and `height`, lazy below the first, and the first one decodes to its stated shape; the page links to the repository only and requests nothing from another origin; axe finds nothing in light and dark; no sideways scroll at 900 and 400px |
+| `shell.browser.test.tsx` | axe (WCAG 2.1 A and AA, and best practice, with colour contrast) finds nothing on Home, Load, the workspace without data (which shows Load) and the workspace with synLFQ4, in light and dark; the page and the app bar take each theme's colours; the privacy line on every page; the toggle switches the theme and stores it; the workspace's columns are 304px, the rest and 320px, the app bar 48px; at 900 and 400px wide they stack, with the app bar's whole line and no sideways scroll |
 | `wasm.browser.test.ts` | The package on the main thread: `LfqData.fromCsv` and `lfqRestructure` of synLFQ4 with `MA = 11`, every score and `ASP` bit-identical to R's (`restructure/synLFQ4_ma11`). The worker: `elefanGa` on alba with TropFishR's defaults and seed 1 gives R's `Linf`, `K` and `t_anchor` bit for bit, R's `phiL` within `CLOSE`, R's 57 generations, and a progress message for each (`elefan_ga/elefan_ga_defaults_alba`); a fit stopped with `stopSignal` at its third generation keeps its result (`stop` `"cancelled"`). No resource was requested from another origin |
 | `plot.browser.test.tsx` | The partial bundle draws a heatmap, bars and a line, in the light theme's colours and, after the toggle, the dark theme's; React's strict mode, which mounts it twice, does not purge it |
-| `help.browser.test.tsx` | Help (#85): axe finds nothing on it over Load, the check and the workspace, in light and dark; it opens and closes with the keyboard (the focus kept, then given back), its × and a click beside it; it links to nothing and requests nothing; its steps have the rail's numbers and titles; it fits a 400px screen. `fit.browser.test.tsx` checks that Escape closes it and leaves a running fit alone |
+| `help.browser.test.tsx` | Help (#85): axe finds nothing on it over Home, Load, the check and the workspace, in light and dark; it opens and closes with the keyboard (the focus kept, then given back), its × and a click beside it; it links to nothing and requests nothing; its steps have the rail's numbers and titles; it fits a 400px screen. `fit.browser.test.tsx` checks that Escape closes it and leaves a running fit alone |
 
 The browser tests run the dev server's modules, not the build, so the policy is not in force
 there; `csp.test.ts` checks the policy itself.
@@ -7186,6 +7231,8 @@ is followed), and the decisions taken for the ports still to come.
   server), `npm run lint` (Biome; `npm run format` fixes), `npm test` (`test:unit`,
   `test:browser`), `npm run typecheck` and `npm run build` (`tsc -b`, then `vite build` into
   `web/dist/`, git-ignored; `npm run preview` serves it with its Content-Security-Policy).
+  `npm run screenshots` makes Home's screenshots again (see "Home"): run it, and commit the
+  files, when a screen they show changes.
 - Licence: GPL-3.0-only, as TropFishR (`GPL-3`); the port is a derivative work.
   `parrotfish-core`'s `src/glibc/` is ported from the GNU C Library 2.39 (`sysdeps/ieee754/dbl-64/`),
   which is under the LGPL 2.1 or later: Copyright (C) 2018-2024 Free Software Foundation, Inc.

@@ -14,6 +14,7 @@ export { Estimates, type EstimatesProps } from "./Estimates";
 export { ExportPanel, type ExportPanelProps } from "./ExportPanel";
 export { FileError, type FileErrorProps, FileWarning, type FileWarningProps } from "./FileError";
 export { FitProgress, type FitProgressProps, type FitProgressState } from "./FitProgress";
+export { Footer, PrivacyNote, REPOSITORY, TROPFISHR_COMMIT } from "./Footer";
 export { FormatExample, FormatRules } from "./FormatNotes";
 export { type GridRow, GridTable, type GridTableProps } from "./GridTable";
 export { HelpPanel } from "./HelpPanel";
