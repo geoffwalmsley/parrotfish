@@ -6,6 +6,7 @@ build-backend = "maturin"
 name = "parrotfish"
 description = "Length-based fish stock assessment (ELEFAN and more), a Rust port of the R package TropFishR"
 readme = "README.md"
+authors = [{ name = "Geoff Walmsley" }]
 requires-python = ">=3.10"
 license = "GPL-3.0-only"
 # LICENSE is the repository's (the release workflow checks it is); tools/third_party_licenses.py
