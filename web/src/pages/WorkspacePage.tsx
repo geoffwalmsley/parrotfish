@@ -557,11 +557,12 @@ function Workspace({ data }: { data: LoadedData }) {
   useEffect(() => {
     if (cell && curveSource !== "fitted") chooseCell(cell.run, null);
   }, [cell, curveSource, chooseCell]);
-  // Escape stops a running fit, keeping the result so far, as Stop does.
+  // Escape stops a running fit, keeping the result so far, as Stop does; with Help open, it
+  // closes Help and the fit goes on.
   useEffect(() => {
     if (!fitting) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") stopFit();
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) stopFit();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

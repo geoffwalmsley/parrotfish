@@ -1,10 +1,12 @@
 // AppBar (DESIGN.md, Layout and Components): 48px; the logo; the data in use (the file name in
 // mono, its length classes, samples and date range, "Change data"); the privacy line, on every
-// screen in the same words; the theme toggle. On the load page, the file just read or that could
+// screen in the same words; Help (HelpPanel, #85); the theme toggle. On the load page, the file just read or that could
 // not be read ("synLFQ4.csv read just now"), or nothing.
 
+import { useState } from "react";
 import type { DataSummary } from "../app/store";
 import { useTheme } from "../theme/theme";
+import { HelpPanel } from "./HelpPanel";
 import { LockIcon, Logo, MoonIcon, SunIcon } from "./icons";
 
 /** The privacy line (DESIGN.md, Principle 4): the same words on every screen. */
@@ -27,6 +29,7 @@ const grouped = new Intl.NumberFormat("en-GB");
 
 export function AppBar({ data, file, homeHref, onHome, onChangeData }: AppBarProps) {
   const { theme, toggle } = useTheme();
+  const [help, setHelp] = useState(false);
   const other = theme === "dark" ? "light" : "dark";
   return (
     <header className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-surface px-4 py-2 lg:h-12 lg:flex-nowrap lg:py-0">
@@ -74,6 +77,14 @@ export function AppBar({ data, file, homeHref, onHome, onChangeData }: AppBarPro
       </span>
       <button
         type="button"
+        aria-haspopup="dialog"
+        onClick={() => setHelp(true)}
+        className="min-h-6 rounded-control text-sm text-text-muted hover:text-text hover:underline"
+      >
+        Help
+      </button>
+      <button
+        type="button"
         onClick={toggle}
         aria-label={`Switch to the ${other} theme`}
         title={`Switch to the ${other} theme`}
@@ -81,6 +92,7 @@ export function AppBar({ data, file, homeHref, onHome, onChangeData }: AppBarPro
       >
         {theme === "dark" ? <SunIcon /> : <MoonIcon />}
       </button>
+      {help ? <HelpPanel onClose={() => setHelp(false)} /> : null}
     </header>
   );
 }

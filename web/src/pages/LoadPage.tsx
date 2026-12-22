@@ -18,6 +18,8 @@ import {
   DropZone,
   FileError,
   FileWarning,
+  FormatExample,
+  FormatRules,
   LfqPlot,
   LockIcon,
   useFileDrop,
@@ -193,9 +195,7 @@ function StartView({
             <h2 id="format-title" tabIndex={-1} className="group-label m-0 mb-2 focus:outline-none">
               The format
             </h2>
-            <pre className="m-0 overflow-x-auto rounded-control border border-border bg-surface-sunken px-2.5 py-2 font-mono text-[12.5px] leading-normal text-text">
-              {"length,2024-01-15,2024-02-15\n10.5,0,3\n11.5,2,NA"}
-            </pre>
+            <FormatExample />
             <p className="m-0 mt-1.5 text-xs text-text-muted">
               Mid-lengths in the first column, increasing. Dates as{" "}
               <span className="font-mono">YYYY-MM-DD</span>. Empty cells,{" "}
@@ -211,7 +211,7 @@ function StartView({
                 {formatOpen ? "Less about the format" : "More about the format"}
               </button>
             </p>
-            {formatOpen ? <FormatMore /> : null}
+            {formatOpen ? <FormatRules id="format-more" className="mt-2 text-xs" /> : null}
           </div>
         </div>
         <div>
@@ -258,36 +258,6 @@ function StartView({
         </p>
       </div>
     </main>
-  );
-}
-
-/** "More about the format": the wide layout in full. */
-function FormatMore() {
-  return (
-    <ul id="format-more" className="m-0 mt-2 list-disc space-y-1 pl-5 text-xs text-text-muted">
-      <li>
-        The first line is the header: a label for the length column (any text, such as{" "}
-        <span className="font-mono">length</span>), then one sampling date per column, as{" "}
-        <span className="font-mono">YYYY-MM-DD</span>. The dates need not be in order.
-      </li>
-      <li>
-        Each further line is one length class: its mid-length, then one count per date. The
-        mid-lengths increase down the file.
-      </li>
-      <li>
-        A missing count is an empty cell, <span className="font-mono">NA</span> or{" "}
-        <span className="font-mono">NaN</span>; <span className="font-mono">lfqRestructure</span>{" "}
-        reads it as 0.
-      </li>
-      <li>Use a point for decimals (12.5) and no thousands separator.</li>
-      <li>
-        This is TropFishR's <span className="font-mono">lfq</span> data:{" "}
-        <span className="font-mono">midLengths</span> down the side,{" "}
-        <span className="font-mono">dates</span> across the top and{" "}
-        <span className="font-mono">catch</span> in the cells. A file of single measurements, one
-        fish per row, can't be read yet.
-      </li>
-    </ul>
   );
 }
 

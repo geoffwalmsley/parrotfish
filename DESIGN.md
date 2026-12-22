@@ -20,8 +20,8 @@ settings in section 4, the progress panel per temperature step, and its estimate
 calls. #108 added `ELEFAN` and the *Score surface* state (`surface.html`): the grid and the
 method of `t_anchor` in section 4, the progress panel per cell, the surface and the K-scan in the
 middle column with their table and exports, and its estimates, exports and calls. #129 made the surface choose the cell whose curves
-"Data and curves" draws. The other
-screens are still
+"Data and curves" draws. #85 added Help, over every screen (no board: its look is described under
+`HelpPanel` in [Components](#components)). The other screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
@@ -457,7 +457,8 @@ first ticket whose board needs it, and added here.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
-| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data; on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). Built without Help, which has no content yet (#85); below 1024px it wraps onto more lines, with the same content |
+| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data; on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). below 1024px it wraps onto more lines, with the same content |
+| `HelpPanel` | Help (#85), opened by the app bar's Help on every screen: a modal panel, 520px wide and the full height, over the right of the page, on the panel colour with a hairline and the overlay shadow, the page dimmed behind it. "Help" and × stay in place; the text scrolls. Its sections: The data file (`FormatExample` and `FormatRules`, the load page's own text), The steps (the rail's four, with the same numbers and titles, and R's names in mono), Before you trust a fit, How the results match R, TropFishR's documentation. Escape, × and a click beside it close it, and the focus goes back to Help. It links to nothing: other sites are named as text | below 520px it takes the whole width |
 | `Button` | An action, with a verb | primary (accent), secondary (bordered), ghost; lg 40px, md 32px, sm 28px; disabled; with icon |
 | `Segmented` | A choice of two to four views (Scores \| Counts) | `aria-pressed` on the current |
 | `Checkbox` | A setting that is on or off (`addl.sqrt`, `seasonalised`, Shading) | on, off, disabled |
@@ -574,7 +575,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   well as a colour; an invalid field has an icon and a message.
 - **Keyboard:** every control is reachable and works with the keyboard, in the order of the rail;
   a visible focus ring (`--color-focus`, 2px, offset 2px); Escape stops a running fit (keeping
-  the result so far, as Stop does) and closes menus; no keyboard traps.
+  the result so far, as Stop does) and closes menus and Help (with Help open, it closes Help only
+  and the fit goes on); no keyboard traps.
 - **Plots:** each has an `aria-label` summary, the table view and a CSV, since Plotly's plots are
   not keyboard-accessible.
 - **Progress:** an `aria-live="polite"` region announces the fit every 10 generations (or
@@ -594,7 +596,8 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   and a stopped run: `web/tests/fitSa.browser.test.tsx`, #107; `ELEFAN`'s settings, errors, the surface, its
   table, the data with the best cell's curves, a K-scan, a running and a stopped run:
   `web/tests/fitRsa.browser.test.tsx`, #108; a cell chosen on the surface, by keyboard in its
-  table, on the data, and a `K` of a K-scan: `web/tests/surfaceCell.browser.test.tsx`, #129).
+  table, on the data, and a `K` of a K-scan: `web/tests/surfaceCell.browser.test.tsx`, #129;
+  Help over each screen: `web/tests/help.browser.test.tsx`, #85).
 
 ## Rules
 
