@@ -8,11 +8,11 @@
 //! - `EXACT`, bit for bit: each resample's seed, `agemax`, data (what `lfqResample` gave) and,
 //!   with `parallel = FALSE`, its `ncohort`, its number of evaluations and the generator's
 //!   state after its `ELEFAN_SA` (GenSA leaves R's generator where `lfqResample` left it).
-//! - `elefansa`'s tiers (`EXACT` on x86_64 Linux, `PATH` elsewhere): each resample's `Linf`,
+//! - `elefansa`'s tiers (`EXACT`; `PATH` on a platform not measured): each resample's `Linf`,
 //!   `K`, `t_anchor`, `C`, `ts`, `phiL` and `Rn_max`, and every score of the first resample's
 //!   search (`trace_1.csv`).
 //! - The summary (`boot.csv`) at `bootSummary`'s tiers (`parity/boot_summary.rs`), of Rust's
-//!   fits; off x86_64 Linux, of R's fits when Rust's are not R's to the bit, as `maxDen` and
+//!   fits; at `PATH`, of R's fits when Rust's are not R's to the bit, as `maxDen` and
 //!   `multiCI` are values of the resamples.
 //!
 //! The step-wise run (`ElefanSaBootRun`) must give `elefan_sa_boot`'s result.
@@ -158,7 +158,7 @@ pub(crate) fn check_elefan_sa_boot(_case: &Case, dir: &Path) -> Result<Checked, 
         cmp.problems
             .push(format!("{} resamples, R {}", rust.fits.len(), rows.len()));
     }
-    // R's estimates, for the summary off the reference platform
+    // R's estimates, for the summary where Rust's differ (PATH)
     let mut r_pars = Vec::new();
     let mut r_rn_max = Vec::new();
     let mut same_resamples = 0;
@@ -274,7 +274,7 @@ pub(crate) fn check_elefan_sa_boot(_case: &Case, dir: &Path) -> Result<Checked, 
     }
 
     // boot.csv: the summary (bootSummary, CI = 95 and ELEFAN_SA_boot's agemax), of Rust's fits,
-    // or of R's where they differ (off the reference platform: PATH)
+    // or of R's where they differ (PATH)
     let summary_options = BootSummaryOptions {
         agemax: options.sa.agemax,
         ..BootSummaryOptions::default()
