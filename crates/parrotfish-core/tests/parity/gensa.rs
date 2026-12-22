@@ -193,22 +193,26 @@ pub(crate) fn same(a: f64, b: f64) -> bool {
     a == b || (a.is_nan() && b.is_nan())
 }
 
-/// Whether this is the platform R ran on (x86_64 Linux, glibc's maths library), where a search
-/// must replay R's bit for bit. Since #68 C's `exp`, `log`, `sin`, `pow` and `log10` are
-/// glibc's everywhere (the port in `parrotfish_core`'s `glibc` module), so the other platforms
-/// replay R's too, but are held only to `PATH`.
-pub(crate) const REFERENCE_PLATFORM: bool = cfg!(all(
-    target_arch = "x86_64",
-    target_os = "linux",
-    target_env = "gnu"
+/// Whether a search must replay R's bit for bit here: on the platforms where every run was
+/// measured to (#104), which are R's own (x86_64 Linux, glibc's maths library), aarch64 macOS
+/// and wasm32. C's `exp`, `log`, `sin`, `pow` and `log10` are glibc's everywhere since #68 (the
+/// port in `parrotfish_core`'s `glibc` module). A platform not measured is held to `PATH`.
+pub(crate) const REPLAYS_R: bool = cfg!(any(
+    all(
+        target_arch = "x86_64",
+        target_os = "linux",
+        target_env = "gnu"
+    ),
+    all(target_arch = "aarch64", target_os = "macos"),
+    target_arch = "wasm32"
 ));
 
 /// `PATH`'s tolerance for results on the other platforms: `|rust - r| <= 1e-6 |r| + 1e-12`.
 pub(crate) const PATH_REL: f64 = 1e-6;
 pub(crate) const PATH_ABS: f64 = 1e-12;
 
-/// The comparison of a search with R's (TECHNICAL.md, "Tolerance tiers"): `EXACT` on the
-/// reference platform. Elsewhere `PATH`: should a function (a compiler's contraction, a maths
+/// The comparison of a search with R's (TECHNICAL.md, "Tolerance tiers"): `EXACT` where
+/// [`REPLAYS_R`]. Elsewhere `PATH`: should a function (a compiler's contraction, a maths
 /// function not ported) differ from glibc's in the last bit, a visiting step that depends on it
 /// leaves R's path; the evaluations must be identical up to there, the counts equal, and the
 /// results within [`PATH_REL`].
@@ -217,7 +221,7 @@ pub(crate) struct PathCompare {
     pub problems: Vec<String>,
     pub identical: usize,
     pub values: usize,
-    /// The first evaluation (from 1) that differs from R's, off the reference platform.
+    /// The first evaluation (from 1) that differs from R's, where that is allowed (`PATH`).
     parted: Option<usize>,
 }
 
@@ -239,7 +243,7 @@ impl PathCompare {
                 .push(format!("{} evaluations, R {}", rust.len(), r.len()));
         }
         if let Some(i) = first_difference {
-            if REFERENCE_PLATFORM {
+            if REPLAYS_R {
                 self.problems.push(format!(
                     "evaluation {} differs: Rust {:?}, R {:?}",
                     i + 1,
@@ -262,12 +266,12 @@ impl PathCompare {
         }
     }
 
-    /// A result: `EXACT` on the reference platform, within [`PATH_REL`] elsewhere.
+    /// A result: `EXACT` where [`REPLAYS_R`], within [`PATH_REL`] elsewhere.
     pub(crate) fn close(&mut self, what: &str, rust: f64, r: f64) {
         self.values += 1;
         if same(rust, r) {
             self.identical += 1;
-        } else if REFERENCE_PLATFORM || (rust - r).abs() > PATH_REL * r.abs() + PATH_ABS {
+        } else if REPLAYS_R || (rust - r).abs() > PATH_REL * r.abs() + PATH_ABS {
             self.problems.push(format!("{what} {rust:?}, R {r:?}"));
         }
     }

@@ -14,11 +14,9 @@
 //   regint.
 // - KDE (1e-9 relative; H_ij relative to sqrt(H_ii H_jj)): bootSummary's bandwidth matrix and
 //   densities.
-// - elefanSaBoot at elefanSa's tier through JavaScript, PATH (elefan_sa.test.mjs): each
-//   resample's Linf, K, tAnchor, C, ts, phiL and Rn_max within |js - r| <= 1e-6 |r| + 1e-12, and
-//   the scores of the first resample's search identical up to the first that differs; EXACT:
-//   each resample's seed, agemax, evaluations, ncohort and data. Its summary at bootSummary's
-//   tiers, of JavaScript's fits, or of R's where they are not R's to the bit, as in Rust.
+// - elefanSaBoot at elefanSa's tier, EXACT (#104; elefan_sa.test.mjs): each resample's Linf, K,
+//   tAnchor, C, ts, phiL and Rn_max, the scores of the first resample's search, and each
+//   resample's seed, agemax, evaluations, ncohort and data. Its summary at bootSummary's tiers.
 // As in Rust, catchCurveBoot's maxDen (a point of ks::kde's grid, which moves with the last bits
 // of the values) is compared with bootUniSummary of R's values where this platform's are not R's
 // to the bit. What the API does not expose (the generator's state, the unwrapped times of the year,
@@ -49,8 +47,6 @@ import {
 const outputs = join(reference, "output");
 const FULL = process.env.PARROTFISH_FULL_PARITY === "1";
 const KDE_REL = 1e-9;
-const PATH_REL = 1e-6;
-const PATH_ABS = 1e-12;
 const SUMMARY_WARNING = "The bootstrap results cannot be summarised";
 
 // Skipped by default: ks's binned density of 1100 resamples (bootsummary_binned3: 3 seconds in a
@@ -100,13 +96,6 @@ class Count {
     if (!(Number.isFinite(a) && Number.isFinite(r) && close(a, r))) {
       this.problems.push(`${what}: ${a} vs R ${r}`);
     }
-  }
-
-  /** elefanSa's tier through JavaScript (PATH). */
-  path(what, a, r) {
-    this.#seen(a, r);
-    if (identical(a, r)) return;
-    if (!(Math.abs(a - r) <= PATH_REL * Math.abs(r) + PATH_ABS)) this.problems.push(`${what}: ${a} vs R ${r} (PATH)`);
   }
 
   kde(what, a, r, scale) {
@@ -456,10 +445,6 @@ for (const c of readCases("elefan_sa_boot")) {
           .map(js)
           .join(),
     );
-    // R's fits, for the summary where JavaScript's are not R's to the bit
-    const rRaw = {};
-    const rRnMax = [];
-    let allSame = true;
     rRows.forEach((row, i) => {
       names.forEach((name, j) => {
         const r = rNumber(row[j]);
@@ -469,10 +454,7 @@ for (const c of readCases("elefan_sa_boot")) {
         else if (name === "agemax") count.exact(what, raw.agemax[i], r);
         else {
           const value = name === "Rn_max" ? boot.RnMax[i] : raw[js(name)][i];
-          count.path(what, value, r);
-          if (name === "Rn_max") rRnMax.push(r);
-          else if (name !== "phiL") (rRaw[js(name)] ??= []).push(r);
-          if (name !== "phiL") allSame &&= identical(value, r);
+          count.exact(what, value, r);
         }
       });
     });
@@ -494,10 +476,7 @@ for (const c of readCases("elefan_sa_boot")) {
       );
       const rTrace = rows(join(dir, "trace_1.csv")).map(([v]) => rNumber(v));
       count.check(`trace: ${sa.scoreTrace.length} scores, R ${rTrace.length}`, sa.scoreTrace.length === rTrace.length);
-      const differ = rTrace.findIndex((r, k) => !identical(sa.scoreTrace[k], r));
-      // identical up to the first that differs (PATH): count them as Rust does
-      const upTo = differ === -1 ? rTrace.length : differ;
-      for (let k = 0; k < upTo; k++) count.exact(`trace ${k + 1}`, sa.scoreTrace[k], rTrace[k]);
+      for (let k = 0; k < rTrace.length; k++) count.exact(`trace ${k + 1}`, sa.scoreTrace[k], rTrace[k]);
       for (const data of datasets) data.free();
     }
     // progress: each resample's temperature steps (but the one that ends its search), then its fit
@@ -517,8 +496,7 @@ for (const c of readCases("elefan_sa_boot")) {
     const s = stepped(pf.ElefanSaBootRun, lfq, options);
     sameSaBoot(s.result, boot);
     assert.deepEqual(s.steps, progress);
-    const summaryOf = allSame ? boot : { bootRaw: rRaw, RnMax: rRnMax };
-    compareSummary(count, pf.bootSummary(summaryOf, { agemax: options.agemax ?? null }), dir, false);
+    compareSummary(count, pf.bootSummary(boot, { agemax: options.agemax ?? null }), dir, false);
     lfq.free();
     count.assertOk();
   });

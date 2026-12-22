@@ -3,11 +3,8 @@
 // crates/parrotfish-core/tests/parity/elefansa.rs). R's GenSA always uses the seed 100377,
 // elefanSa's default, so each run replays R's. Since #68 the C library's exp, log, sin, pow and
 // log10 are glibc's, ported to Rust (TECHNICAL.md, "Maths library"), so WebAssembly rounds them
-// as R's platform does and every case must hold PATH, as Rust off x86_64 Linux: every score
-// evaluated (scoreTrace) identical up to the first that differs, if any; the estimates, phiL and
-// Rn_max within |js - r| <= 1e-6 |r| + 1e-12; the number of evaluations, ncohort and agemax
-// identical. (Measured 2026-12-15: every value of every case is identical, and no run parts
-// from R's path.)
+// as R's platform does, and every case must be EXACT (#104): every score evaluated (scoreTrace),
+// the estimates, phiL, Rn_max, the number of evaluations, ncohort and agemax, bit for bit.
 //
 // And R's stops as ParrotfishErrors.
 //
@@ -40,9 +37,7 @@ const FULL = process.env.PARROTFISH_FULL_PARITY === "1";
 // Skipped by default: the replays of a start on synLFQ5 and synLFQ4 run 1000 steps on 1750 and
 // 3000 cells, seconds each in a debug build; sa_alba_starts covers the replay of a start.
 const SLOW = new Set(["sa_synlfq5_starts", "sa_synlfq4_starts"]);
-const PATH_REL = 1e-6;
-const PATH_ABS = 1e-12;
-const total = { cases: 0, identical: 0, values: 0, parted: 0 };
+const total = { cases: 0, identical: 0, values: 0 };
 
 // R's names of the growth parameters, and JavaScript's (t_anchor in camelCase)
 const PAR = { Linf: "Linf", K: "K", t_anchor: "tAnchor", C: "C", ts: "ts" };
@@ -72,8 +67,7 @@ function readOptions(c, dir) {
   return options;
 }
 
-/** The comparison of a run with R's at PATH; returns the problems, the counts and where the
- * scores part from R's (the first that differs, from 1). */
+/** The comparison of a run with R's, bit for bit; returns the problems and the counts. */
 function compare(rust, run, trace) {
   const problems = [];
   let identical = 0;
@@ -87,20 +81,15 @@ function compare(rust, run, trace) {
     trace.forEach((r, i) => {
       values += 1;
       if (same(rust.scoreTrace[i], r)) identical += 1;
-      else parted ??= i + 1;
+      else parted ??= `evaluation ${i + 1}: ${rust.scoreTrace[i]} vs R ${r}`;
     });
+    // the first alone: a search that leaves R's path differs from there on
+    if (parted !== undefined) problems.push(parted);
   }
   const exact = (what, a, r) => {
     values += 1;
     if (same(a, r)) identical += 1;
     else problems.push(`${what}: ${a} vs R ${r}`);
-  };
-  const close = (what, a, r) => {
-    values += 1;
-    if (same(a, r)) identical += 1;
-    else if (!(Math.abs(a - r) <= PATH_REL * Math.abs(r) + PATH_ABS)) {
-      problems.push(`${what}: ${a} vs R ${r}`);
-    }
   };
   for (const [r, js] of Object.entries(PAR)) {
     const value = cell(run[r]);
@@ -109,17 +98,17 @@ function compare(rust, run, trace) {
       assert.equal(rust[js], 0);
       assert.ok(!(js in rust.par), `par has ${js}`);
     } else {
-      close(r, rust[js], value);
+      exact(r, rust[js], value);
       assert.equal(rust.par[js], rust[js]);
     }
   }
-  close("phiL", rust.phiL, rNumber(run.phiL));
-  close("Rn_max", rust.RnMax, rNumber(run.Rn_max));
+  exact("phiL", rust.phiL, rNumber(run.phiL));
+  exact("Rn_max", rust.RnMax, rNumber(run.Rn_max));
   exact("ncohort", rust.ncohort, Number(run.ncohort));
   exact("agemax", rust.agemax, rNumber(run.agemax));
   exact("evaluations", rust.scoreTrace.length, Number(run.evaluations));
   assert.equal(rust.par.phiL, rust.phiL);
-  return { problems, identical, values, parted };
+  return { problems, identical, values };
 }
 
 // Run step-wise too (ElefanSaRun, #59) unless they are among the slower: bit for bit the fit
@@ -162,8 +151,8 @@ for (const c of cases) {
     const trace = starts
       ? undefined
       : readRows(join(dir, "trace.csv")).map((r) => rNumber(r.fESP));
-    const { problems, identical, values, parted } = compare(rust, run, trace);
-    assert.deepEqual(problems, [], "PATH");
+    const { problems, identical, values } = compare(rust, run, trace);
+    assert.deepEqual(problems, [], "EXACT");
 
     // progress saw each temperature step, with the best fit so far
     const iters = steps.map((s) => s.iter);
@@ -179,12 +168,10 @@ for (const c of cases) {
     total.cases += 1;
     total.identical += identical;
     total.values += values;
-    if (parted !== undefined) total.parted += 1;
     t.diagnostic(
-      `PATH: Rn_max ${rust.RnMax.toFixed(4)} (R ${rNumber(run.Rn_max).toFixed(4)}), ` +
+      `Rn_max ${rust.RnMax.toFixed(4)} (R ${rNumber(run.Rn_max).toFixed(4)}), ` +
         `${rust.scoreTrace.length} evaluations (R ${run.evaluations}): ` +
-        `${identical}/${values} values identical` +
-        (parted === undefined ? "" : `; parts from R's path at evaluation ${parted}`),
+        `${identical}/${values} values identical`,
     );
     lfq.free();
   });
@@ -197,8 +184,8 @@ test("the slow cases are elefansa cases", () => {
 
 test("elefansa summary", (t) => {
   t.diagnostic(
-    `ELEFAN_SA through JavaScript: ${total.cases} runs match R at PATH; ` +
-      `${total.identical}/${total.values} values bit-identical; ${total.parted} part from R's path`,
+    `ELEFAN_SA through JavaScript: ${total.cases} runs match R; ` +
+      `${total.identical}/${total.values} values bit-identical`,
   );
 });
 

@@ -4,8 +4,9 @@ Reads R's arguments and outputs (reference/output/elefansa/<case>/) and compares
 of TECHNICAL.md, "Tolerance tiers", as crates/parrotfish-core/tests/parity/elefansa.rs does in
 Rust. R's GenSA always uses the seed 100377, fit_sa's default, so each run replays R's:
 
-- On x86_64 Linux with glibc (R's platform, and CI's), EXACT, bit for bit: every score
-  evaluated (score_trace), the estimates, phiL and Rn_max.
+- On the platforms where every run was measured to replay R's (#104), x86_64 Linux with glibc
+  (R's platform, and CI's) and aarch64 macOS, EXACT, bit for bit: every score evaluated
+  (score_trace), the estimates, phiL and Rn_max.
 - Elsewhere PATH. C's maths functions are glibc's on every platform (TECHNICAL.md, "Maths
   library"), so the runs replay R's, but should a last bit differ a visiting step that
   depends on it leaves R's path: the scores must be identical up to the first that differs,
@@ -35,12 +36,12 @@ REFERENCE = Path(__file__).resolve().parents[3] / "reference"
 OUTPUT = REFERENCE / "output" / "elefansa"
 NAMES = ["Linf", "K", "t_anchor", "C", "ts"]
 
-# R's platform, where a run replays R's bit for bit
-REFERENCE_PLATFORM = (
+# Where a run was measured to replay R's bit for bit (as gensa.rs's REPLAYS_R)
+REPLAYS_R = (
     sys.platform == "linux"
     and platform.machine() in ("x86_64", "AMD64")
     and platform.libc_ver()[0] == "glibc"
-)
+) or (sys.platform == "darwin" and platform.machine() == "arm64")
 PATH_REL = 1e-6
 PATH_ABS = 1e-12
 
@@ -96,7 +97,7 @@ def fit_sa_kwargs(case: dict[str, str], folder: Path) -> dict:
 
 
 class PathCompare:
-    """The comparison of a run with R's: EXACT on R's platform, PATH elsewhere."""
+    """The comparison of a run with R's: EXACT where REPLAYS_R, PATH elsewhere."""
 
     def __init__(self) -> None:
         self.problems: list[str] = []
@@ -108,7 +109,7 @@ class PathCompare:
         same = (python[:n].view(np.int64) == r[:n].view(np.int64)) | (
             np.isnan(python[:n]) & np.isnan(r[:n])
         )
-        if REFERENCE_PLATFORM and not same.all():
+        if REPLAYS_R and not same.all():
             i = int(np.flatnonzero(~same)[0])
             self.problems.append(f"evaluation {i + 1}: {python[i]!r} vs R {r[i]!r}")
 
@@ -119,7 +120,7 @@ class PathCompare:
     def close(self, what: str, python: float, r: float) -> None:
         if python == r or (np.isnan(python) and np.isnan(r)):
             return
-        if REFERENCE_PLATFORM or not abs(python - r) <= PATH_REL * abs(r) + PATH_ABS:
+        if REPLAYS_R or not abs(python - r) <= PATH_REL * abs(r) + PATH_ABS:
             self.problems.append(f"{what} {python!r} vs R {r!r}")
 
     def check(self) -> None:

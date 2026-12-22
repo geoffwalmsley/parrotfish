@@ -19,11 +19,11 @@ catchcurve_boot.rs (TECHNICAL.md, "Tolerance tiers"):
   sqrt(H_ii H_jj)).
 
 ELEFAN_SA_boot at elefansa's tiers (as test_parity_fit_sa.py): on x86_64 Linux with glibc (R's
-platform, and CI's) EXACT, bit for bit; elsewhere PATH: each resample's Linf, K, t_anchor, C, ts,
-phiL and Rn_max within |python - r| <= 1e-6 |r| + 1e-12, and the scores of the first resample's
-search identical up to the first that differs. Everywhere EXACT: each resample's seed, agemax,
-evaluations, ncohort and data. Its summary is compared at bootSummary's tiers, of Python's fits,
-or of R's where they are not R's to the bit (off R's platform), as in Rust.
+platform, and CI's) and aarch64 macOS EXACT, bit for bit; elsewhere PATH: each resample's Linf, K,
+t_anchor, C, ts, phiL and Rn_max within |python - r| <= 1e-6 |r| + 1e-12, and the scores of the
+first resample's search identical up to the first that differs. Everywhere EXACT: each resample's
+seed, agemax, evaluations, ncohort and data. Its summary is compared at bootSummary's tiers, of
+Python's fits, or of R's where they are not R's to the bit (PATH), as in Rust.
 
 What the Rust tests compare but Python does not expose: the generator's state, the unwrapped
 times of the year and bootUniSummary's density. As in Rust, catchCurve's maxDen (a point of
@@ -53,12 +53,12 @@ CLOSE_REL = 1e-12
 CLOSE_ABS = 1e-12
 KDE_REL = 1e-9
 SUMMARY_WARNING = "The bootstrap results cannot be summarised"
-# R's platform, where an annealing replays R's bit for bit (test_parity_fit_sa.py)
-REFERENCE_PLATFORM = (
+# Where an annealing was measured to replay R's bit for bit (test_parity_fit_sa.py)
+REPLAYS_R = (
     sys.platform == "linux"
     and platform.machine() in ("x86_64", "AMD64")
     and platform.libc_ver()[0] == "glibc"
-)
+) or (sys.platform == "darwin" and platform.machine() == "arm64")
 PATH_REL = 1e-6
 PATH_ABS = 1e-12
 
@@ -146,10 +146,10 @@ class Count:
             self.problems.append(f"{what}: {python!r} vs R {r!r}")
 
     def path(self, what: str, python: float, r: float) -> None:
-        """EXACT on R's platform, PATH elsewhere."""
+        """EXACT where REPLAYS_R, PATH elsewhere."""
         if same(python, r):
             return
-        if REFERENCE_PLATFORM or not abs(python - r) <= PATH_REL * abs(r) + PATH_ABS:
+        if REPLAYS_R or not abs(python - r) <= PATH_REL * abs(r) + PATH_ABS:
             self.problems.append(f"{what}: {python!r} vs R {r!r} (PATH)")
 
     def kde(self, what: str, python: float, r: float, scale: float) -> None:
@@ -493,8 +493,8 @@ def test_fit_sa_boot(case: dict[str, str]) -> None:
             (k for k, (a, b) in enumerate(zip(trace, r_trace, strict=False)) if a != b), None
         )
         count.check(
-            f"trace: score {differ} differs on R's platform",
-            differ is None or not REFERENCE_PLATFORM,
+            f"trace: score {differ} differs",
+            differ is None or not REPLAYS_R,
         )
     # progress: the temperature steps of each resample (all but the one that ends its search),
     # then the resample's fit

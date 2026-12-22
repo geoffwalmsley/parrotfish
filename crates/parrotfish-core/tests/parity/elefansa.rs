@@ -3,8 +3,8 @@
 //!
 //! R's GenSA always seeds its generator with [`GENSA_SEED`], so a run with that seed replays R's
 //! run: the single-run cases compare every score of the search (`scoreTrace`), the parameters,
-//! `Rn_max`, `phiL`, `ncohort`, `agemax` and the number of evaluations at `EXACT`, and R's
-//! errors.
+//! `Rn_max`, `phiL`, `ncohort`, `agemax` and the number of evaluations at `EXACT` (`PATH` on a
+//! platform not measured, `gensa::REPLAYS_R`), and R's errors.
 //!
 //! The cases with `starts` (decision C of #10) are 20 runs from random starting values each,
 //! at `maxit = 1000`. The parity run replays the first start of each at `EXACT`;
@@ -163,8 +163,8 @@ fn from_start(options: &ElefanSaOptions, run: &Run, seed: u32) -> ElefanSaOption
     }
 }
 
-/// The result of a run against R's: the parameters, `phiL` and `Rn_max` at `PATH`, the
-/// cohorts, `agemax` and the number of evaluations exactly.
+/// The result of a run against R's: the parameters, `phiL` and `Rn_max` at `EXACT` or
+/// `PATH` ([`PathCompare`]), the cohorts, `agemax` and the number of evaluations exactly.
 fn compare_result(cmp: &mut PathCompare, fit: &ElefanSa, run: &Run) {
     let rust = result_row(fit);
     for (i, ((name, a), b)) in RESULT_NAMES.iter().zip(rust).zip(run.result).enumerate() {
@@ -286,8 +286,8 @@ fn run_all(lfq: &LfqData, options: &ElefanSaOptions, jobs: &[(&Run, u32)]) -> Ve
 /// For each case with `starts` (20 runs of R from random starting values; R's GenSA always
 /// uses the same seed):
 ///
-/// 1. Rust with GenSA's seed replays each of R's runs (`EXACT` on x86_64 Linux, `PATH`
-///    elsewhere): the same algorithm and the same draws.
+/// 1. Rust with GenSA's seed replays each of R's runs (`EXACT`, or `PATH` on a
+///    platform not measured): the same algorithm and the same draws.
 /// 2. From R's starting values with other seeds (1 to 100, five per start), Rust's median
 ///    `Rn_max` is at least R's median less 0.01.
 /// 3. Those runs' `Linf` and `K` lie within R's range, widened by 10% of its width on each
