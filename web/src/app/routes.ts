@@ -1,16 +1,18 @@
-// The two pages (DESIGN.md, "The flow and the screens"): Load (#22) and the analysis workspace
-// (#23, #24). The page is in the URL's hash (`#/`, `#/analysis`), so the browser's Back and
-// Forward move between them on any static host, without a server to rewrite paths (#25).
+// The three pages (DESIGN.md, "The flow and the screens"): Home (#180), Load (#22) and the
+// analysis workspace (#23, #24). The page is in the URL's hash (`#/`, `#/load`, `#/analysis`), so
+// the browser's Back and Forward move between them on any static host, without a server to
+// rewrite paths (#25).
 
 import { useSyncExternalStore } from "react";
 
-export type Route = "load" | "workspace";
+export type Route = "home" | "load" | "workspace";
 
-const HASHES: Record<Route, string> = { load: "#/", workspace: "#/analysis" };
+const HASHES: Record<Route, string> = { home: "#/", load: "#/load", workspace: "#/analysis" };
 
-/** The page a URL hash shows; anything unknown is the load page. */
+/** The page a URL hash shows; anything unknown is Home. */
 export function routeOf(hash: string): Route {
-  return hash === HASHES.workspace ? "workspace" : "load";
+  if (hash === HASHES.workspace) return "workspace";
+  return hash === HASHES.load ? "load" : "home";
 }
 
 /** The hash of a page, for links. */
@@ -33,6 +35,6 @@ export function useRoute(): Route {
   return useSyncExternalStore(
     subscribe,
     () => routeOf(window.location.hash),
-    () => "load" as const,
+    () => "home" as const,
   );
 }

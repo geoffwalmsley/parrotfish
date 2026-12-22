@@ -17,17 +17,15 @@ export interface AppBarProps {
   data?: DataSummary | null;
   /** On the load page: the file just read, or that could not be read, and what happened. */
   file?: { name: string; note: string } | null;
-  /** Where the logo leads: the load page. */
+  /** Where the logo leads: Home. */
   homeHref: string;
-  /** Called when the logo is followed (the load page goes back to its start). */
-  onHome?: () => void;
   /** Opens the load page to choose other data. */
   onChangeData?: () => void;
 }
 
 const grouped = new Intl.NumberFormat("en-GB");
 
-export function AppBar({ data, file, homeHref, onHome, onChangeData }: AppBarProps) {
+export function AppBar({ data, file, homeHref, onChangeData }: AppBarProps) {
   const { theme, toggle } = useTheme();
   const [help, setHelp] = useState(false);
   const other = theme === "dark" ? "light" : "dark";
@@ -35,7 +33,6 @@ export function AppBar({ data, file, homeHref, onHome, onChangeData }: AppBarPro
     <header className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-surface px-4 py-2 lg:h-12 lg:flex-nowrap lg:py-0">
       <a
         href={homeHref}
-        onClick={onHome}
         className="flex items-center gap-2 rounded-control text-md text-text no-underline"
         style={{ letterSpacing: "-0.01em" }}
       >

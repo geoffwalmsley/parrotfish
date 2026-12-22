@@ -247,7 +247,7 @@ test("the workspace without data sends the user to the load page", async () => {
   navigate("workspace");
   await new Promise((resolve) => setTimeout(resolve, 0));
   await render(<App />);
-  expect(window.location.hash).toBe("#/");
+  expect(window.location.hash).toBe("#/load");
   expect(text()).toContain("Drop a CSV file here");
 });
 

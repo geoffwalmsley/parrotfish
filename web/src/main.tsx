@@ -8,7 +8,7 @@ import "./index.css";
 void loadParrotfish();
 
 // The development server's example data and hooks (src/dev/devData.ts); not in the build. The
-// page asked for is read now: App sends an empty workspace to `#/` before the example is in.
+// page asked for is read now: App sends an empty workspace to `#/load` before the example is in.
 if (import.meta.env.DEV) {
   const hash = window.location.hash;
   void import("./dev/devData").then((dev) => dev.installDevData(hash));

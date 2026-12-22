@@ -21,7 +21,9 @@ calls. #108 added `ELEFAN` and the *Score surface* state (`surface.html`): the g
 method of `t_anchor` in section 4, the progress panel per cell, the surface and the K-scan in the
 middle column with their table and exports, and its estimates, exports and calls. #129 made the surface choose the cell whose curves
 "Data and curves" draws. #85 added Help, over every screen (no board: its look is described under
-`HelpPanel` in [Components](#components)). The other screens are still
+`HelpPanel` in [Components](#components)). #180 added Home, the page the app opens on (no board:
+it is described in [The flow and the screens](#the-flow-and-the-screens) and [Layout](#layout)).
+The other screens are still
 **Targets** until the ticket that builds each lands, and that ticket takes the mark away and
 describes the code as it is. The board→ticket
 table ([The boards](#the-boards)) says which ticket meets which part.
@@ -107,17 +109,29 @@ the screens are ordered by them:
 ## The flow and the screens
 
 ```
-Load ──► Check ──► Restructure ──► Fit ──► Read the estimates ──► Export
- └── Load page ──┘ └──────────────── Analysis workspace ────────────────┘
+Home ──► Load ──► Check ──► Restructure ──► Fit ──► Read the estimates ──► Export
+  │      └── Load page ──┘ └──────────────── Analysis workspace ────────────────┘
+  └── a demo ──────────────►
 ```
 
-Two pages, no wizard:
+Three pages, no wizard:
 
+- **Home** (#180; no board): what the app does, for someone who has not seen it, and the
+  quickest way in. Its title and two sentences; "Open the synLFQ4 demo" (the page's primary
+  action) and "Load your own data"; a picture of the workspace with a finished fit; the three
+  example data sets as **demos**, each a card with R's name, its size, what it is and three things
+  to try, and "Open <name>", which opens it in the workspace in one click (with the settings as
+  they are: TropFishR's defaults on a first visit); **What you can do**, the users' five questions
+  ([Who it is for](#who-it-is-for)) in order, each with two short paragraphs and a picture of the
+  app; that the results are R's; the privacy note and the footer of the load page. The pictures
+  are screenshots of the app as built, in the theme in use. Home is one click from Load, and
+  `#/load` can be bookmarked: it explains, it never stands between an expert and the data.
 - **Load** (`load.html`, built by #22): a drop zone (a file dropped anywhere on the page is
   read), a file picker and example data; then the check of the file read (summary, checks, a
   plot of the counts, the table, "Lengths in"); or the error, with its line. "Continue to
-  analysis" opens the workspace; it is disabled while an empty sample is in use. The logo goes
-  back to the drop zone and the examples. The workspace without data shows Load instead.
+  analysis" opens the workspace; it is disabled while an empty sample is in use. The logo leads
+  Home on every page; Home's "Load your own data" opens Load on its drop zone and examples, even
+  with data in use. The workspace without data shows Load instead.
 - **Analysis workspace** (`restructure.html`, `fit.html`, `results.html`; #23, #24): three
   columns that stay put. The **settings rail** on the left holds the steps in the order of the
   work: 1 Data, 2 Restructure, 3 Growth curves, 4 Fit. The **plot** is in the middle. The
@@ -184,6 +198,13 @@ estimates) with the same content and order; phones are not designed for but must
 | Settings rail | 304px | Sections 1 Data, 2 Restructure, 3 Growth curves, 4 Fit. The open section shows its fields; the others fold to a one-line summary (`MA 11 · addl.sqrt off · ASP 113.04`). The rail scrolls on its own |
 | Plot | the rest (≥ 640px) | A toolbar (Show: Scores \| Counts; Style: Bars \| Heatmap; Shading; PNG, SVG, Table), the plot, its legend and caption; while fitting and after, the progress panel |
 | Estimates | 320px | Empty state; during a fit, a running status; after, the estimates, exports, the R code, this session's runs |
+
+**Home** (#180) is one column, 1120px wide at most, like the load page's start: the title, lead
+and the two actions; the workspace's picture across the column; the demos, three cards in a row
+(one under the other below 768px); then each thing the app does as a row, its number, title and
+text on the left (a third) and its picture on the right (two thirds), separated by hairlines, the
+picture under the text below 1024px. A picture is never drawn larger than the screen it shows,
+has a hairline border and the panel radius, and no shadow.
 
 Spacing is on a 4px grid (4, 8, 12, 16, 20, 24). Radii: 6px for controls, 8px for panels,
 10px for the drop zone, round for badges. Shadow only on overlays (tooltips, menus, dialogs).
@@ -314,6 +335,7 @@ supports works.
 
 | Token | Size | Weight | Role |
 | --- | --- | --- | --- |
+| `--text-3xl` | 32px | 650 | Home's title (h1), line height 1.2 |
 | `--text-2xl` | 24px | 650 | Page title (h1) on the load page |
 | `--text-xl` | 20px | 650 | The workspace's view title ("Restructured data") |
 | `--text-lg` | 18px | 600 | Estimate values; `Linf` and `K` at 22px |
@@ -324,7 +346,7 @@ supports works.
 | plot ticks | 11px | 400 | Axis tick labels |
 
 Line height 1.5 for text, 1.25 for headings. Headings never skip a level. The stacks and the
-scale are the Tailwind theme's (`font-sans`, `font-mono`, `text-2xl` to `text-xs`, each with its
+scale are the Tailwind theme's (`font-sans`, `font-mono`, `text-3xl` to `text-xs`, each with its
 line height and weight; `text-tick` for 11px), and the page sets tabular figures everywhere.
 
 **Names.** R's names are in mono, as written in R: `Linf`, `K`, `t_anchor`, `C`, `ts`, `phiL`,
@@ -452,12 +474,12 @@ Built once in `web/src/components/`, used everywhere. `AppBar`, `Button` and `Ba
 (#21); `DropZone`, `DataCheck`, `DataTable` and `FileError` (#22); `Segmented`, `Checkbox`,
 `RField`, `OddStepper`, `RailSection`, `Readout` and `LfqPlot` (#23); `BoundsTable`,
 `FitProgress`, `Estimates`, `ExportPanel` and `RunList` (#24), `GridTable` and `SurfacePlot`
-(#108). A new component is built by the
+(#108), `Footer` and `PrivacyNote` (#180, from the load page). A new component is built by the
 first ticket whose board needs it, and added here.
 
 | Component | Purpose | Variants and states |
 | --- | --- | --- |
-| `AppBar` | Logo, the data in use, the privacy line, Help, theme | without data; on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). below 1024px it wraps onto more lines, with the same content |
+| `AppBar` | Logo (it leads Home), the data in use, the privacy line, Help, theme | without data (Home, and Load's start); on the load page, the file just read or that could not be read ("read just now", "example data", "could not be read"). below 1024px it wraps onto more lines, with the same content |
 | `HelpPanel` | Help (#85), opened by the app bar's Help on every screen: a modal panel, 520px wide and the full height, over the right of the page, on the panel colour with a hairline and the overlay shadow, the page dimmed behind it. "Help" and × stay in place; the text scrolls. Its sections: The data file (`FormatExample` and `FormatRules`, the load page's own text), The steps (the rail's four, with the same numbers and titles, and R's names in mono), Before you trust a fit, How the results match R, TropFishR's documentation. Escape, × and a click beside it close it, and the focus goes back to Help. It links to nothing: other sites are named as text | below 520px it takes the whole width |
 | `Button` | An action, with a verb | primary (accent), secondary (bordered), ghost; lg 40px, md 32px, sm 28px; disabled; with icon |
 | `Segmented` | A choice of two to four views (Scores \| Counts) | `aria-pressed` on the current |
@@ -478,6 +500,7 @@ first ticket whose board needs it, and added here.
 | `DataCheck` | Summary line and checks (passed, worth a look), the samples left out with "Put it back" | — |
 | `DataTable` | The file as read, sticky header, first column and totals; says which rows and columns are in view | scrolls in both directions; a sample left out greyed and struck through |
 | `FileError` | The core's message verbatim, the app's help, the file's lines around it with the cell marked | error; `FileWarning`, a warning with an action ("Leave out <date>") |
+| `Footer`, `PrivacyNote` | Under Home and the load page's start (#180; the load page's since #22): the version, the TropFishR commit, the source and "How it matches R"; and the note "Your data stays on this computer", in the same words on both | — |
 | `Badge` | A state in words (Running, Finished, Stopped) | success, warning, danger, accent, neutral |
 | `Tooltip` | Hover details on plots. On `LfqPlot`, Plotly's hover label in the theme | — |
 
@@ -562,7 +585,14 @@ first ticket whose board needs it, and added here.
 - **Run it in R.** The TropFishR call that gives the same estimates, with the data set or a
   `read.csv` of the file, copyable; Python likewise (`parrotfish.elefan.fit_ga`).
 - **Privacy.** The data lives in memory only. Nothing is written to storage but the theme. No
-  network requests after the page has loaded.
+  request goes to another site, and none carries the data: after the page has loaded, the only
+  requests are for the app's own files (the plot's script with the first plot; Home's pictures
+  as they come into view).
+- **Home's demos and pictures** (#180). A demo is read as the load page's example is, and opens
+  the workspace; it changes no setting. The pictures are screenshots of the app, made by a script
+  from R's own example settings (`npm run screenshots`), in light and dark; the page draws the
+  one of the theme in use, each with a text that says what it shows (`alt`). When a screen
+  changes, its picture is made again.
 
 ## Accessibility
 
@@ -597,13 +627,14 @@ The baseline is **WCAG 2.1 AA**, checked in light and dark:
   table, the data with the best cell's curves, a K-scan, a running and a stopped run:
   `web/tests/fitRsa.browser.test.tsx`, #108; a cell chosen on the surface, by keyboard in its
   table, on the data, and a `K` of a K-scan: `web/tests/surfaceCell.browser.test.tsx`, #129;
-  Help over each screen: `web/tests/help.browser.test.tsx`, #85).
+  Help over each screen: `web/tests/help.browser.test.tsx`, #85; Home:
+  `web/tests/landing.browser.test.tsx`, #180).
 
 ## Rules
 
 ### Do
 
-- **One primary action per view**, with a verb: "Choose a file", "Continue to analysis",
+- **One primary action per view**, with a verb: "Open the synLFQ4 demo", "Choose a file", "Continue to analysis",
   "Run ELEFAN_GA", "Estimates and settings (CSV)".
 - **Show R's name with every setting and result**, in mono, with the plain label.
 - **Show TropFishR's defaults** in the fields, and say where a default comes from ("`Linf` 0.5 to
@@ -664,6 +695,6 @@ what the browser still lacks.
 - Plots through the one Plotly theme; each with a legend, a caption, an `aria-label`, the table
   view and its exports.
 - One primary action per view; the plot stays in view; the seed with every result.
-- No network requests, no stored data; the privacy line on every screen.
+- No request to another site, no stored data; the privacy line on every screen.
 - When a Target here is met, take its mark away in the same pull request and describe the code
   as it now is.

@@ -690,7 +690,7 @@ export function WorkspacePage() {
   return (
     <>
       <AppBar
-        homeHref={hrefOf("load")}
+        homeHref={hrefOf("home")}
         data={data ? summarise(data) : null}
         onChangeData={() => navigate("load")}
       />

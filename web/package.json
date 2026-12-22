@@ -18,7 +18,8 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
-    "test:browser": "vitest run --project browser"
+    "test:browser": "vitest run --project browser",
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
     "plotly.js": "4.3.1",

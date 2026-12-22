@@ -5,7 +5,6 @@
 // WebAssembly package (src/data/read.ts) and stay in this tab.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import tropfishrCommit from "../../../reference/TROPFISHR_COMMIT?raw";
 import { fileStem, plain } from "../app/format";
 import { hrefOf, navigate } from "../app/routes";
 import { type LoadedData, useAppStore } from "../app/store";
@@ -18,10 +17,11 @@ import {
   DropZone,
   FileError,
   FileWarning,
+  Footer,
   FormatExample,
   FormatRules,
   LfqPlot,
-  LockIcon,
+  PrivacyNote,
   useFileDrop,
 } from "../components";
 import { checkData } from "../data/check";
@@ -29,18 +29,19 @@ import { EXAMPLES, type Example } from "../data/examples";
 import type { ReadFailure } from "../data/fileError";
 import { type ReadResult, readExample, readFile } from "../data/read";
 import { useYearDecimals } from "../hooks/useYearDecimals";
-import { loadParrotfish } from "../wasm/parrotfish";
 
 /** The page's view: the start (drop zone and examples) or the check of the data in use. */
 type View = "start" | "check";
 
-/** The repository, for the footer's links. */
-const REPOSITORY = "https://github.com/geoffwalmsley/parrotfish";
+export interface LoadPageProps {
+  /** Open on the start (the drop zone), whatever data is in use: Home's "Load your own data". */
+  start?: boolean;
+}
 
-export function LoadPage() {
+export function LoadPage({ start = false }: LoadPageProps) {
   const data = useAppStore((s) => s.data);
   const setData = useAppStore((s) => s.setData);
-  const [view, setView] = useState<View>(data ? "check" : "start");
+  const [view, setView] = useState<View>(data && !start ? "check" : "start");
   const [failure, setFailure] = useState<ReadFailure | null>(null);
   const [reading, setReading] = useState<string | null>(null);
   const [justRead, setJustRead] = useState(false);
@@ -109,7 +110,7 @@ export function LoadPage() {
 
   return (
     <div {...handlers} className="flex min-h-screen flex-col">
-      <AppBar homeHref={hrefOf("load")} file={file} onHome={showStart} />
+      <AppBar homeHref={hrefOf("home")} file={file} />
       <input
         ref={picker}
         type="file"
@@ -250,13 +251,7 @@ function StartView({
           <p className="m-0 mt-1.5 text-xs text-text-muted">TropFishR's data sets, GPL-3.</p>
         </div>
       </div>
-      <div className="mt-6 flex items-start gap-3 rounded-panel bg-surface-sunken px-3.5 py-3 text-sm">
-        <LockIcon size={18} className="mt-px flex-none text-success" />
-        <p className="m-0">
-          <b>Your data stays on this computer.</b> The file is read by this page and never sent
-          anywhere: there is no server. Closing the tab discards it.
-        </p>
-      </div>
+      <PrivacyNote className="mt-6" />
     </main>
   );
 }
@@ -474,36 +469,5 @@ function UnitField() {
         />
       ) : null}
     </div>
-  );
-}
-
-/** The footer of the start: the version, the TropFishR commit, and the source. */
-function Footer() {
-  const [version, setVersion] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    loadParrotfish()
-      .then((pf) => live && setVersion(pf.version()))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-  return (
-    <footer className="flex flex-wrap justify-center gap-x-4 gap-y-1 border-t border-border p-4 text-xs text-text-muted">
-      <span>parrotfish{version ? ` ${version}` : ""}</span>
-      <span>
-        TropFishR <span className="font-mono">{tropfishrCommit.trim().slice(0, 7)}</span>
-      </span>
-      <a className="text-text-muted no-underline hover:underline" href={REPOSITORY}>
-        Source and licence (GPL-3)
-      </a>
-      <a
-        className="text-text-muted no-underline hover:underline"
-        href={`${REPOSITORY}/blob/main/TECHNICAL.md`}
-      >
-        How it matches R
-      </a>
-    </footer>
   );
 }

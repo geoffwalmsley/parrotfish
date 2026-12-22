@@ -21,6 +21,7 @@ const THEMES = ["light", "dark"] as const;
 const SAMPLE_DATA = await synLFQ4();
 
 const PAGES = {
+  home: () => navigate("home"),
   load: () => navigate("load"),
   "workspace, no data": () => navigate("workspace"),
   "workspace, with data": () => {

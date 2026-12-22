@@ -7,13 +7,15 @@ import { hrefOf, routeOf } from "../src/app/routes.ts";
 import { loadedData, summarise } from "../src/app/store.ts";
 import { THEME_STORAGE_KEY } from "../src/theme/theme.ts";
 
-test("the hash names the page; anything else is the load page", () => {
+test("the hash names the page; anything else is Home", () => {
   expect(routeOf("#/analysis")).toBe("workspace");
-  expect(routeOf("")).toBe("load");
-  expect(routeOf("#/")).toBe("load");
-  expect(routeOf("#/nowhere")).toBe("load");
+  expect(routeOf("#/load")).toBe("load");
+  expect(routeOf("")).toBe("home");
+  expect(routeOf("#/")).toBe("home");
+  expect(routeOf("#/nowhere")).toBe("home");
   expect(routeOf(hrefOf("workspace"))).toBe("workspace");
   expect(routeOf(hrefOf("load"))).toBe("load");
+  expect(routeOf(hrefOf("home"))).toBe("home");
 });
 
 test("the summary counts classes and samples, and spans the dates in any order", () => {
