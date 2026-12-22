@@ -10,8 +10,6 @@
 //! residual (on the log scale), so every M is TropFishR's. The summary `bootAddPars` adds is
 //! `bootUniSummary` ([`crate::boot::boot_uni_summary`]).
 
-use std::sync::LazyLock;
-
 use crate::boot::{BootUniSummary, boot_uni_summary, check_boot};
 use crate::elefan::boot::resample_seed;
 use crate::error::{Error, Result};
@@ -20,50 +18,29 @@ use crate::rnum::CMath;
 use crate::rrandom::RRng;
 
 /// TropFishR's internal data `thenBoot` (`R/sysdata.rda`), as `MstochThen` reads it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThenBoot {
     /// `thenBoot$coef`: the 2000 coefficient sets `a`, `b` and `c` of `M = a K^b Linf^c`,
     /// refitted (`nls`) to bootstrap samples of the data of Then et al. (2015), in R's row order.
-    pub coef: Vec<[f64; 3]>,
+    pub coef: &'static [[f64; 3]],
     /// `thenBoot$logres`: the residuals of the fit to all data on the log scale, `log(M_obs /
     /// M_fit)`, one per stock (`thenBoot$nobs`, 218), in R's order.
-    pub logres: Vec<f64>,
+    pub logres: &'static [f64],
 }
 
-/// `thenBoot$coef` and `thenBoot$logres` as R writes them at `%.17g` (`reference/output/
-/// mstochthen/mstochthen_then_boot/`); the parity tests check that they are R's, bit for bit.
-const COEF_CSV: &str = include_str!("../../data/then_boot/coef.csv");
-const LOGRES_CSV: &str = include_str!("../../data/then_boot/logres.csv");
-
-static THEN_BOOT: LazyLock<ThenBoot> = LazyLock::new(|| {
-    // %.17g round-trips every double, and Rust's parse rounds correctly: R's bits
-    let number = |s: &str| -> f64 {
-        s.parse()
-            .unwrap_or_else(|e| panic!("embedded thenBoot: '{s}': {e}"))
-    };
-    let mut lines = COEF_CSV.lines();
-    assert_eq!(lines.next(), Some("a,b,c"), "embedded thenBoot$coef");
-    let coef = lines
-        .map(|line| {
-            let mut v = line.split(',').map(number);
-            let row = [v.next(), v.next(), v.next()];
-            match (row, v.next()) {
-                ([Some(a), Some(b), Some(c)], None) => [a, b, c],
-                _ => panic!("embedded thenBoot$coef: '{line}'"),
-            }
-        })
-        .collect();
-    let mut lines = LOGRES_CSV.lines();
-    assert_eq!(lines.next(), Some("logres"), "embedded thenBoot$logres");
-    let logres = lines.map(number).collect();
-    ThenBoot { coef, logres }
-});
+// `COEF` and `LOGRES`: `thenBoot$coef` and `thenBoot$logres`, which build.rs makes from R's
+// `%.17g` text (data/then_boot/, copied from reference/output/mstochthen/mstochthen_then_boot/);
+// the parity tests check that they are R's, bit for bit.
+include!(concat!(env!("OUT_DIR"), "/then_boot.rs"));
 
 /// TropFishR's internal data `thenBoot`, at the pinned commit: the coefficient sets and
 /// residuals [`m_stoch_then`] draws from.
 #[must_use]
-pub fn then_boot() -> &'static ThenBoot {
-    &THEN_BOOT
+pub fn then_boot() -> ThenBoot {
+    ThenBoot {
+        coef: &COEF,
+        logres: &LOGRES,
+    }
 }
 
 /// `MstochThen`'s arguments besides `boot`, with R's defaults ([`Default`]).
