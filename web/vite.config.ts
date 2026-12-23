@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig, type Plugin } from "vite";
+import { docsPages } from "./scripts/docsPlugin.ts";
 import { CONTENT_SECURITY_POLICY, hostHeadersFile } from "./src/csp.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -41,7 +42,7 @@ function contentSecurityPolicy(): Plugin {
 export default defineConfig({
   // Relative URLs, so the build runs from any path of a static host (#25).
   base: "./",
-  plugins: [react(), tailwindcss(), contentSecurityPolicy()],
+  plugins: [react(), tailwindcss(), contentSecurityPolicy(), docsPages()],
   resolve: {
     alias: { "parrotfish-wasm": wasmPkg },
   },

@@ -3340,7 +3340,8 @@ workspace's rail sections 1 to 3, the plot and the estimates' empty state; #24 b
 Fit, `ELEFAN_GA` in the worker with its progress and Stop, the estimates with their exports and
 the R and Python calls, and this session's runs; #107 added `ELEFAN_SA` to the same section, and
 #108 `ELEFAN` with its score surface and K-scan (see "The fit in the app"); #180 added Home,
-the page the app opens on (see "Home").
+the page the app opens on (see "Home"); #182 added the static documentation site at `/docs/`
+(see "Documentation").
 
 | Part | Where | What |
 | --- | --- | --- |
@@ -3447,7 +3448,45 @@ screens", Layout).
   in the pictures are the package's, and the `alt` texts in `LandingPage.tsx` quote some of them
   (`Linf` 75.54, `K` 0.589, `Rn` 0.417 and 0.453).
 - What the page says about R ("The same results as R") is Help's "How the results match R", and
-  changes with it. The privacy note and the footer are the load page's (`Footer.tsx`).
+  changes with it. Before "Try it now", Home lists links to the main documentation guides
+  (`./docs/...`, #182). The privacy note and the footer are the load page's (`Footer.tsx`).
+
+### Documentation
+
+`web/src/docs/` (#182) builds eleven static HTML pages into `dist/docs/` (`docs/index.html` and
+ten `docs/<slug>/index.html` guides), plus `dist/sitemap.xml` and `dist/robots.txt`, so search
+engines can index every page without relying on the SPA's hash routes. Because `web/src/main.tsx`
+never imports `src/docs/`, the SPA JavaScript bundle does not grow.
+
+- **Build plugin:** `web/scripts/docsPlugin.ts` (`docsPages()`, registered in `vite.config.ts`)
+  reads `reference/TROPFISHR_COMMIT`, `Cargo.toml` (`version`), and `src/assets/landing/shots.json`.
+  During `vite dev`, `configureServer` serves `/docs/`, `/docs/<slug>/`, `/sitemap.xml`, and
+  `/robots.txt` via `server.ssrLoadModule`, redirecting missing trailing slashes. During
+  `vite build`, `generateBundle` renders each page with `react-dom/server` (`renderToStaticMarkup`),
+  points at the hashed stylesheet (`assets/index-*.css`) and the twelve emitted light/dark WebP
+  screenshots, and emits the HTML files, `sitemap.xml`, and `robots.txt`.
+- **Pages and content:** `src/docs/registry.ts` defines the reading order and canonical URLs
+  under `https://parrotfish.app/docs/`: Documentation home, Getting started, Data format & CSV
+  prep, Data restructuring, Growth curves & scoring, Fitting methods, Interpreting results,
+  Reproducibility & exports, Python, WASM & Rust APIs, Glossary, and FAQ. Pages use pure relative
+  internal links, token-only components (`src/docs/components.tsx`), and four theme-aware inline
+  SVG diagrams (`src/docs/diagrams.tsx`: `RestructureDiagram`, `VbgfDiagram`,
+  `SeasonalVbgfDiagram`, `RidgeDiagram`).
+- **Styling and CSP:** `src/index.css` includes `@source "./docs";` (after its `@import` rules)
+  so Tailwind compiles utilities used by the docs, plus CSS rules hiding/showing the sun and moon
+  icons on `[data-theme-toggle]` before JS runs. Every built docs HTML page includes the same
+  `Content-Security-Policy` meta tag from `src/csp.ts`, loads `theme-init.js` and
+  `public/docs-ui.js` (defer) for the theme toggle (synced with `localStorage`'s
+  `parrotfish-theme` and `<picture data-doc-shot>` light/dark sources), mobile sidebar toggle
+  (Escape closes and restores focus), and code copy buttons. Structured data uses non-executable
+  `<script type="application/ld+json">` (`BreadcrumbList` and `TechArticle`, plus `FAQPage` on
+  `/docs/faq/`).
+- **App links and metadata:** `AppBar` links to `./docs/` right before `Help` (opening in a new
+  tab when workspace data is in memory, keeping the logo as the first link in `<header>`);
+  `Footer` and `LandingPage` also link to `./docs/`. `web/index.html` sets the full `<title>`
+  and `<meta name="description">` with no external URLs.
+- **Type checking:** `src/docs/` stays pure React/TypeScript without Node or Vite imports;
+  `tsconfig.node.json` includes `scripts/docsPlugin.ts` and `src/docs`.
 
 ### The load page
 
@@ -3827,6 +3866,8 @@ headless, at 1440 × 900. Playwright uses the Chrome installed on the machine (`
 | `wasm.browser.test.ts` | The package on the main thread: `LfqData.fromCsv` and `lfqRestructure` of synLFQ4 with `MA = 11`, every score and `ASP` bit-identical to R's (`restructure/synLFQ4_ma11`). The worker: `elefanGa` on alba with TropFishR's defaults and seed 1 gives R's `Linf`, `K` and `t_anchor` bit for bit, R's `phiL` within `CLOSE`, R's 57 generations, and a progress message for each (`elefan_ga/elefan_ga_defaults_alba`); a fit stopped with `stopSignal` at its third generation keeps its result (`stop` `"cancelled"`). No resource was requested from another origin |
 | `plot.browser.test.tsx` | The partial bundle draws a heatmap, bars and a line, in the light theme's colours and, after the toggle, the dark theme's; React's strict mode, which mounts it twice, does not purge it |
 | `help.browser.test.tsx` | Help (#85): axe finds nothing on it over Home, Load, the check and the workspace, in light and dark; it opens and closes with the keyboard (the focus kept, then given back), its × and a click beside it; it links to nothing and requests nothing; its steps have the rail's numbers and titles; it fits a 400px screen. `fit.browser.test.tsx` checks that Escape closes it and leaves a running fit alone |
+| `docs.test.ts` | Static documentation (#182): 11 unique slugs, titles and descriptions; valid HTML head, canonical URL, Open Graph, CSP meta and JSON-LD (`FAQPage` on `faq`); `sections` synced with article `<h2>` IDs, valid heading order, unique IDs; every relative anchor and hash resolves; no external subresources or executable inline scripts; `docs-ui.js` uses `THEME_STORAGE_KEY` and names no other origin; `sitemap.xml` and `robots.txt` list Home and every docs page |
+| `docs.browser.test.tsx` | Static documentation in Chrome (#182): axe finds nothing on all 11 pages in light and dark; no sideways scroll at 900 and 400px on wide-table and diagram pages; `docs-ui.js` theme toggle, mobile nav toggle, Escape focus return and copy button |
 
 The browser tests run the dev server's modules, not the build, so the policy is not in force
 there; `csp.test.ts` checks the policy itself.

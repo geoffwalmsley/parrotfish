@@ -72,6 +72,15 @@ export function AppBar({ data, file, homeHref, onChangeData }: AppBarProps) {
         <LockIcon size={14} className="text-success" />
         {PRIVACY_LINE}
       </span>
+      <a
+        href="./docs/"
+        target={data ? "_blank" : undefined}
+        rel={data ? "noopener noreferrer" : undefined}
+        className="inline-flex min-h-6 items-center whitespace-nowrap rounded-control text-sm text-text-muted no-underline hover:text-text hover:underline"
+      >
+        Docs
+        {data ? <span className="sr-only"> (opens in a new tab)</span> : null}
+      </a>
       <button
         type="button"
         aria-haspopup="dialog"

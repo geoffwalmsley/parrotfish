@@ -5,6 +5,7 @@
  */
 @import "tailwindcss";
 @import "./styles/tokens.css";
+@source "./docs";
 
 /* Theme variables point at the tokens. tokens.css declares the same names unlayered, so its
    values win over these (which Tailwind puts in its theme layer) and switch with the theme. */
@@ -132,4 +133,26 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--color-text-muted);
+}
+
+/* Theme toggle icon visibility on the static documentation pages (no flash before docs-ui.js). */
+[data-theme-toggle] [data-icon-sun] {
+  display: none;
+}
+[data-theme-toggle] [data-icon-moon] {
+  display: block;
+}
+[data-theme="dark"] [data-theme-toggle] [data-icon-sun] {
+  display: block;
+}
+[data-theme="dark"] [data-theme-toggle] [data-icon-moon] {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-theme-toggle] [data-icon-sun] {
+    display: block;
+  }
+  :root:not([data-theme="light"]) [data-theme-toggle] [data-icon-moon] {
+    display: none;
+  }
 }
